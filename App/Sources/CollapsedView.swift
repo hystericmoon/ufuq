@@ -16,7 +16,7 @@ struct CollapsedView: View {
             rightWing
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 8)
         .frame(maxHeight: .infinity)
         .animation(Jelly.resolved(Jelly.morph, reduceMotion: reduceMotion), value: layout.rightWingShown?.id)
     }

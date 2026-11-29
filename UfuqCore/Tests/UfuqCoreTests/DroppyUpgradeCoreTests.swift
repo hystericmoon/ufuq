@@ -12,7 +12,7 @@ final class DroppyUpgradeCoreTests: XCTestCase {
         XCTAssertFalse(UfuqGlassMix.isSolid(0.05))
 
         XCTAssertEqual(UfuqGlassMix.overlayBlackOpacity(for: 0.0), 1.0, accuracy: 0.001)
-        XCTAssertEqual(UfuqGlassMix.overlayBlackOpacity(for: 1.0), 0.26, accuracy: 0.001)
+        XCTAssertEqual(UfuqGlassMix.overlayBlackOpacity(for: 1.0), 0.18, accuracy: 0.001)
         XCTAssertGreaterThan(
             UfuqGlassMix.overlayBlackOpacity(for: 0.3),
             UfuqGlassMix.overlayBlackOpacity(for: 0.8)
