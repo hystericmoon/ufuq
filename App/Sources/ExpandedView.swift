@@ -13,12 +13,37 @@ enum PanelSurface {
 struct EaredNotchShape: Shape {
     var bottomRadius: CGFloat
     var earRadius: CGFloat
+    var lean: CGFloat = 0
+    var skew: CGFloat = 0
+    var bulge: CGFloat = 0
+
+    var animatableData: AnimatablePair<
+        AnimatablePair<CGFloat, CGFloat>,
+        AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>
+    > {
+        get {
+            AnimatablePair(
+                AnimatablePair(bottomRadius, earRadius),
+                AnimatablePair(lean, AnimatablePair(skew, bulge))
+            )
+        }
+        set {
+            bottomRadius = newValue.first.first
+            earRadius = newValue.first.second
+            lean = newValue.second.first
+            skew = newValue.second.second.first
+            bulge = newValue.second.second.second
+        }
+    }
 
     func path(in rect: CGRect) -> Path {
         JellyShape(
             width: rect.width,
             height: rect.height,
             bottomRadius: bottomRadius,
+            lean: lean,
+            skew: skew,
+            bulge: bulge,
             earRadius: earRadius
         ).path(in: rect)
     }
@@ -38,6 +63,8 @@ struct ExpandedView: View {
     /// False only in snapshot tests: `ImageRenderer` does not draw AppKit-backed focusable views.
     var focusable = true
     var earRadius: CGFloat = 0
+    /// True in standalone previews/snapshots; false inside `NotchRootView` where the unified morphing shell draws the background.
+    var drawsBackground = true
     var isCustomizing: Binding<Bool> = .constant(false)
     var onUpdateWidgetPreferences: ((BentoWidgetPreferences) -> Void)? = nil
     var onEscape: () -> Void = {}
@@ -98,13 +125,17 @@ struct ExpandedView: View {
             .padding(BentoLayout.padding)
         }
         .background(
-            PanelBody(
-                surface: resolvedSurface,
-                glassAmount: resolvedGlassAmount,
-                bottomRadius: CGFloat(resolvedShapeStyle.expandedRadius),
-                earRadius: earRadius,
-                bordered: contrast == .increased
-            )
+            Group {
+                if drawsBackground {
+                    PanelBody(
+                        surface: resolvedSurface,
+                        glassAmount: resolvedGlassAmount,
+                        bottomRadius: CGFloat(resolvedShapeStyle.expandedRadius),
+                        earRadius: earRadius,
+                        bordered: contrast == .increased
+                    )
+                }
+            }
         )
         .environment(\.colorScheme, .dark)
         .trayDrop(tray)
@@ -334,15 +365,24 @@ private struct TileFocus: ViewModifier {
 }
 
 /// The unified shell: continuous Black (0.0) ↔ Liquid Glass (1.0) with concave top ears and rounded bottom corners.
-private struct PanelBody: View {
+struct PanelBody: View {
     let surface: PanelSurface
     let glassAmount: Double
     let bottomRadius: CGFloat
     let earRadius: CGFloat
     let bordered: Bool
+    var lean: CGFloat = 0
+    var skew: CGFloat = 0
+    var bulge: CGFloat = 0
 
     private var shape: EaredNotchShape {
-        EaredNotchShape(bottomRadius: bottomRadius, earRadius: earRadius)
+        EaredNotchShape(
+            bottomRadius: bottomRadius,
+            earRadius: earRadius,
+            lean: lean,
+            skew: skew,
+            bulge: bulge
+        )
     }
 
     private var blackOverlay: Color {

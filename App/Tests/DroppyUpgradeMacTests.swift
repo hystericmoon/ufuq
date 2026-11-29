@@ -128,4 +128,23 @@ final class DroppyUpgradeMacTests: XCTestCase {
         let snap = module.snapshot(at: Date(timeIntervalSince1970: 1_795_680_000))
         XCTAssertEqual(snap?.locationName, "Bandung")
     }
+
+    func testHoverHitTestingRespectsEarsAndExitMargin() {
+        let model = NotchModel()
+        let host = NotchHostingView(rootView: NotchRootView(model: model))
+        host.bodySize = CGSize(width: 400, height: 38)
+        let panel = NotchPanel(contentRect: NSRect(x: 682, y: 1125, width: 436, height: 44))
+        panel.contentView = host
+
+        // Center of collapsed notch is inside.
+        XCTAssertTrue(host.isScreenPointInsideBody(NSPoint(x: 900, y: 1150), margin: 0))
+        // Concave ear flare at top-right (200 + 8 = 208 pt from center 900 -> 1108) is inside near top.
+        XCTAssertTrue(host.isScreenPointInsideBody(NSPoint(x: 1108, y: 1166), margin: 0))
+        // 4 pt past bottom edge (1169 - 38 - 4 = 1127) is outside at 0 margin, inside with 6 pt hysteresis.
+        XCTAssertFalse(host.isScreenPointInsideBody(NSPoint(x: 900, y: 1127), margin: 0))
+        XCTAssertTrue(host.isScreenPointInsideBody(NSPoint(x: 900, y: 1127), margin: 6))
+        // Far below panel is outside even with hysteresis.
+        XCTAssertFalse(host.isScreenPointInsideBody(NSPoint(x: 900, y: 1050), margin: 6))
+        panel.close()
+    }
 }

@@ -1,3 +1,4 @@
+import UfuqCore
 import XCTest
 @testable import Ufuq
 
@@ -36,6 +37,12 @@ final class NotchGeometryTests: XCTestCase {
     }
 
     func testExpandedPanelIsSizedToItsTiles() {
+        let prevShape = UserDefaults.standard.object(forKey: AppSettings.shapeStyleKey)
+        UserDefaults.standard.set(UfuqShapeStyle.standard.rawValue, forKey: AppSettings.shapeStyleKey)
+        defer {
+            if let prevShape { UserDefaults.standard.set(prevShape, forKey: AppSettings.shapeStyleKey) }
+            else { UserDefaults.standard.removeObject(forKey: AppSettings.shapeStyleKey) }
+        }
         // Prayer + AI only: 12 + 216 + 8 + 248 + 12.
         XCTAssertEqual(BentoLayout.width(smallTiles: 0), 496)
         // One column of small tiles per two tiles.

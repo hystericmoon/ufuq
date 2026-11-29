@@ -8,6 +8,7 @@ import UfuqCore
 struct NotchRootView: View {
     @ObservedObject var model: NotchModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @AppStorage(AppSettings.shapeStyleKey) private var shapeStyleRaw = UfuqShapeStyle.standard.rawValue
     @AppStorage(AppSettings.accentKey) private var accentRaw = UfuqAccent.emerald.rawValue
@@ -40,11 +41,27 @@ struct NotchRootView: View {
     var body: some View {
         let kind = model.state.kind
         let box = contentSize(kind)
+        let body = bodyGeometry(kind: kind, box: box)
 
         ZStack(alignment: .top) {
-            bodyLayer(kind: kind)
+            bodyLayer(kind: kind, body: body)
             self.content
-                .frame(width: box.width, height: box.height, alignment: .top)
+                .frame(
+                    width: kind == .expanded ? model.shapeSize.width : box.width,
+                    height: kind == .expanded ? model.shapeSize.height : box.height,
+                    alignment: .top
+                )
+                .mask(
+                    JellyShape(
+                        width: body.width,
+                        height: body.height,
+                        bottomRadius: body.radius,
+                        lean: body.lean,
+                        skew: body.skew,
+                        bulge: body.bulge,
+                        earRadius: NotchGeometry.earRadius
+                    )
+                )
                 .animation(Jelly.resolved(Jelly.contentIn, reduceMotion: reduceMotion), value: kind)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -87,8 +104,36 @@ struct NotchRootView: View {
         return (kind == .peek || kind == .hud) ? budSize : gooBase
     }
 
+    private struct BodyGeometry {
+        let width: CGFloat
+        let height: CGFloat
+        let radius: CGFloat
+        let lean: CGFloat
+        let skew: CGFloat
+        let bulge: CGFloat
+    }
+
+    private func bodyGeometry(kind: NotchState.Kind, box: CGSize) -> BodyGeometry {
+        let radius = shownRadius(kind)
+        let touch = Jelly.touchShape(
+            pointer: kind == .expanded ? JellyPointer() : model.pointer,
+            width: box.width, reduceMotion: reduceMotion)
+        var width = box.width * touch.scaleX
+        let height = box.height * touch.scaleY
+        var bulge: CGFloat = 0
+        var lean = touch.lean
+        var skew: CGFloat = 0
+        if !reduceMotion {
+            width *= 1 + Jelly.swallowBulge * swallowAmount
+            bulge = swallowAmount * min(10, max(4, Jelly.swallowBulge * height))
+            lean += jiggle
+            if kind == .collapsed { skew = model.swipeSkew }
+        }
+        return BodyGeometry(width: width, height: height, radius: radius, lean: lean, skew: skew, bulge: bulge)
+    }
+
     @ViewBuilder
-    private func bodyLayer(kind: NotchState.Kind) -> some View {
+    private func bodyLayer(kind: NotchState.Kind, body: BodyGeometry) -> some View {
         if (gooOn || neckGoo) && !reduceMotion && kind != .expanded {
             let base = gooOn ? gooBase : shownSize
             JellyGoo(
@@ -99,39 +144,55 @@ struct NotchRootView: View {
                 budSize: budSize, budRadius: Tokens.Radius.peek,
                 earRadius: NotchGeometry.earRadius)
         } else {
-            crispBody(kind: kind)
+            crispBody(kind: kind, body: body)
         }
     }
 
-    private func crispBody(kind: NotchState.Kind) -> some View {
-        let shown = shownSize
-        let radius = shownRadius(kind)
-        let touch = Jelly.touchShape(
-            pointer: kind == .expanded ? JellyPointer() : model.pointer,
-            width: shown.width, reduceMotion: reduceMotion)
-        var width = shown.width * touch.scaleX
-        let height = shown.height * touch.scaleY
-        var bulge: CGFloat = 0
-        var lean = touch.lean
-        var skew: CGFloat = 0
-        if !reduceMotion {
-            width *= 1 + Jelly.swallowBulge * swallowAmount
-            bulge = swallowAmount * min(10, max(4, Jelly.swallowBulge * height))
-            lean += jiggle
-            if kind == .collapsed { skew = model.swipeSkew }
+    private var resolvedGlassAmount: Double {
+        if UserDefaults.standard.object(forKey: AppSettings.glassAmountKey) != nil {
+            return UfuqGlassMix.clamp(glassAmount)
         }
+        return AppSettings.glassAmount
+    }
+
+    private var resolvedSurface: PanelSurface {
+        if reduceTransparency || contrast == .increased || UfuqGlassMix.isSolid(resolvedGlassAmount) {
+            return .solid
+        }
+        return .glass
+    }
+
+    private func crispBody(kind: NotchState.Kind, body: BodyGeometry) -> some View {
         let shape = JellyShape(
-            width: width, height: height, bottomRadius: radius,
-            lean: lean, skew: skew, bulge: bulge, earRadius: NotchGeometry.earRadius)
-        return shape
-            // The open panel draws its own unified eared Black↔Glass body.
-            .fill(kind == .expanded ? Color.clear : Tokens.notchBg)
-            .overlay(
-                shape.stroke(Tokens.textMuted, lineWidth: contrast == .increased && kind != .expanded ? 1 : 0))
-            .animation(reduceMotion ? nil : Jelly.touch, value: model.pointer)
-            .animation(reduceMotion ? nil : Jelly.touch, value: model.swipeSkew)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+            width: body.width, height: body.height, bottomRadius: body.radius,
+            lean: body.lean, skew: body.skew, bulge: body.bulge, earRadius: NotchGeometry.earRadius)
+        let showGlass = kind == .expanded && resolvedSurface == .glass
+        return ZStack(alignment: .top) {
+            shape
+                .fill(Tokens.notchBg)
+                .opacity(showGlass ? 0 : 1)
+            if resolvedSurface == .glass {
+                PanelBody(
+                    surface: .glass,
+                    glassAmount: resolvedGlassAmount,
+                    bottomRadius: body.radius,
+                    earRadius: NotchGeometry.earRadius,
+                    bordered: contrast == .increased,
+                    lean: body.lean,
+                    skew: body.skew,
+                    bulge: body.bulge
+                )
+                .frame(width: body.width, height: body.height)
+                .opacity(showGlass ? 1 : 0)
+            }
+        }
+        .overlay(
+            shape.stroke(Tokens.textMuted, lineWidth: contrast == .increased ? 1 : 0))
+        .animation(reduceMotion ? Jelly.crossFade : .easeInOut(duration: 0.16), value: showGlass)
+        .animation(reduceMotion ? nil : Jelly.touch, value: model.pointer)
+        .animation(reduceMotion ? nil : Jelly.touch, value: model.swipeSkew)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -158,6 +219,7 @@ struct NotchRootView: View {
                 focusedTile: $model.focusedTile,
                 focusToken: model.focusToken,
                 earRadius: NotchGeometry.earRadius,
+                drawsBackground: false,
                 isCustomizing: $model.isCustomizingWidgets,
                 onUpdateWidgetPreferences: { prefs in
                     AppSettings.widgetPreferences = prefs
