@@ -13,6 +13,8 @@ enum BentoLayout {
     static let aiWidth: CGFloat = 248
     static let smallWidth: CGFloat = 144
     static let smallTilesPerColumn = 2
+    /// Fixed comfortable width while the user is inside the in-notch widget customizer.
+    static let customizerWidth: CGFloat = 648
     /// The tray row under the tiles (file tray); present only while the tray is shown.
     static let trayRowHeight: CGFloat = 76
 
@@ -25,15 +27,42 @@ enum BentoLayout {
         return (n + smallTilesPerColumn - 1) / smallTilesPerColumn
     }
 
-    static func width(smallTiles: Int) -> CGFloat {
-        2 * padding + prayerWidth + gap + aiWidth + CGFloat(columns(smallTiles: smallTiles)) * (gap + smallWidth)
+    static func width(smallTiles: Int, showPrayer: Bool = true, showAI: Bool = true, customizing: Bool = false) -> CGFloat {
+        if customizing { return customizerWidth }
+        var columnsWidth: CGFloat = 0
+        var count = 0
+        if showPrayer {
+            columnsWidth += prayerWidth
+            count += 1
+        }
+        if showAI {
+            if count > 0 { columnsWidth += gap }
+            columnsWidth += aiWidth
+            count += 1
+        }
+        let smallCols = columns(smallTiles: smallTiles)
+        if smallCols > 0 {
+            if count > 0 { columnsWidth += gap }
+            columnsWidth += CGFloat(smallCols) * smallWidth + CGFloat(smallCols - 1) * gap
+            count += smallCols
+        }
+        return 2 * padding + max(columnsWidth, 320)
     }
 
     static func height(stripHeight: CGFloat, trayRow: Bool = false) -> CGFloat {
         stripHeight + 2 * padding + bodyHeight + (trayRow ? gap + trayRowHeight : 0)
     }
 
-    static func size(smallTiles: Int, stripHeight: CGFloat, trayRow: Bool = false) -> CGSize {
-        CGSize(width: width(smallTiles: smallTiles), height: height(stripHeight: stripHeight, trayRow: trayRow))
+    static func size(
+        smallTiles: Int,
+        stripHeight: CGFloat,
+        trayRow: Bool = false,
+        showPrayer: Bool = true,
+        showAI: Bool = true,
+        customizing: Bool = false
+    ) -> CGSize {
+        CGSize(
+            width: width(smallTiles: smallTiles, showPrayer: showPrayer, showAI: showAI, customizing: customizing),
+            height: height(stripHeight: stripHeight, trayRow: trayRow))
     }
 }

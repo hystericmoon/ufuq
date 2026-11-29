@@ -42,6 +42,49 @@ public enum UfuqGlassStyle: String, CaseIterable, Codable, Equatable, Sendable {
     }
 }
 
+/// Pure helpers for continuous Black (0.0) ↔ Liquid Glass (1.0) surface blending.
+public enum UfuqGlassMix {
+    public static let defaultAmount: Double = 0.78
+    public static let solidThreshold: Double = 0.02
+
+    public static func clamp(_ amount: Double) -> Double {
+        guard amount.isFinite else { return defaultAmount }
+        return min(1.0, max(0.0, amount))
+    }
+
+    public static func defaultAmount(for legacy: UfuqGlassStyle) -> Double {
+        switch legacy {
+        case .solid: return 0.0
+        case .frosted: return 0.45
+        case .automatic: return 0.85
+        }
+    }
+
+    public static func isSolid(_ amount: Double) -> Bool {
+        clamp(amount) <= solidThreshold
+    }
+
+    /// Black tint laid over Liquid Glass / material so white text keeps WCAG AA contrast.
+    /// Maps `(solidThreshold, 1.0]` smoothly from `0.94` down to `0.26`.
+    public static func overlayBlackOpacity(for amount: Double) -> Double {
+        let clamped = clamp(amount)
+        if clamped <= solidThreshold { return 1.0 }
+        return 0.94 - (clamped * 0.68)
+    }
+
+    public static func percentage(_ amount: Double) -> Int {
+        Int((clamp(amount) * 100).rounded())
+    }
+
+    public static func styleName(for amount: Double) -> String {
+        let clamped = clamp(amount)
+        if clamped <= solidThreshold { return "Solid Black" }
+        if clamped < 0.35 { return "Deep Obsidian" }
+        if clamped < 0.72 { return "Smoked Glass" }
+        return "Liquid Glass"
+    }
+}
+
 public enum UfuqShapeStyle: String, CaseIterable, Codable, Equatable, Sendable {
     case standard
     case pill

@@ -59,7 +59,15 @@ enum NotchGeometry {
     }
 
     /// `smallTiles`: how many small bento tiles are live (they set the open panel's width).
-    static func size(for kind: NotchState.Kind, metrics m: ScreenMetrics, smallTiles: Int = 0, trayRow: Bool = false) -> CGSize {
+    static func size(
+        for kind: NotchState.Kind,
+        metrics m: ScreenMetrics,
+        smallTiles: Int = 0,
+        trayRow: Bool = false,
+        showPrayer: Bool = true,
+        showAI: Bool = true,
+        customizing: Bool = false
+    ) -> CGSize {
         let notch = notchWidth(m)
         switch kind {
         case .collapsed:
@@ -75,22 +83,40 @@ enum NotchGeometry {
             let height = m.hasNotch ? max(hudSize.height, m.safeAreaTop + 26) : hudSize.height
             return CGSize(width: max(hudSize.width, notch), height: height)
         case .expanded:
-            return BentoLayout.size(smallTiles: smallTiles, stripHeight: stripHeight(m), trayRow: trayRow)
+            return BentoLayout.size(
+                smallTiles: smallTiles,
+                stripHeight: stripHeight(m),
+                trayRow: trayRow,
+                showPrayer: showPrayer,
+                showAI: showAI,
+                customizing: customizing)
         }
     }
 
-    /// Room around the body inside the window so a hover swell, lean, bulge or the drag neck is
-    /// not clipped. The body stays centered on the notch and flush with the top edge.
-    static let jellyMarginX: CGFloat = 12
+    /// Concave top-corner ear flare width/radius where the notch meets the menu bar.
+    static let earRadius: CGFloat = 10
+
+    /// Room around the body inside the window so a hover swell, lean, bulge, concave ears, or
+    /// the drag neck is not clipped. The body stays centered on the notch and flush with the top edge.
+    static let jellyMarginX: CGFloat = 18
     static let jellyMarginBottom: CGFloat = 6
     /// Extra room below the body while a file drag reaches for it (the neck).
     static let jellyNeckReach: CGFloat = 64
 
     /// `windowFrame` grown by the jelly margins (sides and bottom; never above the screen).
     static func paddedWindowFrame(
-        for kind: NotchState.Kind, metrics m: ScreenMetrics, smallTiles: Int = 0, trayRow: Bool = false, neck: Bool = false
+        for kind: NotchState.Kind,
+        metrics m: ScreenMetrics,
+        smallTiles: Int = 0,
+        trayRow: Bool = false,
+        neck: Bool = false,
+        showPrayer: Bool = true,
+        showAI: Bool = true,
+        customizing: Bool = false
     ) -> CGRect {
-        let frame = windowFrame(for: kind, metrics: m, smallTiles: smallTiles, trayRow: trayRow)
+        let frame = windowFrame(
+            for: kind, metrics: m, smallTiles: smallTiles, trayRow: trayRow,
+            showPrayer: showPrayer, showAI: showAI, customizing: customizing)
         let bottom = neck ? jellyNeckReach : jellyMarginBottom
         return CGRect(
             x: frame.minX - jellyMarginX,
@@ -101,8 +127,18 @@ enum NotchGeometry {
 
     /// Window frame for a state: always flush with the top edge of the screen. Notch screen:
     /// centered on the notch. Other screens: centered, overlapping the middle of the menu bar.
-    static func windowFrame(for kind: NotchState.Kind, metrics m: ScreenMetrics, smallTiles: Int = 0, trayRow: Bool = false) -> CGRect {
-        let size = size(for: kind, metrics: m, smallTiles: smallTiles, trayRow: trayRow)
+    static func windowFrame(
+        for kind: NotchState.Kind,
+        metrics m: ScreenMetrics,
+        smallTiles: Int = 0,
+        trayRow: Bool = false,
+        showPrayer: Bool = true,
+        showAI: Bool = true,
+        customizing: Bool = false
+    ) -> CGRect {
+        let size = size(
+            for: kind, metrics: m, smallTiles: smallTiles, trayRow: trayRow,
+            showPrayer: showPrayer, showAI: showAI, customizing: customizing)
         let midX = notchRect(m)?.midX ?? m.frame.midX
         return CGRect(
             x: midX - size.width / 2,

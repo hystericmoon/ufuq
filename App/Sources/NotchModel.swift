@@ -6,6 +6,26 @@ enum BentoTileID: String, CaseIterable, Identifiable {
     case prayer, ai, agents, actions, meetings, timer, transcribe, system, battery, nowPlaying, clipboard
 
     var id: String { rawValue }
+
+    var widgetID: BentoWidgetID {
+        switch self {
+        case .prayer: return .prayer
+        case .ai: return .ai
+        case .agents: return .agents
+        case .actions: return .actions
+        case .meetings: return .meetings
+        case .timer: return .timer
+        case .transcribe: return .transcribe
+        case .system: return .system
+        case .battery: return .battery
+        case .nowPlaying: return .nowPlaying
+        case .clipboard: return .clipboard
+        }
+    }
+
+    init?(_ widgetID: BentoWidgetID) {
+        self.init(rawValue: widgetID.rawValue)
+    }
 }
 
 /// One AI usage line: an account or a provider with its worst window.
@@ -47,6 +67,7 @@ struct BentoContent: Equatable {
     var transcribeActive = false
     var transcript = ""
     var clipboard: [ClipboardItem] = []
+    var widgetPreferences = BentoWidgetPreferences.default
 
     /// Playing, or paused for less than a minute (the same window as the right wing).
     var showsNowPlaying: Bool {
@@ -64,18 +85,35 @@ struct BentoContent: Equatable {
         transcribeActive || !transcript.isEmpty
     }
 
-    var smallTiles: [BentoTileID] {
-        (agents.isEmpty ? [] : [.agents])
-            + (actions.isEmpty ? [] : [.actions])
-            + (showsMeetings ? [.meetings] : [])
-            + (timer == nil ? [] : [.timer])
-            + (showsTranscribe ? [.transcribe] : [])
-            + (systemStats == nil ? [] : [.system])
-            + (battery == nil ? [] : [.battery])
-            + (showsNowPlaying ? [.nowPlaying] : [])
-            + (clipboard.isEmpty ? [] : [.clipboard])
+    var showsPrayerTile: Bool {
+        widgetPreferences.isVisible(.prayer)
     }
-    var tileOrder: [BentoTileID] { [.prayer, .ai] + smallTiles }
+
+    var showsAITile: Bool {
+        widgetPreferences.isVisible(.ai)
+    }
+
+    var availableSmallWidgets: Set<BentoWidgetID> {
+        var available = Set<BentoWidgetID>()
+        if !agents.isEmpty { available.insert(.agents) }
+        if !actions.isEmpty { available.insert(.actions) }
+        if showsMeetings { available.insert(.meetings) }
+        if timer != nil { available.insert(.timer) }
+        if showsTranscribe { available.insert(.transcribe) }
+        if systemStats != nil { available.insert(.system) }
+        if battery != nil { available.insert(.battery) }
+        if showsNowPlaying { available.insert(.nowPlaying) }
+        if !clipboard.isEmpty { available.insert(.clipboard) }
+        return available
+    }
+
+    var smallTiles: [BentoTileID] {
+        widgetPreferences.visibleSmallWidgets(from: availableSmallWidgets).compactMap { BentoTileID($0) }
+    }
+
+    var tileOrder: [BentoTileID] {
+        (showsPrayerTile ? [.prayer] : []) + (showsAITile ? [.ai] : []) + smallTiles
+    }
 }
 
 /// Where the pointer is relative to the body. `x` is points from the body's centre.
@@ -132,6 +170,10 @@ final class NotchModel: ObservableObject {
     @Published var swallowToken = 0
     /// Tray contents, in order. Writer: File Tray.
     @Published var tray: [TrayItem] = []
+    /// Custom widget order & hidden set from `AppSettings.widgetPreferences`.
+    @Published var widgetPreferences: BentoWidgetPreferences = AppSettings.widgetPreferences
+    /// True while the user is editing widget layout inside the expanded notch.
+    @Published var isCustomizingWidgets = false
 
     var content: BentoContent {
         BentoContent(snapshot: snapshot, now: now, ai: ai, battery: battery, agents: agents, actions: actions,
@@ -139,7 +181,7 @@ final class NotchModel: ObservableObject {
             meeting: meeting, mediaDevices: mediaDevices, isDNDActive: isDNDActive,
             timer: timer, systemStats: systemStats, stayAwakeActive: stayAwakeActive,
             transcribeActive: transcribeActive, transcript: transcript,
-            clipboard: clipboard)
+            clipboard: clipboard, widgetPreferences: widgetPreferences)
     }
 
     var onEscape: () -> Void = {}

@@ -3,13 +3,28 @@ import UfuqCore
 
 /// How the open panel's body is drawn.
 enum PanelSurface {
-    /// Liquid Glass on macOS 26, a dark material on 14–15; both tinted for contrast.
+    /// Liquid Glass on macOS 26, a dark material on 14–15; continuously tinted via `glassAmount`.
     case glass
-    /// Solid black: Reduce Transparency, Increase Contrast, and the snapshot tests.
+    /// Solid black: Reduce Transparency, Increase Contrast, `glassAmount <= 0.02`, and snapshot tests.
     case solid
 }
 
-/// The open panel, design canvas option A: the collapsed wings stay in a black strip at the notch;
+/// Outer shell silhouette with optional concave top-corner ears.
+struct EaredNotchShape: Shape {
+    var bottomRadius: CGFloat
+    var earRadius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        JellyShape(
+            width: rect.width,
+            height: rect.height,
+            bottomRadius: bottomRadius,
+            earRadius: earRadius
+        ).path(in: rect)
+    }
+}
+
+/// The open panel, design canvas option A: the collapsed wings stay in the top strip;
 /// below it Prayer and AI are tall tiles and the small tiles stack in columns of two.
 struct ExpandedView: View {
     let content: BentoContent
@@ -18,22 +33,43 @@ struct ExpandedView: View {
     let stripHeight: CGFloat
     @Binding var focusedTile: BentoTileID
     let focusToken: Int
-    /// Nil follows the accessibility settings.
+    /// Nil follows the accessibility settings and Black↔Glass slider.
     var surface: PanelSurface?
     /// False only in snapshot tests: `ImageRenderer` does not draw AppKit-backed focusable views.
     var focusable = true
+    var earRadius: CGFloat = 0
+    var isCustomizing: Binding<Bool> = .constant(false)
+    var onUpdateWidgetPreferences: ((BentoWidgetPreferences) -> Void)? = nil
     var onEscape: () -> Void = {}
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
+    @AppStorage(AppSettings.glassAmountKey) private var storedGlassAmount = UfuqGlassMix.defaultAmount
+    @AppStorage(AppSettings.shapeStyleKey) private var shapeStyleRaw = UfuqShapeStyle.standard.rawValue
+    @AppStorage(AppSettings.accentKey) private var accentRaw = UfuqAccent.emerald.rawValue
     @FocusState private var keyFocus: BentoTileID?
     @AccessibilityFocusState private var voiceOverFocus: BentoTileID?
     @ObservedObject private var tray = TrayController.shared
     @FocusState private var trayFocus: UUID?
 
+    private var resolvedGlassAmount: Double {
+        if UserDefaults.standard.object(forKey: AppSettings.glassAmountKey) != nil {
+            return UfuqGlassMix.clamp(storedGlassAmount)
+        }
+        return AppSettings.glassAmount
+    }
+
+    private var resolvedShapeStyle: UfuqShapeStyle {
+        UfuqShapeStyle(rawValue: shapeStyleRaw) ?? .standard
+    }
+
+    private var resolvedAccent: Color {
+        Color(hex: (UfuqAccent(rawValue: accentRaw) ?? .emerald).hex)
+    }
+
     private var resolvedSurface: PanelSurface {
         if let surface { return surface }
-        if reduceTransparency || contrast == .increased || AppSettings.glassStyle == .solid {
+        if reduceTransparency || contrast == .increased || UfuqGlassMix.isSolid(resolvedGlassAmount) {
             return .solid
         }
         return .glass
@@ -43,14 +79,33 @@ struct ExpandedView: View {
         VStack(spacing: 0) {
             strip
             VStack(spacing: BentoLayout.gap) {
-                tiles
-                if tray.isRowShown {
-                    TrayRow(tray: tray, focus: $trayFocus, focusable: focusable)
+                if isCustomizing.wrappedValue {
+                    WidgetCustomizerView(
+                        preferences: content.widgetPreferences,
+                        accent: resolvedAccent,
+                        onUpdate: { prefs in
+                            onUpdateWidgetPreferences?(prefs)
+                        },
+                        onDone: { isCustomizing.wrappedValue = false }
+                    )
+                } else {
+                    tiles
+                    if tray.isRowShown {
+                        TrayRow(tray: tray, focus: $trayFocus, focusable: focusable)
+                    }
                 }
             }
             .padding(BentoLayout.padding)
-            .background(PanelBody(surface: resolvedSurface, bordered: contrast == .increased))
         }
+        .background(
+            PanelBody(
+                surface: resolvedSurface,
+                glassAmount: resolvedGlassAmount,
+                bottomRadius: CGFloat(resolvedShapeStyle.expandedRadius),
+                earRadius: earRadius,
+                bordered: contrast == .increased
+            )
+        )
         .environment(\.colorScheme, .dark)
         .trayDrop(tray)
         .onAppear { requestFocus() }
@@ -65,22 +120,49 @@ struct ExpandedView: View {
         .onExitCommand { onEscape() }
     }
 
-    /// The collapsed wings, lined up with the tiles' text below them.
+    /// The collapsed wings, lined up with the tiles' text below them, plus an optional customize button.
     private var strip: some View {
-        CollapsedView(layout: layout, centerGap: centerGap)
+        ZStack {
+            if resolvedSurface == .glass && centerGap > 24 {
+                // Keep the hardware camera housing pitch black even at 100% Liquid Glass.
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Tokens.notchBg)
+                    .frame(width: centerGap, height: stripHeight)
+            }
+            HStack(spacing: 4) {
+                CollapsedView(layout: layout, centerGap: centerGap)
+                if onUpdateWidgetPreferences != nil {
+                    Button {
+                        isCustomizing.wrappedValue.toggle()
+                    } label: {
+                        Image(systemName: isCustomizing.wrappedValue ? "checkmark.circle.fill" : "slider.horizontal.3")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(isCustomizing.wrappedValue ? resolvedAccent : Tokens.textSecondary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(isCustomizing.wrappedValue ? "Done customizing widgets" : "Customize widgets")
+                    .accessibilityLabel(isCustomizing.wrappedValue ? "Done customizing widgets" : "Customize widgets")
+                }
+            }
             .padding(.horizontal, BentoLayout.padding)
-            .frame(height: stripHeight)
-            .frame(maxWidth: .infinity)
-            .background(Tokens.notchBg)
+        }
+        .frame(height: stripHeight)
+        .frame(maxWidth: .infinity)
     }
 
     private var tiles: some View {
         HStack(alignment: .top, spacing: BentoLayout.gap) {
-            tile(.prayer, width: BentoLayout.prayerWidth, height: BentoLayout.bodyHeight) {
-                PrayerTile(snapshot: content.snapshot, now: content.now)
+            if content.showsPrayerTile {
+                tile(.prayer, width: BentoLayout.prayerWidth, height: BentoLayout.bodyHeight) {
+                    PrayerTile(snapshot: content.snapshot, now: content.now, accent: resolvedAccent)
+                }
             }
-            tile(.ai, width: BentoLayout.aiWidth, height: BentoLayout.bodyHeight) {
-                AITile(rows: content.ai)
+            if content.showsAITile {
+                tile(.ai, width: BentoLayout.aiWidth, height: BentoLayout.bodyHeight) {
+                    AITile(rows: content.ai)
+                }
             }
             ForEach(Array(smallColumns.enumerated()), id: \.offset) { _, column in
                 VStack(spacing: BentoLayout.gap) {
@@ -91,6 +173,20 @@ struct ExpandedView: View {
                         }
                     }
                 }
+            }
+            if !content.showsPrayerTile && !content.showsAITile && smallColumns.isEmpty {
+                VStack(spacing: 8) {
+                    Text("All widgets hidden")
+                        .font(Tokens.Typography.value)
+                        .foregroundStyle(Tokens.textSecondary)
+                    if onUpdateWidgetPreferences != nil {
+                        Button("Customize widgets") {
+                            isCustomizing.wrappedValue = true
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                .frame(width: 296, height: BentoLayout.bodyHeight)
             }
         }
     }
@@ -132,7 +228,7 @@ struct ExpandedView: View {
         case .nowPlaying:
             if let nowPlaying = content.nowPlaying { NowPlayingTile(track: nowPlaying, now: content.now) }
         case .clipboard:
-            ClipboardTile(items: content.clipboard)
+            ClipboardTile(items: content.clipboard, accent: resolvedAccent)
         case .prayer, .ai:
             EmptyView()
         }
@@ -141,7 +237,8 @@ struct ExpandedView: View {
     private func tile<Content: View>(
         _ id: BentoTileID, width: CGFloat, height: CGFloat, @ViewBuilder content: () -> Content
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: BentoLayout.tileRadius, style: .continuous)
+        let tileRadius = max(8, CGFloat(resolvedShapeStyle.expandedRadius) - BentoLayout.padding)
+        let shape = RoundedRectangle(cornerRadius: tileRadius, style: .continuous)
         return content()
             .padding(BentoLayout.tilePadding)
             .frame(width: width, height: height, alignment: .topLeading)
@@ -184,7 +281,12 @@ struct ExpandedView: View {
             trayFocus = tray.items.first?.id ?? TrayFocus.zoneID
             return
         }
-        let tile = content.tileOrder.contains(focusedTile) ? focusedTile : .prayer
+        guard let fallback = content.tileOrder.first else {
+            keyFocus = nil
+            voiceOverFocus = nil
+            return
+        }
+        let tile = content.tileOrder.contains(focusedTile) ? focusedTile : fallback
         keyFocus = tile
         voiceOverFocus = tile
     }
@@ -224,16 +326,20 @@ private struct TileFocus: ViewModifier {
     }
 }
 
-/// The body under the strip: glass (or its fallback) with the panel's bottom radius.
+/// The unified shell: continuous Black (0.0) ↔ Liquid Glass (1.0) with concave top ears and rounded bottom corners.
 private struct PanelBody: View {
     let surface: PanelSurface
+    let glassAmount: Double
+    let bottomRadius: CGFloat
+    let earRadius: CGFloat
     let bordered: Bool
 
-    private var shape: UnevenRoundedRectangle {
-        let r = CGFloat(AppSettings.shapeStyle.expandedRadius)
-        return UnevenRoundedRectangle(
-            topLeadingRadius: 0, bottomLeadingRadius: r,
-            bottomTrailingRadius: r, topTrailingRadius: 0, style: .continuous)
+    private var shape: EaredNotchShape {
+        EaredNotchShape(bottomRadius: bottomRadius, earRadius: earRadius)
+    }
+
+    private var blackOverlay: Color {
+        Color.black.opacity(UfuqGlassMix.overlayBlackOpacity(for: glassAmount))
     }
 
     var body: some View {
@@ -246,25 +352,182 @@ private struct PanelBody: View {
         case .solid:
             shape.fill(Tokens.notchBg)
         case .glass:
-            if AppSettings.glassStyle == .frosted {
-                shape.fill(.regularMaterial).overlay(shape.fill(Color.black.opacity(0.62)))
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                Color.clear.glassEffect(.regular.tint(blackOverlay), in: shape)
             } else {
-                #if compiler(>=6.2)
-                if #available(macOS 26.0, *) {
-                    Color.clear.glassEffect(.regular.tint(Tokens.Fill.glassTint), in: shape)
-                } else {
-                    material
-                }
-                #else
                 material
-                #endif
             }
+            #else
+            material
+            #endif
         }
     }
 
-    /// macOS 14–15: a dark material with the same tint.
+    /// macOS 14–15: a dark material with the same continuous black tint.
     private var material: some View {
-        shape.fill(.regularMaterial).overlay(shape.fill(Tokens.Fill.glassTint))
+        shape.fill(.regularMaterial).overlay(shape.fill(blackOverlay))
+    }
+}
+
+/// In-notch Bento widget customizer: toggle primary/small tiles and reorder small widget slots live.
+private struct WidgetCustomizerView: View {
+    let preferences: BentoWidgetPreferences
+    let accent: Color
+    let onUpdate: (BentoWidgetPreferences) -> Void
+    let onDone: () -> Void
+
+    private var normalized: BentoWidgetPreferences {
+        preferences.normalized()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("CUSTOMIZE NOTCH")
+                        .font(Tokens.Typography.tileLabel)
+                        .tracking(0.4)
+                        .foregroundStyle(Tokens.textSecondary)
+                    Text("Show, hide, or reorder Bento tiles")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(Tokens.textMuted)
+                }
+                Spacer()
+                HStack(spacing: 6) {
+                    primaryChip(.prayer)
+                    primaryChip(.ai)
+                }
+                Button("Reset") {
+                    onUpdate(.default)
+                }
+                .buttonStyle(.plain)
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(Tokens.textSecondary)
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tokens.Fill.tile))
+                .accessibilityLabel("Reset widget layout to default")
+
+                Button("Done", action: onDone)
+                    .buttonStyle(.plain)
+                    .font(Tokens.Typography.value)
+                    .foregroundStyle(Tokens.notchBg)
+                    .padding(.horizontal, 12)
+                    .frame(height: 28)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(accent))
+                    .accessibilityLabel("Done customizing widgets")
+            }
+
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
+                spacing: 8
+            ) {
+                let order = normalized.smallOrder
+                ForEach(Array(order.enumerated()), id: \.element) { index, widget in
+                    smallSlotCard(widget: widget, index: index, total: order.count)
+                }
+            }
+        }
+        .frame(width: BentoLayout.customizerWidth - 2 * BentoLayout.padding, height: BentoLayout.bodyHeight, alignment: .top)
+    }
+
+    private func primaryChip(_ widget: BentoWidgetID) -> some View {
+        let visible = normalized.isVisible(widget)
+        return Button {
+            var next = normalized
+            next.toggle(widget)
+            onUpdate(next)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: widget.symbolName)
+                    .font(.system(size: 10, weight: .semibold))
+                Text(widget.displayName)
+                    .font(Tokens.Typography.caption)
+                Image(systemName: visible ? "eye.fill" : "eye.slash")
+                    .font(.system(size: 10))
+            }
+            .foregroundStyle(visible ? Tokens.textPrimary : Tokens.textMuted)
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(visible ? accent.opacity(0.22) : Tokens.Fill.tile)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(visible ? accent.opacity(0.55) : Color.clear, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(widget.displayName), \(visible ? "visible" : "hidden")")
+    }
+
+    private func smallSlotCard(widget: BentoWidgetID, index: Int, total: Int) -> some View {
+        let visible = normalized.isVisible(widget)
+        return HStack(spacing: 4) {
+            Button {
+                var next = normalized
+                next.toggle(widget)
+                onUpdate(next)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: widget.symbolName)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(visible ? accent : Tokens.textMuted)
+                        .frame(width: 14)
+                    Text(widget.displayName)
+                        .font(Tokens.Typography.value)
+                        .foregroundStyle(visible ? Tokens.textPrimary : Tokens.textMuted)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(widget.displayName), \(visible ? "visible" : "hidden")")
+
+            Button {
+                var next = normalized
+                next.moveSmall(widget, by: -1)
+                onUpdate(next)
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(index > 0 ? Tokens.textSecondary : Tokens.textMuted.opacity(0.35))
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(index == 0)
+            .accessibilityLabel("Move \(widget.displayName) earlier")
+
+            Button {
+                var next = normalized
+                next.moveSmall(widget, by: 1)
+                onUpdate(next)
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(index < total - 1 ? Tokens.textSecondary : Tokens.textMuted.opacity(0.35))
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(index == total - 1)
+            .accessibilityLabel("Move \(widget.displayName) later")
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 46)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Tokens.Fill.tile)
+                .opacity(visible ? 1 : 0.5)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(visible ? accent.opacity(0.35) : Color.clear, lineWidth: 1)
+        )
     }
 }
 
@@ -297,6 +560,7 @@ private struct TileLabel: View {
 struct PrayerTile: View {
     let snapshot: PrayerSnapshot?
     let now: Date
+    var accent: Color = Tokens.accentPrayer
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -321,7 +585,7 @@ struct PrayerTile: View {
         return VStack(alignment: .leading, spacing: 0) {
             Text("\(next.displayName) in")
                 .font(Tokens.Typography.collapsed)
-                .foregroundStyle(Tokens.accentPrayer)
+                .foregroundStyle(accent)
             Text(Self.countdownText(remaining))
                 .font(Tokens.Typography.countdown)
                 .monospacedDigit()
@@ -358,7 +622,7 @@ struct PrayerTile: View {
         return HStack(spacing: 4) {
             Text(name)
                 .font(Tokens.Typography.caption)
-                .foregroundStyle(isNext ? Tokens.accentPrayer : Tokens.textSecondary)
+                .foregroundStyle(isNext ? accent : Tokens.textSecondary)
                 .lineLimit(1)
                 .fixedSize()
             Spacer(minLength: 0)
@@ -373,7 +637,7 @@ struct PrayerTile: View {
         .frame(maxWidth: .infinity, minHeight: 20, maxHeight: 20)
         .background(
             RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(isNext ? Tokens.accentPrayer.opacity(0.18) : Color.clear))
+                .fill(isNext ? accent.opacity(0.18) : Color.clear))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(name) \(time)")
         .accessibilityValue(isNext ? "next" : "")
@@ -548,6 +812,7 @@ struct BatteryTile: View {
 
 struct ClipboardTile: View {
     let items: [ClipboardItem]
+    var accent: Color = Tokens.accentPrayer
     @ObservedObject private var monitor = ClipboardMonitor.shared
 
     var body: some View {
@@ -561,7 +826,7 @@ struct ClipboardTile: View {
                         if item.isPinned {
                             Image(systemName: "pin.fill")
                                 .font(.system(size: 8))
-                                .foregroundStyle(Tokens.accentPrayer)
+                                .foregroundStyle(accent)
                                 .accessibilityHidden(true)
                         }
                         Text(item.preview)
@@ -572,7 +837,7 @@ struct ClipboardTile: View {
                         if monitor.copiedItemID == item.id {
                             Text("Copied")
                                 .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(Tokens.accentPrayer)
+                                .foregroundStyle(accent)
                         }
                     }
                     .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
