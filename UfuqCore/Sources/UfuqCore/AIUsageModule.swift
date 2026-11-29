@@ -56,6 +56,7 @@ public final class AIUsageModule: UfuqModule {
         var dir: String
         var name: String
         var result: UsageResult<ClaudeUsageReport>?
+        var liveLimits: [UsageWindowReading]?
     }
 
     private struct State {
@@ -68,6 +69,8 @@ public final class AIUsageModule: UfuqModule {
 
     private let codexSessionsDir: String?
     private let antigravityDir: String?
+    private let claudeLimitSource: ClaudeLimitSource?
+    private let claudeEstimate: UsageEstimate?
     private let fileSource: FileSource
     private let directoryExists: @Sendable (String) -> Bool
     private let cache = ClaudeLogCache()
@@ -78,14 +81,18 @@ public final class AIUsageModule: UfuqModule {
         claudeDirs: [String],
         codexSessionsDir: String?,
         antigravityDir: String? = nil,
+        claudeLimitSource: ClaudeLimitSource? = nil,
+        claudeEstimate: UsageEstimate? = nil,
         fileSource: FileSource = LocalFileSource(),
         directoryExists: @escaping @Sendable (String) -> Bool = AIUsageModule.defaultDirectoryExists
     ) {
         self.codexSessionsDir = codexSessionsDir
         self.antigravityDir = antigravityDir
+        self.claudeLimitSource = claudeLimitSource
+        self.claudeEstimate = claudeEstimate
         self.fileSource = fileSource
         self.directoryExists = directoryExists
-        self.state = State(claude: claudeDirs.map { Account(dir: $0, name: ClaudeAccounts.label(forConfigDir: $0), result: nil) })
+        self.state = State(claude: claudeDirs.map { Account(dir: $0, name: ClaudeAccounts.label(forConfigDir: $0), result: nil, liveLimits: nil) })
     }
 
     public static let defaultDirectoryExists: @Sendable (String) -> Bool = { path in
@@ -96,13 +103,23 @@ public final class AIUsageModule: UfuqModule {
     // MARK: - Refresh
 
     public func refresh() async throws {
-        let (dirs, codexDir, agDir) = withLock { ($0.claude.map(\.dir), codexSessionsDir, antigravityDir) }
+        let (accounts, codexDir, agDir) = withLock { ($0.claude.map { ($0.dir, $0.name) }, codexSessionsDir, antigravityDir) }
         let source = fileSource
         let exists = directoryExists
         let cache = cache
-        let (claude, codex, antigravity) = await Task.detached {
-            () -> ([UsageResult<ClaudeUsageReport>], UsageResult<CodexRateLimits>?, UsageResult<AntigravityUsageReport>?) in
-            let claude = dirs.map { ClaudeLogParser.parse(configDir: $0, source: source, cache: cache) }
+        let limitSource = claudeLimitSource
+        let (claude, liveLimits, codex, antigravity) = await Task.detached {
+            () -> ([UsageResult<ClaudeUsageReport>], [[UsageWindowReading]?], UsageResult<CodexRateLimits>?, UsageResult<AntigravityUsageReport>?) in
+            let claude = accounts.map { ClaudeLogParser.parse(configDir: $0.0, source: source, cache: cache) }
+            var fetchedLimits: [[UsageWindowReading]?] = Array(repeating: nil, count: accounts.count)
+            if let limitSource {
+                for (i, acct) in accounts.enumerated() {
+                    let usageAcct = UsageAccount(id: "claude.\(acct.0)", provider: .claude, displayName: acct.1, configDir: acct.0)
+                    if let readings = try? await limitSource.fetchLimits(for: usageAcct), !readings.isEmpty {
+                        fetchedLimits[i] = readings
+                    }
+                }
+            }
             var codex: UsageResult<CodexRateLimits>?
             if let codexDir, exists(codexDir) {
                 codex = CodexParser.parse(sessionsDir: codexDir, source: source, now: Date())
@@ -111,11 +128,14 @@ public final class AIUsageModule: UfuqModule {
             if let agDir, exists(agDir) {
                 antigravity = AntigravityParser.parse(configDir: agDir, now: Date())
             }
-            return (claude, codex, antigravity)
+            return (claude, fetchedLimits, codex, antigravity)
         }.value
 
         let (continuation, events) = withLock { state -> (AsyncStream<PeekEvent>.Continuation?, [PeekEvent]) in
-            for (i, result) in claude.enumerated() where i < state.claude.count { state.claude[i].result = result }
+            for (i, result) in claude.enumerated() where i < state.claude.count {
+                state.claude[i].result = result
+                state.claude[i].liveLimits = i < liveLimits.count ? liveLimits[i] : nil
+            }
             state.codex = codex
             state.antigravity = antigravity
             return (state.peeks, updatePeeks(&state))
@@ -129,10 +149,23 @@ public final class AIUsageModule: UfuqModule {
         let snapshot = withLock { $0 }
         var out: [AIUsageLine] = []
         for account in snapshot.claude {
-            guard let result = account.result else { continue }
             let id = "claude.\(account.dir)"
+            if let live = account.liveLimits, !live.isEmpty {
+                out.append(AIUsageLine(id: id, provider: .claude, name: account.name, value: .limits(live)))
+                continue
+            }
+            guard let result = account.result else { continue }
             switch result {
             case .available(let report):
+                if let estimate = claudeEstimate {
+                    out.append(AIUsageLine(
+                        id: id,
+                        provider: .claude,
+                        name: account.name,
+                        value: .limits(estimate.readings(from: report, at: now))
+                    ))
+                    continue
+                }
                 let block = report.currentBlock(at: now)
                 let pace: Int?
                 let cost: Double?
@@ -191,6 +224,19 @@ public final class AIUsageModule: UfuqModule {
             ))
         case nil:
             break
+        }
+        return out
+    }
+
+    /// Readings exported to the paired Android/Windows companion over `/v1/snapshot`.
+    public func syncReadings(at now: Date) -> [SyncReading] {
+        var out: [SyncReading] = []
+        for line in lines(at: now) {
+            guard case .limits(let readings) = line.value else { continue }
+            let account = UsageAccount(id: line.id, provider: line.provider, displayName: line.name)
+            for reading in readings {
+                out.append(SyncReading(account: account, reading: reading))
+            }
         }
         return out
     }

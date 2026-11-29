@@ -63,10 +63,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             location: AppSettings.prayerLocation,
             settings: AppSettings.prayerSettings,
             preAdhanLead: AppSettings.prayerPreAdhanLead))
-        try? registry.register(AIUsageModule(
+        let aiModule = AIUsageModule(
             claudeDirs: ClaudeAccounts.configDirs(),
             codexSessionsDir: CodexParser.defaultSessionsDir(),
-            antigravityDir: AntigravityParser.defaultConfigDir()))
+            antigravityDir: AntigravityParser.defaultConfigDir(),
+            claudeLimitSource: ClaudeKeychainLimitSource(),
+            claudeEstimate: UsageEstimate(sessionBudgetTokens: 45_000_000, weeklyBudgetTokens: 300_000_000))
+        try? registry.register(aiModule)
         let agentModule = AgentStatusModule(
             directory: AgentStateStore.resolveDirectory(environment: ProcessInfo.processInfo.environment))
         try? registry.register(agentModule)
@@ -103,7 +106,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             isEnabled: AppSettings.audioAccessoryEnabled
         ))
         SyncService.shared.contentProvider = {
-            SyncSnapshotContent(agents: agentModule.syncAgents(at: Date()))
+            let now = Date()
+            return SyncSnapshotContent(
+                readings: aiModule.syncReadings(at: now),
+                agents: agentModule.syncAgents(at: now)
+            )
         }
         let controller = NotchController(registry: registry)
         controller.start()
