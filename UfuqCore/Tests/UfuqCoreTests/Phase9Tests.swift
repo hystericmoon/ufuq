@@ -124,6 +124,73 @@ final class Phase9Tests: XCTestCase {
         XCTAssertEqual(peek?.message, "Ufuq.dmg")
     }
 
+    func testDownloadsModuleWaitsForFirstReadyScanBeforeSettingBaseline() async throws {
+        let files = TestBox<[ActiveDownload]?>(nil)
+        let module = DownloadsModule(scanner: { files.value })
+        let stream = module.peekEvents()
+        var iterator = stream.makeAsyncIterator()
+
+        // First scan is not ready yet (nil): must not establish an empty baseline.
+        try await module.refresh()
+
+        // Second scan returns existing files: establishes baseline with no peeks.
+        files.value = [
+            ActiveDownload(path: "/tmp/old1.zip", fileName: "old1.zip", byteCount: 100, modifiedAt: baseDate, isInProgress: false),
+            ActiveDownload(path: "/tmp/old2.zip", fileName: "old2.zip", byteCount: 200, modifiedAt: baseDate, isInProgress: false)
+        ]
+        try await module.refresh()
+
+        // Third scan adds one fresh completed file: only fresh.dmg should emit a peek.
+        files.value?.append(
+            ActiveDownload(path: "/tmp/fresh.dmg", fileName: "fresh.dmg", byteCount: 300, modifiedAt: baseDate, isInProgress: false)
+        )
+        try await module.refresh()
+
+        let peek = await iterator.next()
+        XCTAssertEqual(peek?.title, "Download ready")
+        XCTAssertEqual(peek?.message, "fresh.dmg")
+    }
+
+    func testDownloadsModuleSummarizesBurstCompletions() async throws {
+        let now = TestBox(baseDate)
+        let files = TestBox<[ActiveDownload]>([
+            ActiveDownload(path: "/tmp/base.zip", fileName: "base.zip", byteCount: 100, modifiedAt: baseDate, isInProgress: false)
+        ])
+        let module = DownloadsModule(scanner: { files.value }, clock: { now.value })
+        let stream = module.peekEvents()
+        var iterator = stream.makeAsyncIterator()
+
+        try await module.refresh()
+
+        for index in 1...5 {
+            files.value.append(ActiveDownload(
+                path: "/tmp/burst-\(index).zip",
+                fileName: "burst-\(index).zip",
+                byteCount: 100,
+                modifiedAt: baseDate,
+                isInProgress: false
+            ))
+        }
+        try await module.refresh()
+
+        let batchPeek = await iterator.next()
+        XCTAssertEqual(batchPeek?.title, "Downloads ready")
+        XCTAssertEqual(batchPeek?.message, "5 new files")
+
+        files.value.append(ActiveDownload(
+            path: "/tmp/after.zip",
+            fileName: "after.zip",
+            byteCount: 100,
+            modifiedAt: baseDate,
+            isInProgress: false
+        ))
+        try await module.refresh()
+
+        let nextPeek = await iterator.next()
+        XCTAssertEqual(nextPeek?.title, "Download ready")
+        XCTAssertEqual(nextPeek?.message, "after.zip")
+    }
+
     func testAudioAccessoryModuleBaselineAndConnectPeek() async throws {
         let now = TestBox(baseDate)
         let devices = TestBox([AudioAccessory]())

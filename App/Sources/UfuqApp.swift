@@ -110,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         try? registry.register(timerModule)
         TimerControl.module = timerModule
         try? registry.register(DownloadsModule(
-            scanner: { DownloadsMonitor.scan() },
+            scanner: { DownloadsMonitor.scanIfReady() },
             isEnabled: AppSettings.downloadsEnabled
         ))
         try? registry.register(AudioAccessoryModule(
