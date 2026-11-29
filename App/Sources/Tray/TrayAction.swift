@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// One thing you can do with a tray item; the context menu, the keyboard and VoiceOver share the list.
 enum TrayAction: String, CaseIterable, Identifiable {
-    case open, reveal, share, airdrop, zip
+    case open, reveal, share, airdrop, beamToPhone, zip
     case png, jpeg, heic
     case compressVideo, makePDF, ocrText, removeBackground, transcribe
     case rename, pinFolder, remove
@@ -17,6 +17,7 @@ enum TrayAction: String, CaseIterable, Identifiable {
         case .reveal: return "Reveal in Finder"
         case .share: return "Share…"
         case .airdrop: return "AirDrop"
+        case .beamToPhone: return "Beam to Phone"
         case .zip: return "Zip"
         case .png: return "Convert to PNG"
         case .jpeg: return "Convert to JPEG"
@@ -38,6 +39,7 @@ enum TrayAction: String, CaseIterable, Identifiable {
         case .reveal: return "r"
         case .share: return "s"
         case .airdrop: return "a"
+        case .beamToPhone: return "m"
         case .zip: return "z"
         case .png: return "p"
         case .jpeg: return "j"
@@ -86,7 +88,9 @@ enum TrayAction: String, CaseIterable, Identifiable {
 
     /// The actions that make sense for this item, in menu order.
     static func available(for item: TrayItem) -> [TrayAction] {
-        var list: [TrayAction] = [.open, .reveal, .share, .airdrop, .zip]
+        var list: [TrayAction] = [.open, .reveal, .share, .airdrop]
+        if item.kind == .file { list.append(.beamToPhone) }
+        list.append(.zip)
         if isImage(item) {
             list += [.png, .jpeg, .heic, .ocrText, .removeBackground, .makePDF]
         } else if isVideo(item) {

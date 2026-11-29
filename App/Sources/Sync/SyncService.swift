@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import UfuqCore
+import UniformTypeIdentifiers
 
 /// Owns the sync server, the pairing key and the event log. Off unless the user turns on
 /// "Share with phone on this network".
@@ -22,10 +23,13 @@ final class SyncService: ObservableObject {
 
     /// What to share: wired to the usage and agent modules when they exist (empty until then).
     var contentProvider: @Sendable () async -> SyncSnapshotContent = { SyncSnapshotContent() }
+    /// Called on the main actor when the paired phone beams an item to the Mac.
+    var onBeamReceived: (@MainActor (SyncBeamPayload) -> Void)?
 
     /// True once a phone has connected with the current key.
     var hasPairedPhone: Bool { lastSeen != nil }
 
+    let beamStore = SyncBeamStore()
     private let log = SyncEventLog()
     private let keyStore: SyncKeyStore
     private var server: SyncServer?
@@ -68,6 +72,10 @@ final class SyncService: ObservableObject {
             sealer: sealer, log: log, content: { await provider() },
             onAuthenticated: { name, at in
                 Task { @MainActor in service.markSeen(name: name, at: at, revision: revision) }
+            },
+            beamStore: beamStore,
+            onBeamReceived: { payload in
+                await MainActor.run { service.onBeamReceived?(payload) }
             })
         let server = SyncServer(router: router, serviceName: "ufuq-\(deviceID)")
         server.onPortChange = { [weak self] port in
@@ -117,6 +125,68 @@ final class SyncService: ObservableObject {
         guard isRunning else { return }
         let log = log
         Task { await log.append(event, at: Date()) }
+    }
+
+    @discardableResult
+    func beamFile(url: URL) -> Bool {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue,
+              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attrs[.size] as? NSNumber,
+              size.intValue <= SyncBeamStore.maxFileBytes else {
+            return false
+        }
+        let id = UUID().uuidString.lowercased()
+        let filename = url.lastPathComponent
+        let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        let item = SyncBeamItem(
+            id: id, kind: .file, title: filename, mimeType: mimeType,
+            byteSize: size.int64Value, createdAt: Date(), source: "mac"
+        )
+        let store = beamStore
+        Task { await store.add(item, fileURL: url) }
+        publish(PeekEvent(id: "beam-\(id)", moduleID: "beam", title: "Beamed from Mac", message: filename, priority: .normal))
+        return true
+    }
+
+    func beamClipboard(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let id = UUID().uuidString.lowercased()
+        let preview = String(trimmed.prefix(80))
+        let item = SyncBeamItem(
+            id: id, kind: .clipboard, title: preview, mimeType: "text/plain",
+            text: text, byteSize: Int64(text.utf8.count), createdAt: Date(), source: "mac"
+        )
+        let store = beamStore
+        Task { await store.add(item) }
+        publish(PeekEvent(id: "beam-\(id)", moduleID: "beam", title: "Beamed from Mac", message: preview, priority: .normal))
+    }
+
+    func beamLink(_ urlString: String) {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let id = UUID().uuidString.lowercased()
+        let item = SyncBeamItem(
+            id: id, kind: .link, title: trimmed, mimeType: "text/uri-list",
+            text: trimmed, byteSize: Int64(trimmed.utf8.count), createdAt: Date(), source: "mac"
+        )
+        let store = beamStore
+        Task { await store.add(item) }
+        publish(PeekEvent(id: "beam-\(id)", moduleID: "beam", title: "Beamed from Mac", message: trimmed, priority: .normal))
+    }
+
+    func beamNote(title: String, body: String) {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveTitle = cleanTitle.isEmpty ? String(body.prefix(40)) : cleanTitle
+        let id = UUID().uuidString.lowercased()
+        let item = SyncBeamItem(
+            id: id, kind: .note, title: effectiveTitle, mimeType: "text/plain",
+            text: body, byteSize: Int64(body.utf8.count), createdAt: Date(), source: "mac"
+        )
+        let store = beamStore
+        Task { await store.add(item) }
+        publish(PeekEvent(id: "beam-\(id)", moduleID: "beam", title: "Beamed from Mac", message: effectiveTitle, priority: .normal))
     }
 
     private func markSeen(name: String?, at: Date, revision: Int) {

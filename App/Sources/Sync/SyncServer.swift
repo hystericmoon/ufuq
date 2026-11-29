@@ -12,6 +12,7 @@ final class SyncServer {
     private var connections: [ObjectIdentifier: NWConnection] = [:]
     private static let maxConnections = 16
     private static let headTimeout: TimeInterval = 10
+    private static let bodyTimeout: TimeInterval = 60
 
     /// Called on the main queue when the listener is ready (with its port) or stops (nil).
     var onPortChange: ((UInt16?) -> Void)?
@@ -74,28 +75,42 @@ final class SyncServer {
         connection.start(queue: queue)
         // A client that never finishes its request head is dropped.
         queue.asyncAfter(deadline: .now() + Self.headTimeout) { [weak connection] in
-            if let connection, self.connections[id] != nil, !self.handled.contains(id) { connection.cancel() }
+            if let connection, self.connections[id] != nil,
+               !self.headersReceived.contains(id), !self.handled.contains(id) {
+                connection.cancel()
+            }
         }
         receive(on: connection, buffer: Data())
     }
 
+    private var headersReceived: Set<ObjectIdentifier> = []
     private var handled: Set<ObjectIdentifier> = []
 
     private func receive(on connection: NWConnection, buffer: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, isComplete, error in
+        let id = ObjectIdentifier(connection)
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self, connection] data, _, isComplete, error in
             guard let self else { return }
             var buffer = buffer
             if let data { buffer.append(data) }
             if error != nil { connection.cancel(); return }
 
+            if !self.headersReceived.contains(id), buffer.range(of: Data("\r\n\r\n".utf8)) != nil {
+                self.headersReceived.insert(id)
+                self.queue.asyncAfter(deadline: .now() + Self.bodyTimeout) { [weak self, weak connection] in
+                    if let self, let connection, self.connections[id] != nil, !self.handled.contains(id) {
+                        connection.cancel()
+                    }
+                }
+            }
+
             switch HTTPRequestParser.parse(buffer) {
             case .incomplete:
                 if isComplete { connection.cancel() } else { self.receive(on: connection, buffer: buffer) }
             case .invalid(let status):
-                self.handled.insert(ObjectIdentifier(connection))
+                self.handled.insert(id)
                 self.send(HTTPResponse(status: status), on: connection)
             case .request(let request):
-                self.handled.insert(ObjectIdentifier(connection))
+                self.handled.insert(id)
                 Task {
                     let response = await self.router.handle(request)
                     self.queue.async { self.send(response, on: connection) }
@@ -105,9 +120,11 @@ final class SyncServer {
     }
 
     private func send(_ response: HTTPResponse, on connection: NWConnection) {
+        let id = ObjectIdentifier(connection)
         connection.send(content: response.serialized(), contentContext: .finalMessage, isComplete: true,
                         completion: .contentProcessed { [weak self] _ in
-            self?.handled.remove(ObjectIdentifier(connection))
+            self?.headersReceived.remove(id)
+            self?.handled.remove(id)
             connection.cancel()
         })
     }

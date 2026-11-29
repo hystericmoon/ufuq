@@ -192,26 +192,3 @@ private fun Heading(text: String) {
         modifier = Modifier.padding(top = 8.dp).semantics { heading() },
     )
 }
-
-/** The Mac page: pair, or show the paired Mac with "Forget this Mac". */
-@Composable
-fun MacSyncSection(macName: String?, onPair: () -> Unit, onForget: () -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Tokens.Card).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (macName == null) {
-            Text(stringResource(R.string.sync_settings_pair_hint), color = Tokens.Secondary, fontSize = 15.sp)
-            Button(
-                onClick = onPair,
-                modifier = Modifier.heightIn(min = 48.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Tokens.AccentPrayer, contentColor = Color.Black),
-            ) { Text(stringResource(R.string.sync_settings_pair)) }
-        } else {
-            Text(stringResource(R.string.sync_settings_paired, macName), color = Tokens.Primary, fontSize = 17.sp)
-            OutlinedButton(onClick = onForget, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.sync_settings_forget), color = Tokens.Critical)
-            }
-        }
-    }
-}

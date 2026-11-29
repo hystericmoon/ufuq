@@ -118,4 +118,45 @@ class SocketTransportTest {
     @Test fun rejectsNonHttpUrls() {
         assertFailsWith<IOException> { SocketTransport().get("https://example.com/", emptyMap(), 100) }
     }
+
+    @Test fun postSendsSealedBodyAndReadsReply(): Unit = runBlocking {
+        val server = ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())
+        var receivedMethodAndPath = ""
+        var receivedBody = ByteArray(0)
+        thread(isDaemon = true) {
+            server.accept().use { socket ->
+                val input = socket.getInputStream()
+                val head = StringBuilder()
+                while (!head.endsWith("\r\n\r\n")) head.append(input.read().toChar())
+                val lines = head.toString().split("\r\n")
+                receivedMethodAndPath = lines.first()
+                val contentLength = lines.first { it.startsWith("Content-Length:", ignoreCase = true) }
+                    .substringAfter(":").trim().toInt()
+                val buf = ByteArray(contentLength)
+                var read = 0
+                while (read < contentLength) {
+                    val n = input.read(buf, read, contentLength - read)
+                    if (n < 0) break
+                    read += n
+                }
+                receivedBody = buf
+                val ackJson = """{"version":1,"generatedAt":"2026-11-28T09:00:00Z","id":"p-1"}"""
+                socket.reply("200 OK", sealer.seal(ackJson.toByteArray()))
+            }
+        }
+        server.use {
+            val payload = SyncBeamPayload(
+                id = "p-1",
+                kind = "clipboard",
+                title = "hello",
+                text = "hello world",
+                createdAt = SyncFixtures.GENERATED,
+            )
+            val ack = assertIs<UsageResult.Available<SyncBeamAck>>(client(server).sendBeam(payload)).value
+            assertEquals("p-1", ack.id)
+            assertEquals("POST /v1/beam HTTP/1.1", receivedMethodAndPath)
+            val opened = sealer.open(receivedBody).toString(Charsets.UTF_8)
+            assertTrue(opened.contains("hello world"))
+        }
+    }
 }

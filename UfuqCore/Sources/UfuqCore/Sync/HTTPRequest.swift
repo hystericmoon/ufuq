@@ -6,12 +6,14 @@ public struct HTTPRequest: Equatable, Sendable {
     public var query: [String: String]
     /// Header names are lower-cased.
     public var headers: [String: String]
+    public var body: Data
 
-    public init(method: String, path: String, query: [String: String] = [:], headers: [String: String] = [:]) {
+    public init(method: String, path: String, query: [String: String] = [:], headers: [String: String] = [:], body: Data = Data()) {
         self.method = method
         self.path = path
         self.query = query
         self.headers = headers
+        self.body = body
     }
 }
 
@@ -23,9 +25,10 @@ public enum HTTPParseResult: Equatable, Sendable {
     case invalid(status: Int)
 }
 
-/// A minimal HTTP/1.1 request-head parser: GET only, no body. Anything else is rejected.
+/// A minimal HTTP/1.1 request parser supporting GET (no body) and POST (optional Content-Length body).
 public enum HTTPRequestParser {
     public static let maxHeadBytes = 8 * 1024
+    public static let maxBodyBytes = 25 * 1024 * 1024
 
     public static func parse(_ data: Data) -> HTTPParseResult {
         let terminator = Data("\r\n\r\n".utf8)
@@ -39,8 +42,9 @@ public enum HTTPRequestParser {
         let lines = head.components(separatedBy: "\r\n")
         let parts = lines[0].split(separator: " ", omittingEmptySubsequences: false).map(String.init)
         guard parts.count == 3, parts[2].hasPrefix("HTTP/1.") else { return .invalid(status: 400) }
-        guard parts[0] == "GET" else {
-            return .invalid(status: parts[0].allSatisfy({ $0.isUppercase }) && !parts[0].isEmpty ? 405 : 400)
+        let method = parts[0]
+        guard method == "GET" || method == "POST" else {
+            return .invalid(status: method.allSatisfy({ $0.isUppercase }) && !method.isEmpty ? 405 : 400)
         }
         let target = parts[1]
         guard target.hasPrefix("/") else { return .invalid(status: 400) }
@@ -52,9 +56,29 @@ public enum HTTPRequestParser {
             let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
             headers[name] = value
         }
-        // GET with a body is not part of this protocol.
-        if let length = headers["content-length"], length != "0" { return .invalid(status: 413) }
         if headers["transfer-encoding"] != nil { return .invalid(status: 413) }
+
+        var body = Data()
+        if method == "GET" {
+            if let length = headers["content-length"], length != "0" { return .invalid(status: 413) }
+        } else {
+            let contentLength: Int
+            if let lengthStr = headers["content-length"] {
+                guard let parsed = Int(lengthStr) else { return .invalid(status: 400) }
+                guard parsed >= 0, parsed <= maxBodyBytes else { return .invalid(status: 413) }
+                contentLength = parsed
+            } else {
+                contentLength = 0
+            }
+            let bodyStart = end.upperBound
+            let available = data.count - bodyStart
+            if available < contentLength {
+                return .incomplete
+            }
+            if contentLength > 0 {
+                body = Data(data[bodyStart..<(bodyStart + contentLength)])
+            }
+        }
 
         var path = target
         var query: [String: String] = [:]
@@ -67,7 +91,7 @@ public enum HTTPRequestParser {
                 query[key] = value
             }
         }
-        return .request(HTTPRequest(method: "GET", path: path, query: query, headers: headers))
+        return .request(HTTPRequest(method: method, path: path, query: query, headers: headers, body: body))
     }
 }
 

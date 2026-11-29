@@ -431,12 +431,16 @@ final class NotchController: NSObject {
         applyState(restoreFocus: false)
     }
 
-    private func enqueuePeek(_ event: PeekEvent) {
-        SyncService.shared.publish(event)
+    func showLocalPeek(_ event: PeekEvent) {
         queue.enqueue(event, at: Date())
         machine.setPeek(queue.current)
         announceIfNew()
         applyState(restoreFocus: false)
+    }
+
+    private func enqueuePeek(_ event: PeekEvent) {
+        SyncService.shared.publish(event)
+        showLocalPeek(event)
     }
 
     // MARK: - Tick

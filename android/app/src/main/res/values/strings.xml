@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Ufuq</string>
+    <string name="widget_description">Next prayer countdown and paired Mac AI usage.</string>
     <string name="tile_label">Next prayer</string>
     <string name="tile_no_location">Set a location</string>
     <string name="tile_description">%1$s in %2$s</string>

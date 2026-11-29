@@ -6,10 +6,15 @@ import app.ufuq.core.sync.AesGcmSealer
 import app.ufuq.core.sync.HttpSyncClient
 import app.ufuq.core.sync.PairingPayload
 import app.ufuq.core.sync.SocketTransport
+import app.ufuq.core.sync.SyncBeamAck
+import app.ufuq.core.sync.SyncBeamItem
+import app.ufuq.core.sync.SyncBeamList
+import app.ufuq.core.sync.SyncBeamPayload
 import app.ufuq.core.sync.SyncClient
 import app.ufuq.core.sync.SyncEvent
 import java.time.Clock
 import java.time.Duration
+import java.util.Collections
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -57,12 +62,19 @@ class SyncController(
     /** Raw sync events received from the Mac, for local history persistence. */
     val events: SharedFlow<SyncEvent> = _events
 
+    private val _beamItems = MutableSharedFlow<SyncBeamItem>(extraBufferCapacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Items beamed from Mac that haven't been processed yet. */
+    val beamItems: SharedFlow<SyncBeamItem> = _beamItems
+
     private val nudge = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     private var holders = 0
     private var job: Job? = null
     private var cursorDevice: String? = null
     private var cursor = 0L
+    @Volatile private var activeClient: SyncClient? = null
+    private val seenBeamIds = Collections.synchronizedSet(mutableSetOf<String>())
 
     fun acquire() {
         holders++
@@ -85,12 +97,15 @@ class SyncController(
     private suspend fun run() {
         source.pairing.collectLatest { pairing ->
             if (pairing == null) {
+                activeClient = null
+                seenBeamIds.clear()
                 _state.value = SyncState.Unpaired
                 return@collectLatest
             }
             if (cursorDevice != pairing.deviceId) {
                 cursorDevice = pairing.deviceId
                 cursor = 0
+                seenBeamIds.clear()
             }
             if (_state.value !is SyncState.Live && _state.value !is SyncState.Unreachable) {
                 _state.value = SyncState.Connecting(_state.value.dataOrNull)
@@ -99,16 +114,50 @@ class SyncController(
         }
     }
 
+    private suspend fun ensureClient(): SyncClient? {
+        activeClient?.let { return it }
+        val pairing = source.pairing.first() ?: return null
+        return clientFactory(locate(pairing)).also { activeClient = it }
+    }
+
+    suspend fun sendBeam(payload: SyncBeamPayload): UsageResult<SyncBeamAck> {
+        if (!online()) return UsageResult.Unavailable("Mac not reachable")
+        val client = ensureClient() ?: return UsageResult.Unavailable("Pair a Mac first")
+        return client.sendBeam(payload)
+    }
+
+    suspend fun fetchBeamItems(): UsageResult<SyncBeamList> {
+        if (!online()) return UsageResult.Unavailable("Mac not reachable")
+        val client = ensureClient() ?: return UsageResult.Unavailable("Pair a Mac first")
+        return client.beamItems()
+    }
+
+    suspend fun fetchBeamFile(id: String): UsageResult<ByteArray> {
+        if (!online()) return UsageResult.Unavailable("Mac not reachable")
+        val client = ensureClient() ?: return UsageResult.Unavailable("Pair a Mac first")
+        return client.beamFile(id)
+    }
+
     private suspend fun link(pairing: PairingPayload) = coroutineScope {
-        var client = clientFactory(locate(pairing))
+        var client = clientFactory(locate(pairing)).also { activeClient = it }
         var previousAgents: List<app.ufuq.core.sync.SyncAgent>? = null
         var relocate = false
         var halted = false
+        var beamSynced = false
 
         suspend fun refreshClient() {
             if (relocate) {
-                client = clientFactory(locate(pairing))
+                client = clientFactory(locate(pairing)).also { activeClient = it }
                 relocate = false
+            }
+        }
+
+        suspend fun syncBeamList(c: SyncClient) {
+            val list = (c.beamItems() as? UsageResult.Available)?.value ?: return
+            list.items.forEach { item ->
+                if (seenBeamIds.add(item.id)) {
+                    _beamItems.tryEmit(item)
+                }
             }
         }
 
@@ -125,6 +174,10 @@ class SyncController(
                         _state.value = SyncState.Live(SyncData(snapshot, clock.instant()))
                         SyncMapper.agentPeeks(previousAgents, snapshot.agents, strings).forEach(_peeks::tryEmit)
                         previousAgents = snapshot.agents
+                        if (!beamSynced) {
+                            beamSynced = true
+                            syncBeamList(client)
+                        }
                         withTimeoutOrNull(snapshotInterval.toMillis()) { nudge.first() }
                     }
                     is UsageResult.Unavailable -> {
@@ -156,6 +209,9 @@ class SyncController(
                         val now = clock.instant()
                         batch.events.forEach(_events::tryEmit)
                         batch.events.mapNotNull { SyncMapper.peek(it, now) }.forEach(_peeks::tryEmit)
+                        if (batch.events.any { it.moduleId == "beam" }) {
+                            syncBeamList(client)
+                        }
                         if (batch.events.isEmpty()) delay(EMPTY_POLL_GAP_MS)
                     }
                     is UsageResult.Unavailable -> {

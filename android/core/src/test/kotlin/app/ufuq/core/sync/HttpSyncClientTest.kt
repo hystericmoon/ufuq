@@ -127,4 +127,25 @@ class HttpSyncClientTest {
         assertEquals("Ab", SyncProtocol.clientHeaderValue("A\u00e9b\n"))
         assertEquals(SyncProtocol.MAX_CLIENT_NAME_LENGTH, SyncProtocol.clientHeaderValue("x".repeat(100))?.length)
     }
+
+    @Test fun beamItemsAndBeamFileDecrypt(): Unit = runBlocking {
+        val listJson = """{"version":1,"generatedAt":"2026-11-28T09:00:00Z","items":[{"id":"f 1","kind":"file","title":"doc.txt","mimeType":"text/plain","byteSize":5,"createdAt":"2026-11-28T09:00:00Z","source":"mac"}]}"""
+        val seenUrls = mutableListOf<String>()
+        val transport = SyncTransport { url, _, _ ->
+            seenUrls += url
+            if (url.contains("/v1/beam/file")) {
+                TransportResponse(200, sealer.seal("hello".toByteArray()))
+            } else {
+                TransportResponse(200, sealer.seal(listJson.toByteArray()))
+            }
+        }
+        val c = client(transport = transport)
+        val list = assertIs<UsageResult.Available<SyncBeamList>>(c.beamItems()).value
+        assertEquals(1, list.items.size)
+        assertEquals("doc.txt", list.items.first().title)
+
+        val bytes = assertIs<UsageResult.Available<ByteArray>>(c.beamFile("f 1")).value
+        assertEquals("hello", bytes.toString(Charsets.UTF_8))
+        assertEquals("http://10.0.0.5:49152/v1/beam/file?id=f%201", seenUrls.last())
+    }
 }
