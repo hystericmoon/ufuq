@@ -52,11 +52,4 @@ class SyncScreenshotTest {
     )
 
     @Test fun pageBPairAgain() = island("sync-09-page-b-pair-again", SyncState.PairAgain)
-
-    @Test fun settingsMacSection() = capture("sync-10-settings-mac-section") {
-        androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(16.dp)) {
-            MacSyncSection(macName = null, onPair = {}, onForget = {})
-            MacSyncSection(macName = "Mac mini", onPair = {}, onForget = {})
-        }
-    }
 }

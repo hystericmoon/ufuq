@@ -198,6 +198,74 @@ final class SyncRouterTests: XCTestCase {
         XCTAssertEqual(SyncRouter.clientName(from: ["x-ufuq-client": long])?.count, SyncProtocol.maxClientNameLength)
         XCTAssertEqual(SyncProtocol.clientHeader, "X-Ufuq-Client")
     }
+
+    func testBeamRoutesRoundTrip() async throws {
+        let store = SyncBeamStore(capacity: 2)
+        let item1 = SyncBeamItem(id: "b1", kind: .file, title: "hello.txt", mimeType: "text/plain", byteSize: 5, createdAt: now)
+        let item2 = SyncBeamItem(id: "b2", kind: .clipboard, title: "clip", text: "copied", byteSize: 6, createdAt: now)
+        let item3 = SyncBeamItem(id: "b3", kind: .note, title: "note", text: "body", byteSize: 4, createdAt: now)
+        await store.add(item1, fileData: Data("hello".utf8))
+        await store.add(item2)
+        await store.add(item3)
+
+        let received = BeamRecorder()
+        let sealer = FakeSealer(key: 0x5A)
+        let r = SyncRouter(
+            sealer: sealer,
+            log: SyncEventLog(pollInterval: .milliseconds(10)),
+            content: { SyncSnapshotContent() },
+            now: { self.now },
+            longPollTimeout: 0.2,
+            beamStore: store,
+            onBeamReceived: { payload in received.add(payload) }
+        )
+
+        // GET /v1/beam respects capacity=2 and newest-first ordering
+        let listResp = await r.handle(try request("/v1/beam"))
+        XCTAssertEqual(listResp.status, 200)
+        let list = try SyncCoding.decode(SyncBeamList.self, from: try sealer.open(listResp.body))
+        XCTAssertEqual(list.items.map(\.id), ["b3", "b2"])
+
+        // GET /v1/beam/file returns 404 when evicted, 200 when present
+        let missingFile = await r.handle(try request("/v1/beam/file", query: ["id": "b1"], at: now.addingTimeInterval(1)))
+        XCTAssertEqual(missingFile.status, 404)
+        await store.add(item1, fileData: Data("hello".utf8))
+        let fileResp = await r.handle(try request("/v1/beam/file", query: ["id": "b1"], at: now.addingTimeInterval(2)))
+        XCTAssertEqual(fileResp.status, 200)
+        XCTAssertEqual(try sealer.open(fileResp.body), Data("hello".utf8))
+
+        // Method mismatch -> 405
+        var badMethod = try request("/v1/snapshot", at: now.addingTimeInterval(3))
+        badMethod.method = "POST"
+        let badMethodResp = await r.handle(badMethod)
+        XCTAssertEqual(badMethodResp.status, 405)
+
+        // POST /v1/beam happy path
+        let payload = SyncBeamPayload(id: "phone-1", kind: .link, title: "https://ufuq.app", text: "https://ufuq.app", createdAt: now)
+        var postReq = try request("/v1/beam", at: now.addingTimeInterval(4))
+        postReq.method = "POST"
+        postReq.body = try sealer.seal(try SyncCoding.encode(payload))
+        let postResp = await r.handle(postReq)
+        XCTAssertEqual(postResp.status, 200)
+        let ack = try SyncCoding.decode(SyncBeamAck.self, from: try sealer.open(postResp.body))
+        XCTAssertEqual(ack.id, "phone-1")
+        XCTAssertEqual(received.items, [payload])
+
+        // POST /v1/beam with skewed timestamp -> 400
+        let stalePayload = SyncBeamPayload(id: "phone-2", kind: .note, title: "old", createdAt: now.addingTimeInterval(-600))
+        var staleReq = try request("/v1/beam", at: now.addingTimeInterval(5))
+        staleReq.method = "POST"
+        staleReq.body = try sealer.seal(try SyncCoding.encode(stalePayload))
+        let staleResp = await r.handle(staleReq)
+        XCTAssertEqual(staleResp.status, 400)
+    }
+}
+
+private final class BeamRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [SyncBeamPayload] = []
+    func add(_ item: SyncBeamPayload) { lock.lock(); defer { lock.unlock() }; stored.append(item) }
+    var items: [SyncBeamPayload] { lock.lock(); defer { lock.unlock() }; return stored }
 }
 
 /// Collects `onAuthenticated` calls from the router's `@Sendable` closure.

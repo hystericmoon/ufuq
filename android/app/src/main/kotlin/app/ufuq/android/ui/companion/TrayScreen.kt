@@ -128,6 +128,9 @@ fun TrayScreen(
     onSaveNote: (id: Long?, title: String, body: String, pinned: Boolean) -> Unit,
     onToggleNotePin: (QuickNoteEntity) -> Unit,
     onDeleteNote: (QuickNoteEntity) -> Unit,
+    onBeamShelfItem: (ShelfItemEntity) -> Unit = {},
+    onBeamClip: (ClipboardEntity) -> Unit = {},
+    onBeamNote: (QuickNoteEntity) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showTextBeamDialog by rememberSaveable { mutableStateOf(false) }
@@ -154,6 +157,7 @@ fun TrayScreen(
                     onDeleteItem = onDeleteShelfItem,
                     onClearUnpinned = onClearUnpinnedShelf,
                     onCopyText = onCopyText,
+                    onBeamItem = onBeamShelfItem,
                     horizontalPadding = 0.dp,
                     modifier = Modifier.weight(1f),
                 )
@@ -174,6 +178,7 @@ fun TrayScreen(
                             onTogglePin = onToggleClipPin,
                             onDelete = onDeleteClip,
                             onClearUnpinned = onClearUnpinnedClips,
+                            onBeamClip = onBeamClip,
                             horizontalPadding = 0.dp,
                             modifier = Modifier.weight(1f),
                         )
@@ -185,6 +190,7 @@ fun TrayScreen(
                             onTogglePin = onToggleNotePin,
                             onDelete = onDeleteNote,
                             onCopyText = onCopyText,
+                            onBeamNote = onBeamNote,
                             horizontalPadding = 0.dp,
                             modifier = Modifier.weight(1f),
                         )
@@ -213,6 +219,7 @@ fun TrayScreen(
                             onDeleteItem = onDeleteShelfItem,
                             onClearUnpinned = onClearUnpinnedShelf,
                             onCopyText = onCopyText,
+                            onBeamItem = onBeamShelfItem,
                             modifier = Modifier.fillMaxSize(),
                         )
 
@@ -224,6 +231,7 @@ fun TrayScreen(
                             onTogglePin = onToggleClipPin,
                             onDelete = onDeleteClip,
                             onClearUnpinned = onClearUnpinnedClips,
+                            onBeamClip = onBeamClip,
                             modifier = Modifier.fillMaxSize(),
                         )
 
@@ -234,6 +242,7 @@ fun TrayScreen(
                             onTogglePin = onToggleNotePin,
                             onDelete = onDeleteNote,
                             onCopyText = onCopyText,
+                            onBeamNote = onBeamNote,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -393,6 +402,7 @@ private fun BeamPane(
     onDeleteItem: (ShelfItemEntity) -> Unit,
     onClearUnpinned: () -> Unit,
     onCopyText: (String) -> Unit,
+    onBeamItem: (ShelfItemEntity) -> Unit = {},
     horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp,
     modifier: Modifier = Modifier,
 ) {
@@ -564,6 +574,7 @@ private fun BeamPane(
                             context.startActivity(Intent.createChooser(shareIntent, "Share from Ufuq Shelf"))
                         },
                         onCopy = item.textContent?.let { text -> { onCopyText(text) } },
+                        onBeam = { onBeamItem(item) },
                     )
                 }
             }
@@ -578,6 +589,7 @@ private fun TrayShelfCard(
     onDelete: () -> Unit,
     onShare: () -> Unit,
     onCopy: (() -> Unit)?,
+    onBeam: () -> Unit,
 ) {
     val ufuq = LocalUfuqColors.current
     val isImage = item.mimeType.startsWith("image/") && item.uriString != null
@@ -657,6 +669,13 @@ private fun TrayShelfCard(
                     )
                 }
             }
+            IconButton(onClick = onBeam, modifier = Modifier.minimumInteractiveComponentSize()) {
+                Icon(
+                    imageVector = Icons.Rounded.FileUpload,
+                    contentDescription = "Beam to Mac",
+                    tint = ufuq.horizonCyan,
+                )
+            }
             IconButton(onClick = onShare, modifier = Modifier.minimumInteractiveComponentSize()) {
                 Icon(
                     imageVector = Icons.Rounded.Share,
@@ -691,6 +710,7 @@ private fun ClipsPane(
     onTogglePin: (ClipboardEntity) -> Unit,
     onDelete: (ClipboardEntity) -> Unit,
     onClearUnpinned: () -> Unit,
+    onBeamClip: (ClipboardEntity) -> Unit = {},
     horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp,
     modifier: Modifier = Modifier,
 ) {
@@ -813,6 +833,7 @@ private fun ClipsPane(
                         onCopy = { onCopyText(clip.content) },
                         onTogglePin = { onTogglePin(clip) },
                         onDelete = { onDelete(clip) },
+                        onBeam = { onBeamClip(clip) },
                     )
                 }
             }
@@ -826,6 +847,7 @@ private fun TrayClipboardCard(
     onCopy: () -> Unit,
     onTogglePin: () -> Unit,
     onDelete: () -> Unit,
+    onBeam: () -> Unit,
 ) {
     val ufuq = LocalUfuqColors.current
     val accent = when (clip.kind) {
@@ -892,6 +914,13 @@ private fun TrayClipboardCard(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            IconButton(onClick = onBeam, modifier = Modifier.minimumInteractiveComponentSize()) {
+                Icon(
+                    imageVector = Icons.Rounded.FileUpload,
+                    contentDescription = "Beam to Mac",
+                    tint = ufuq.horizonCyan,
+                )
+            }
             IconButton(onClick = onCopy, modifier = Modifier.minimumInteractiveComponentSize()) {
                 Icon(Icons.Rounded.ContentCopy, contentDescription = stringResource(R.string.action_copy))
             }
@@ -921,6 +950,7 @@ private fun NotesPane(
     onTogglePin: (QuickNoteEntity) -> Unit,
     onDelete: (QuickNoteEntity) -> Unit,
     onCopyText: (String) -> Unit,
+    onBeamNote: (QuickNoteEntity) -> Unit = {},
     horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp,
     modifier: Modifier = Modifier,
 ) {
@@ -995,6 +1025,16 @@ private fun NotesPane(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End,
                         ) {
+                            IconButton(
+                                onClick = { onBeamNote(note) },
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FileUpload,
+                                    contentDescription = "Beam to Mac",
+                                    tint = ufuq.horizonCyan,
+                                )
+                            }
                             IconButton(
                                 onClick = { onCopyText("${note.title}\n${note.body}".trim()) },
                                 modifier = Modifier.minimumInteractiveComponentSize(),

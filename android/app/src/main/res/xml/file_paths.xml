@@ -2,4 +2,6 @@
 <paths>
     <!-- Downloaded update APKs, handed to the system installer (update/UpdateRepository.kt). -->
     <cache-path name="updates" path="updates/" />
+    <!-- Files beamed from Mac, shared via FileProvider. -->
+    <cache-path name="beam" path="beam/" />
 </paths>

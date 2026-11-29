@@ -150,3 +150,95 @@ public protocol SyncSealer: Sendable {
     func seal(_ plaintext: Data) throws -> Data
     func open(_ sealed: Data) throws -> Data
 }
+
+// MARK: - Beam (Mac <-> Android)
+
+public enum SyncBeamKind: String, Codable, Equatable, Sendable {
+    case file, link, clipboard, note
+}
+
+public struct SyncBeamItem: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var kind: SyncBeamKind
+    public var title: String
+    public var mimeType: String?
+    public var text: String?
+    public var byteSize: Int64
+    public var createdAt: Date
+    public var source: String
+
+    public init(
+        id: String,
+        kind: SyncBeamKind,
+        title: String,
+        mimeType: String? = nil,
+        text: String? = nil,
+        byteSize: Int64 = 0,
+        createdAt: Date,
+        source: String = "mac"
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.mimeType = mimeType
+        self.text = text
+        self.byteSize = byteSize
+        self.createdAt = createdAt
+        self.source = source
+    }
+}
+
+/// `GET /v1/beam`.
+public struct SyncBeamList: Codable, Equatable, Sendable {
+    public var version: Int
+    public var generatedAt: Date
+    public var items: [SyncBeamItem]
+
+    public init(version: Int = SyncProtocol.version, generatedAt: Date, items: [SyncBeamItem]) {
+        self.version = version
+        self.generatedAt = generatedAt
+        self.items = items
+    }
+}
+
+/// `POST /v1/beam`.
+public struct SyncBeamPayload: Codable, Equatable, Sendable {
+    public var id: String
+    public var kind: SyncBeamKind
+    public var title: String
+    public var mimeType: String?
+    public var text: String?
+    public var fileBase64: String?
+    public var createdAt: Date
+
+    public init(
+        id: String,
+        kind: SyncBeamKind,
+        title: String,
+        mimeType: String? = nil,
+        text: String? = nil,
+        fileBase64: String? = nil,
+        createdAt: Date
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.mimeType = mimeType
+        self.text = text
+        self.fileBase64 = fileBase64
+        self.createdAt = createdAt
+    }
+}
+
+/// `POST /v1/beam` response.
+public struct SyncBeamAck: Codable, Equatable, Sendable {
+    public var version: Int
+    public var generatedAt: Date
+    public var id: String
+
+    public init(version: Int = SyncProtocol.version, generatedAt: Date, id: String) {
+        self.version = version
+        self.generatedAt = generatedAt
+        self.id = id
+    }
+}

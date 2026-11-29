@@ -125,6 +125,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             )
         }
         let controller = NotchController(registry: registry)
+        SyncService.shared.onBeamReceived = { [weak controller] payload in
+            Self.handleIncomingBeam(payload, controller: controller)
+        }
         controller.start()
         self.controller = controller
         SyncService.shared.apply()
@@ -136,5 +139,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 }
             }
         }
+    }
+
+    @MainActor
+    private static func handleIncomingBeam(_ payload: SyncBeamPayload, controller: NotchController?) {
+        switch payload.kind {
+        case .file:
+            guard let b64 = payload.fileBase64,
+                  let data = Data(base64Encoded: b64) else { return }
+            let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+                ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
+            let dir = downloads.appendingPathComponent("Ufuq", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let rawName = (payload.title as NSString).lastPathComponent
+            let safeName = rawName.isEmpty || rawName == "." || rawName == ".." ? "beamed-file" : rawName
+            let destURL = uniqueFileURL(in: dir, filename: safeName)
+            do {
+                try data.write(to: destURL, options: .atomic)
+                TrayController.shared.add(urls: [destURL])
+                FeedbackEngine.shared.trigger(.fileDrop)
+                controller?.showLocalPeek(PeekEvent(
+                    id: "beam-in-\(payload.id)",
+                    moduleID: "beam",
+                    title: "Beamed from Phone",
+                    message: destURL.lastPathComponent,
+                    priority: .normal
+                ))
+            } catch {
+                NSLog("Ufuq beam: failed writing received file: \(error)")
+            }
+        case .clipboard, .link, .note:
+            let content = payload.text ?? payload.title
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(content, forType: .string)
+            FeedbackEngine.shared.trigger(.peekAlert)
+            let preview = String(content.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+            controller?.showLocalPeek(PeekEvent(
+                id: "beam-in-\(payload.id)",
+                moduleID: "beam",
+                title: "Beamed from Phone",
+                message: preview,
+                priority: .normal
+            ))
+        }
+    }
+
+    private static func uniqueFileURL(in directory: URL, filename: String) -> URL {
+        let fm = FileManager.default
+        var candidate = directory.appendingPathComponent(filename)
+        if !fm.fileExists(atPath: candidate.path) { return candidate }
+        let base = (filename as NSString).deletingPathExtension
+        let ext = (filename as NSString).pathExtension
+        for n in 2...999 {
+            let name = ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)"
+            candidate = directory.appendingPathComponent(name)
+            if !fm.fileExists(atPath: candidate.path) { return candidate }
+        }
+        return directory.appendingPathComponent("\(UUID().uuidString.prefix(8))-\(filename)")
     }
 }

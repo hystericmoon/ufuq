@@ -17,19 +17,39 @@ import java.net.Socket
  */
 class SocketTransport(
     private val connectTimeoutMillis: Int = 5_000,
-    private val maxBodyBytes: Int = 4 * 1024 * 1024,
+    private val maxBodyBytes: Int = 32 * 1024 * 1024,
 ) : SyncTransport {
-    override fun get(url: String, headers: Map<String, String>, readTimeoutMillis: Int): TransportResponse {
+    override fun get(url: String, headers: Map<String, String>, readTimeoutMillis: Int): TransportResponse =
+        sendRequest("GET", url, headers, null, readTimeoutMillis)
+
+    override fun post(
+        url: String,
+        headers: Map<String, String>,
+        body: ByteArray,
+        readTimeoutMillis: Int,
+    ): TransportResponse = sendRequest("POST", url, headers, body, readTimeoutMillis)
+
+    private fun sendRequest(
+        method: String,
+        url: String,
+        headers: Map<String, String>,
+        body: ByteArray?,
+        readTimeoutMillis: Int,
+    ): TransportResponse {
         val target = Target.parse(url)
         Socket().use { socket ->
             socket.connect(InetSocketAddress(target.host, target.port), connectTimeoutMillis)
             socket.soTimeout = readTimeoutMillis
             socket.tcpNoDelay = true
             val request = buildString {
-                append("GET ").append(target.path).append(" HTTP/1.1\r\n")
+                append(method).append(' ').append(target.path).append(" HTTP/1.1\r\n")
                 append("Host: ").append(target.hostHeader).append("\r\n")
                 append("Accept: */*\r\n")
                 append("Connection: close\r\n")
+                if (body != null) {
+                    append("Content-Type: application/octet-stream\r\n")
+                    append("Content-Length: ").append(body.size).append("\r\n")
+                }
                 headers.forEach { (name, value) ->
                     require('\r' !in name + value && '\n' !in name + value) { "bad header" }
                     append(name).append(": ").append(value).append("\r\n")
@@ -38,6 +58,9 @@ class SocketTransport(
             }
             socket.getOutputStream().apply {
                 write(request.toByteArray(Charsets.US_ASCII))
+                if (body != null && body.isNotEmpty()) {
+                    write(body)
+                }
                 flush()
             }
             return readResponse(socket.getInputStream())

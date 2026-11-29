@@ -142,3 +142,42 @@ data class SyncEventBatch(
     val latestSeq: Long,
     val events: List<SyncEvent>,
 )
+
+@Serializable
+data class SyncBeamItem(
+    val id: String,
+    /** `file`, `link`, `clipboard` or `note`. */
+    val kind: String,
+    val title: String,
+    val mimeType: String? = null,
+    val text: String? = null,
+    val byteSize: Long = 0L,
+    @Serializable(with = InstantIso::class) val createdAt: Instant,
+    val source: String = "mac",
+)
+
+@Serializable
+data class SyncBeamList(
+    val version: Int = SyncProtocol.VERSION,
+    @Serializable(with = InstantIso::class) val generatedAt: Instant,
+    val items: List<SyncBeamItem>,
+)
+
+@Serializable
+data class SyncBeamPayload(
+    val id: String,
+    /** `file`, `link`, `clipboard` or `note`. */
+    val kind: String,
+    val title: String,
+    val mimeType: String? = null,
+    val text: String? = null,
+    val fileBase64: String? = null,
+    @Serializable(with = InstantIso::class) val createdAt: Instant,
+)
+
+@Serializable
+data class SyncBeamAck(
+    val version: Int = SyncProtocol.VERSION,
+    @Serializable(with = InstantIso::class) val generatedAt: Instant,
+    val id: String,
+)

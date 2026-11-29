@@ -2,7 +2,10 @@ package app.ufuq.android
 
 import android.content.Context
 import android.os.Build
+import androidx.core.content.FileProvider
+import app.ufuq.core.UsageResult
 import app.ufuq.core.sync.SyncProtocol
+import java.io.File
 import app.ufuq.android.activities.ActivitiesListenerAdapter
 import app.ufuq.android.activities.AndroidActivityStrings
 import app.ufuq.android.activities.OtherAppsModule
@@ -111,6 +114,52 @@ class AppGraph(val context: Context) {
         scope.launch {
             sync.events.collect { event ->
                 runCatching { companionRepository.recordSyncEvent(event) }
+            }
+        }
+        scope.launch(Dispatchers.IO) {
+            sync.beamItems.collect { item ->
+                runCatching {
+                    when (item.kind) {
+                        "file" -> {
+                            val bytes = (sync.fetchBeamFile(item.id) as? UsageResult.Available)?.value ?: return@runCatching
+                            val dir = File(context.cacheDir, "beam").apply { mkdirs() }
+                            val safeName = item.title.replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "beamed-file" }
+                            val file = File(dir, "${item.id}-$safeName")
+                            file.writeBytes(bytes)
+                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                            companionRepository.addShelfItem(
+                                title = item.title,
+                                mimeType = item.mimeType ?: "application/octet-stream",
+                                uriString = uri.toString(),
+                                byteSize = item.byteSize,
+                                sourceLabel = "Mac",
+                            )
+                        }
+                        "link" -> {
+                            val url = item.text ?: item.title
+                            companionRepository.addShelfItem(
+                                title = item.title,
+                                mimeType = "text/uri-list",
+                                textContent = url,
+                                byteSize = url.length.toLong(),
+                                sourceLabel = "Mac",
+                            )
+                            companionRepository.addClipboardClip(url, originLabel = "Mac")
+                        }
+                        "clipboard" -> {
+                            val text = item.text ?: item.title
+                            companionRepository.addClipboardClip(text, originLabel = "Mac")
+                        }
+                        "note" -> {
+                            companionRepository.saveNote(
+                                id = null,
+                                title = item.title,
+                                body = item.text ?: "",
+                                isPinned = false,
+                            )
+                        }
+                    }
+                }
             }
         }
     }

@@ -100,7 +100,11 @@ import app.ufuq.android.update.UpdateScreen
 import app.ufuq.core.sync.SyncAgentState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import java.util.Base64
+import java.util.UUID
 import kotlinx.coroutines.launch
+import app.ufuq.core.UsageResult
+import app.ufuq.core.sync.SyncBeamPayload
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
@@ -470,7 +474,10 @@ fun UfuqCompanionApp(
     }
 
     if (activeSubRoute != SubRoute.NONE) {
-        UfuqTheme {
+        UfuqCompanionTheme(
+            themeMode = settings.themeMode,
+            colorTheme = settings.colorTheme,
+        ) {
             when (activeSubRoute) {
                 SubRoute.PAIRING -> PairingRoute(
                     initialCode = pairLink.value,
@@ -702,6 +709,83 @@ fun UfuqCompanionApp(
                                     },
                                     onToggleNotePin = { note -> scope.launch { graph.companionRepository.toggleNotePin(note) } },
                                     onDeleteNote = { note -> scope.launch { graph.companionRepository.deleteNote(note.id) } },
+                                    onBeamShelfItem = { item ->
+                                        scope.launch {
+                                            val payload = withContext(Dispatchers.IO) {
+                                                val uriStr = item.uriString
+                                                if (uriStr != null) {
+                                                    val bytes = context.contentResolver.openInputStream(Uri.parse(uriStr))?.use { it.readBytes() }
+                                                    if (bytes == null) {
+                                                        null to "Could not read file"
+                                                    } else if (bytes.size > 18 * 1024 * 1024) {
+                                                        null to "File too large (18 MB max)"
+                                                    } else {
+                                                        SyncBeamPayload(
+                                                            id = UUID.randomUUID().toString(),
+                                                            kind = "file",
+                                                            title = item.title,
+                                                            mimeType = item.mimeType,
+                                                            fileBase64 = Base64.getEncoder().encodeToString(bytes),
+                                                            createdAt = Instant.now(),
+                                                        ) to null
+                                                    }
+                                                } else {
+                                                    val text = item.textContent ?: item.title
+                                                    val kind = if (text.startsWith("http://", true) || text.startsWith("https://", true)) "link" else "note"
+                                                    SyncBeamPayload(
+                                                        id = UUID.randomUUID().toString(),
+                                                        kind = kind,
+                                                        title = item.title,
+                                                        mimeType = item.mimeType,
+                                                        text = text,
+                                                        createdAt = Instant.now(),
+                                                    ) to null
+                                                }
+                                            }
+                                            val (beam, err) = payload
+                                            if (beam == null) {
+                                                showToast(err ?: "Beam failed")
+                                            } else {
+                                                when (val res = graph.sync.sendBeam(beam)) {
+                                                    is UsageResult.Available -> showToast("Beamed \"${item.title}\" to Mac")
+                                                    is UsageResult.Unavailable -> showToast(res.reason)
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onBeamClip = { clip ->
+                                        scope.launch {
+                                            val kind = if (clip.kind == "LINK") "link" else "clipboard"
+                                            val payload = SyncBeamPayload(
+                                                id = UUID.randomUUID().toString(),
+                                                kind = kind,
+                                                title = clip.content.take(80),
+                                                mimeType = "text/plain",
+                                                text = clip.content,
+                                                createdAt = Instant.now(),
+                                            )
+                                            when (val res = graph.sync.sendBeam(payload)) {
+                                                is UsageResult.Available -> showToast("Beamed clip to Mac")
+                                                is UsageResult.Unavailable -> showToast(res.reason)
+                                            }
+                                        }
+                                    },
+                                    onBeamNote = { note ->
+                                        scope.launch {
+                                            val payload = SyncBeamPayload(
+                                                id = UUID.randomUUID().toString(),
+                                                kind = "note",
+                                                title = note.title,
+                                                mimeType = "text/plain",
+                                                text = note.body.ifBlank { note.title },
+                                                createdAt = Instant.now(),
+                                            )
+                                            when (val res = graph.sync.sendBeam(payload)) {
+                                                is UsageResult.Available -> showToast("Beamed \"${note.title}\" to Mac")
+                                                is UsageResult.Unavailable -> showToast(res.reason)
+                                            }
+                                        }
+                                    },
                                 )
 
                                 CompanionTab.PULSE -> PulseScreen(

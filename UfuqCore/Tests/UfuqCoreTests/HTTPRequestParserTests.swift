@@ -19,8 +19,19 @@ final class HTTPRequestParserTests: XCTestCase {
     }
 
     func testRejectsOtherMethods() {
-        XCTAssertEqual(parse("POST /v1/snapshot HTTP/1.1\r\n\r\n"), .invalid(status: 405))
+        XCTAssertEqual(parse("PUT /v1/snapshot HTTP/1.1\r\n\r\n"), .invalid(status: 405))
         XCTAssertEqual(parse("DELETE / HTTP/1.1\r\n\r\n"), .invalid(status: 405))
+    }
+
+    func testParsesPostWithBodyAndIncomplete() {
+        XCTAssertEqual(parse("POST /v1/beam HTTP/1.1\r\nContent-Length: 5\r\n\r\nhel"), .incomplete)
+        let result = parse("POST /v1/beam HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello")
+        guard case .request(let r) = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(r.method, "POST")
+        XCTAssertEqual(r.path, "/v1/beam")
+        XCTAssertEqual(r.body, Data("hello".utf8))
+        XCTAssertEqual(parse("POST /v1/beam HTTP/1.1\r\nContent-Length: abc\r\n\r\n"), .invalid(status: 400))
+        XCTAssertEqual(parse("POST /v1/beam HTTP/1.1\r\nContent-Length: \(HTTPRequestParser.maxBodyBytes + 1)\r\n\r\n"), .invalid(status: 413))
     }
 
     func testRejectsMalformed() {

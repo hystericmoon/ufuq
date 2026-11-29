@@ -985,6 +985,7 @@ struct ClipboardTile: View {
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
+                    Button("Beam to Phone") { SyncService.shared.beamClipboard(item.text) }
                     Button(item.isPinned ? "Unpin" : "Pin") { monitor.togglePin(item.id) }
                     Button("Delete", role: .destructive) { monitor.remove(item.id) }
                     Divider()

@@ -4,6 +4,7 @@ import app.ufuq.core.UsageResult
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
+import java.net.URLEncoder
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -19,25 +20,60 @@ interface SyncClient {
 
     /** Long-polls (up to 30 s) for events after [since]; an empty batch means nothing happened. */
     suspend fun events(since: Long): UsageResult<SyncEventBatch>
+
+    suspend fun beamItems(): UsageResult<SyncBeamList> = UsageResult.Unavailable("Not supported")
+
+    suspend fun beamFile(id: String): UsageResult<ByteArray> = UsageResult.Unavailable("Not supported")
+
+    suspend fun sendBeam(payload: SyncBeamPayload): UsageResult<SyncBeamAck> = UsageResult.Unavailable("Not supported")
 }
 
 class TransportResponse(val status: Int, val body: ByteArray)
 
-/** One blocking GET. Throws [IOException] when the Mac cannot be reached. */
+/** Blocking HTTP transport. Throws [IOException] when the Mac cannot be reached. */
 fun interface SyncTransport {
     fun get(url: String, headers: Map<String, String>, readTimeoutMillis: Int): TransportResponse
+
+    fun post(
+        url: String,
+        headers: Map<String, String>,
+        body: ByteArray,
+        readTimeoutMillis: Int,
+    ): TransportResponse = throw UnsupportedOperationException("POST not supported")
 }
 
 /** The default transport, on `java.net.HttpURLConnection` (no third-party HTTP library). */
 class HttpUrlTransport(private val connectTimeoutMillis: Int = 5_000) : SyncTransport {
-    override fun get(url: String, headers: Map<String, String>, readTimeoutMillis: Int): TransportResponse {
+    override fun get(url: String, headers: Map<String, String>, readTimeoutMillis: Int): TransportResponse =
+        request("GET", url, headers, null, readTimeoutMillis)
+
+    override fun post(
+        url: String,
+        headers: Map<String, String>,
+        body: ByteArray,
+        readTimeoutMillis: Int,
+    ): TransportResponse = request("POST", url, headers, body, readTimeoutMillis)
+
+    private fun request(
+        method: String,
+        url: String,
+        headers: Map<String, String>,
+        body: ByteArray?,
+        readTimeoutMillis: Int,
+    ): TransportResponse {
         val connection = URI(url).toURL().openConnection() as HttpURLConnection
         try {
-            connection.requestMethod = "GET"
+            connection.requestMethod = method
             connection.connectTimeout = connectTimeoutMillis
             connection.readTimeout = readTimeoutMillis
             connection.useCaches = false
             headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
+            if (body != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/octet-stream")
+                connection.setFixedLengthStreamingMode(body.size)
+                connection.outputStream.use { it.write(body) }
+            }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             return TransportResponse(status, stream?.use { it.readBytes() } ?: ByteArray(0))
@@ -71,20 +107,69 @@ class HttpSyncClient(
             Triple(batch, batch.version, batch.generatedAt)
         }
 
+    override suspend fun beamItems(): UsageResult<SyncBeamList> =
+        fetch("/v1/beam", SNAPSHOT_TIMEOUT_MS) { text ->
+            val list = SyncJson.decodeFromString(SyncBeamList.serializer(), text)
+            Triple(list, list.version, list.generatedAt)
+        }
+
+    override suspend fun beamFile(id: String): UsageResult<ByteArray> = withContext(Dispatchers.IO) {
+        val encodedId = URLEncoder.encode(id, "UTF-8").replace("+", "%20")
+        val response = try {
+            transport.get("http://${hostForUrl(host)}:${pairing.port}/v1/beam/file?id=$encodedId", authHeaders(), BEAM_TIMEOUT_MS)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            return@withContext UsageResult.Unavailable("Mac not reachable")
+        }
+        when {
+            response.status == 401 -> UsageResult.Unavailable(PAIR_AGAIN)
+            response.status != 200 -> UsageResult.Unavailable("Mac replied with HTTP ${response.status}")
+            else -> try {
+                UsageResult.Available(sealer.open(response.body))
+            } catch (e: SealException) {
+                UsageResult.Unavailable(PAIR_AGAIN)
+            }
+        }
+    }
+
+    override suspend fun sendBeam(payload: SyncBeamPayload): UsageResult<SyncBeamAck> = withContext(Dispatchers.IO) {
+        val response = try {
+            val plain = SyncJson.encodeToString(SyncBeamPayload.serializer(), payload).toByteArray(Charsets.UTF_8)
+            val sealedBody = sealer.seal(plain)
+            transport.post("http://${hostForUrl(host)}:${pairing.port}/v1/beam", authHeaders(), sealedBody, BEAM_TIMEOUT_MS)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            return@withContext UsageResult.Unavailable("Mac not reachable")
+        }
+        when {
+            response.status == 401 -> UsageResult.Unavailable(PAIR_AGAIN)
+            response.status != 200 -> UsageResult.Unavailable("Mac replied with HTTP ${response.status}")
+            else -> interpret(response.body) { text ->
+                val ack = SyncJson.decodeFromString(SyncBeamAck.serializer(), text)
+                Triple(ack, ack.version, ack.generatedAt)
+            }
+        }
+    }
+
+    private fun authHeaders(): Map<String, String> {
+        val token = Base64.getUrlEncoder().withoutPadding().encodeToString(
+            sealer.seal("${SyncProtocol.AUTH_PREFIX}${clock.instant().epochSecond}".toByteArray(Charsets.UTF_8)),
+        )
+        return buildMap {
+            put(SyncProtocol.AUTH_HEADER, token)
+            clientHeader?.let { put(SyncProtocol.CLIENT_HEADER, it) }
+        }
+    }
+
     private suspend fun <T> fetch(
         path: String,
         timeoutMillis: Int,
         decode: (String) -> Triple<T, Int, Instant>,
     ): UsageResult<T> = withContext(Dispatchers.IO) {
         val response = try {
-            val token = Base64.getUrlEncoder().withoutPadding().encodeToString(
-                sealer.seal("${SyncProtocol.AUTH_PREFIX}${clock.instant().epochSecond}".toByteArray(Charsets.UTF_8)),
-            )
-            val headers = buildMap {
-                put(SyncProtocol.AUTH_HEADER, token)
-                clientHeader?.let { put(SyncProtocol.CLIENT_HEADER, it) }
-            }
-            transport.get("http://${hostForUrl(host)}:${pairing.port}$path", headers, timeoutMillis)
+            transport.get("http://${hostForUrl(host)}:${pairing.port}$path", authHeaders(), timeoutMillis)
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
@@ -124,5 +209,6 @@ class HttpSyncClient(
         const val PAIR_AGAIN = "Pair again"
         private const val SNAPSHOT_TIMEOUT_MS = 10_000
         private const val EVENTS_TIMEOUT_MS = 35_000
+        private const val BEAM_TIMEOUT_MS = 60_000
     }
 }

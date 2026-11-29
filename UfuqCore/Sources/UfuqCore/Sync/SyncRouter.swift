@@ -42,24 +42,32 @@ public struct SyncRouter: Sendable {
     /// when it sent none) and the time. Runs on the router's caller; hop to the main actor yourself.
     public typealias AuthenticatedHandler = @Sendable (String?, Date) -> Void
 
+    public typealias BeamReceivedHandler = @Sendable (SyncBeamPayload) async -> Void
+
     private let sealer: SyncSealer
     private let log: SyncEventLog
     private let content: ContentProvider
     private let now: @Sendable () -> Date
     private let longPollTimeout: TimeInterval
     private let onAuthenticated: AuthenticatedHandler?
+    private let beamStore: SyncBeamStore?
+    private let onBeamReceived: BeamReceivedHandler?
     private let replayGuard = SyncReplayGuard()
 
     public init(sealer: SyncSealer, log: SyncEventLog, content: @escaping ContentProvider,
                 now: @escaping @Sendable () -> Date = { Date() },
                 longPollTimeout: TimeInterval = SyncProtocol.longPollTimeout,
-                onAuthenticated: AuthenticatedHandler? = nil) {
+                onAuthenticated: AuthenticatedHandler? = nil,
+                beamStore: SyncBeamStore? = nil,
+                onBeamReceived: BeamReceivedHandler? = nil) {
         self.sealer = sealer
         self.log = log
         self.content = content
         self.now = now
         self.longPollTimeout = longPollTimeout
         self.onAuthenticated = onAuthenticated
+        self.beamStore = beamStore
+        self.onBeamReceived = onBeamReceived
     }
 
     /// The `X-Ufuq-Client` value trimmed, without control characters and cut to
@@ -86,9 +94,11 @@ public struct SyncRouter: Sendable {
         do {
             switch request.path {
             case "/v1/snapshot":
+                guard request.method == "GET" else { return HTTPResponse(status: 405) }
                 let c = await content()
                 return try ok(SyncSnapshot(generatedAt: now(), readings: c.readings, agents: c.agents))
             case "/v1/events":
+                guard request.method == "GET" else { return HTTPResponse(status: 405) }
                 var since = Int(request.query["since"] ?? "0") ?? 0
                 // A cursor ahead of the log means the Mac app restarted; start over.
                 let latest = await log.latestSeq
@@ -97,6 +107,30 @@ public struct SyncRouter: Sendable {
                 // The cursor is the last event handed out (or `since`), so none is skipped.
                 let batch = SyncEventBatch(generatedAt: now(), latestSeq: events.last?.seq ?? since, events: events)
                 return try ok(batch)
+            case "/v1/beam":
+                if request.method == "GET" {
+                    let items = await beamStore?.list() ?? []
+                    return try ok(SyncBeamList(generatedAt: now(), items: items))
+                } else if request.method == "POST" {
+                    guard let plain = try? sealer.open(request.body),
+                          let payload = try? SyncCoding.decode(SyncBeamPayload.self, from: plain) else {
+                        return HTTPResponse(status: 400)
+                    }
+                    guard abs(at.timeIntervalSince(payload.createdAt)) <= SyncProtocol.maxClockSkew else {
+                        return HTTPResponse(status: 400)
+                    }
+                    await onBeamReceived?(payload)
+                    return try ok(SyncBeamAck(generatedAt: now(), id: payload.id))
+                } else {
+                    return HTTPResponse(status: 405)
+                }
+            case "/v1/beam/file":
+                guard request.method == "GET" else { return HTTPResponse(status: 405) }
+                guard let id = request.query["id"], !id.isEmpty,
+                      let data = await beamStore?.fileData(for: id) else {
+                    return HTTPResponse(status: 404)
+                }
+                return HTTPResponse(status: 200, body: try sealer.seal(data))
             default:
                 return HTTPResponse(status: 404)
             }

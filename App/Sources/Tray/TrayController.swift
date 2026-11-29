@@ -151,6 +151,17 @@ final class TrayController: ObservableObject {
             } else {
                 fail("AirDrop is not available")
             }
+        case .beamToPhone:
+            guard SyncService.shared.isRunning else {
+                fail("Enable Phone Sync in Settings first")
+                return
+            }
+            if SyncService.shared.beamFile(url: url) {
+                FeedbackEngine.shared.trigger(.fileDrop)
+                setStatus("Beamed \(item.name) to phone", clearAfter: 3)
+            } else {
+                fail("Could not beam \(item.name) (20 MB max)")
+            }
         case .zip:
             run(TrayActions().zip(item.path))
         case .png, .jpeg, .heic:
