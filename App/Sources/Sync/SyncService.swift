@@ -37,6 +37,7 @@ final class SyncService: ObservableObject {
     private static let deviceIDKey = "syncDeviceID"
     private static let phoneNameKey = "syncConnectedPhone"
     private static let lastSeenKey = "syncLastSeen"
+    private static let preferredPortKey = "syncPreferredPort"
 
     init(keyStore: SyncKeyStore = .standard) {
         self.keyStore = keyStore
@@ -77,10 +78,15 @@ final class SyncService: ObservableObject {
             onBeamReceived: { payload in
                 await MainActor.run { service.onBeamReceived?(payload) }
             })
-        let server = SyncServer(router: router, serviceName: "ufuq-\(deviceID)")
+        let savedPort = UserDefaults.standard.integer(forKey: Self.preferredPortKey)
+        let preferredPort = (1...65535).contains(savedPort) ? UInt16(savedPort) : nil
+        let server = SyncServer(router: router, serviceName: "ufuq-\(deviceID)", preferredPort: preferredPort)
         server.onPortChange = { [weak self] port in
             self?.port = port
             self?.isRunning = port != nil
+            if let port {
+                UserDefaults.standard.set(Int(port), forKey: Self.preferredPortKey)
+            }
         }
         do {
             try server.start()

@@ -7,6 +7,7 @@ import UfuqCore
 final class SyncServer {
     private let router: SyncRouter
     private let serviceName: String
+    private let preferredPort: UInt16?
     private let queue = DispatchQueue(label: "app.ufuq.sync.server")
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
@@ -17,14 +18,21 @@ final class SyncServer {
     /// Called on the main queue when the listener is ready (with its port) or stops (nil).
     var onPortChange: ((UInt16?) -> Void)?
 
-    init(router: SyncRouter, serviceName: String) {
+    init(router: SyncRouter, serviceName: String, preferredPort: UInt16? = nil) {
         self.router = router
         self.serviceName = serviceName
+        self.preferredPort = preferredPort
     }
 
     func start() throws {
         guard listener == nil else { return }
-        let listener = try NWListener(using: .tcp)
+        let listener: NWListener
+        if let preferredPort, let nwPort = NWEndpoint.Port(rawValue: preferredPort),
+           let bound = try? NWListener(using: .tcp, on: nwPort) {
+            listener = bound
+        } else {
+            listener = try NWListener(using: .tcp)
+        }
         listener.service = NWListener.Service(name: serviceName, type: SyncProtocol.bonjourType)
         listener.stateUpdateHandler = { [weak self, weak listener] state in
             switch state {

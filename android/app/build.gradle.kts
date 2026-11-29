@@ -47,7 +47,7 @@ android {
     defaultConfig {
         applicationId = "app.ufuq.android"
         minSdk = 26
-        targetSdk = 37
+        targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersion
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
