@@ -6,7 +6,7 @@ import UfuqCore
 struct OnboardingView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(AppSettings.accentKey) private var accentRaw = UfuqAccent.emerald.rawValue
-    @AppStorage(AppSettings.glassStyleKey) private var glassRaw = UfuqGlassStyle.automatic.rawValue
+    @AppStorage(AppSettings.glassAmountKey) private var glassAmount = UfuqGlassMix.defaultAmount
 
     @State private var calendarGranted = EventKitCalendarSource.isAuthorized
     @State private var speechGranted = SpeechTranscriber.isAuthorized
@@ -65,10 +65,22 @@ struct OnboardingView: View {
                             Text(item.displayName).tag(item.rawValue)
                         }
                     }
-                    Picker("Surface", selection: $glassRaw) {
-                        ForEach(UfuqGlassStyle.allCases, id: \.rawValue) { item in
-                            Text(item.displayName).tag(item.rawValue)
-                        }
+                    HStack(spacing: 6) {
+                        Text("Black")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Slider(
+                            value: Binding(
+                                get: { UfuqGlassMix.clamp(glassAmount) },
+                                set: { AppSettings.glassAmount = $0; glassAmount = UfuqGlassMix.clamp($0) }
+                            ),
+                            in: 0...1
+                        )
+                        .frame(width: 130)
+                        .accessibilityLabel("Panel surface from black to glass")
+                        Text("Glass")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 Text("Shortcuts: ⌥Space opens the panel · ⌥⇧T opens the File Tray · Esc closes.")

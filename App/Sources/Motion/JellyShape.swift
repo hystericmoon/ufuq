@@ -14,10 +14,12 @@ struct JellyShape: Shape {
     var skew: CGFloat
     /// How far the bottom edge bows downward in the middle, points. Never negative.
     var bulge: CGFloat
+    /// Concave top-corner ear flare radius where the body meets the top bezel. 0 draws square top corners.
+    var earRadius: CGFloat
 
     init(
         width: CGFloat, height: CGFloat, bottomRadius: CGFloat,
-        lean: CGFloat = 0, skew: CGFloat = 0, bulge: CGFloat = 0
+        lean: CGFloat = 0, skew: CGFloat = 0, bulge: CGFloat = 0, earRadius: CGFloat = 0
     ) {
         self.width = width
         self.height = height
@@ -25,6 +27,7 @@ struct JellyShape: Shape {
         self.lean = Self.clampLean(lean)
         self.skew = Self.clampSkew(skew)
         self.bulge = max(0, bulge)
+        self.earRadius = max(0, earRadius)
     }
 
     static func clampLean(_ value: CGFloat) -> CGFloat {
@@ -61,6 +64,7 @@ struct JellyShape: Shape {
         let h = max(0, height)
         guard w > 0, h > 0 else { return Path() }
         let r = min(max(0, bottomRadius), h / 2, w / 2)
+        let ear = earRadius > 0 ? min(earRadius, max(0, (h - r) * 0.75), max(0, w / 4)) : 0
         let radians = Double(Self.clampSkew(skew)) * Double.pi / 180
         let dx = Self.clampLean(lean) + h * CGFloat(tan(radians))
         let bow = max(0, bulge)
@@ -71,8 +75,17 @@ struct JellyShape: Shape {
         let bottom = rect.minY + h
 
         var path = Path()
-        path.move(to: CGPoint(x: x0, y: top))
-        path.addLine(to: CGPoint(x: x1, y: top))
+        if ear > 0.5 {
+            path.move(to: CGPoint(x: x0 - ear, y: top))
+            path.addLine(to: CGPoint(x: x1 + ear, y: top))
+            path.addArc(
+                tangent1End: CGPoint(x: x1, y: top),
+                tangent2End: CGPoint(x: x1 + dx, y: bottom),
+                radius: ear)
+        } else {
+            path.move(to: CGPoint(x: x0, y: top))
+            path.addLine(to: CGPoint(x: x1, y: top))
+        }
         // Right side and corner. Tangent arcs follow a slanted side as well as a vertical one.
         path.addArc(
             tangent1End: CGPoint(x: x1 + dx, y: bottom),
@@ -89,6 +102,12 @@ struct JellyShape: Shape {
             tangent1End: CGPoint(x: x0 + dx, y: bottom),
             tangent2End: CGPoint(x: x0, y: top),
             radius: r)
+        if ear > 0.5 {
+            path.addArc(
+                tangent1End: CGPoint(x: x0, y: top),
+                tangent2End: CGPoint(x: x0 - ear, y: top),
+                radius: ear)
+        }
         path.closeSubpath()
         return path
     }
@@ -108,6 +127,7 @@ struct JellyGoo: View, Animatable {
     let bodyRadius: CGFloat
     let budSize: CGSize
     let budRadius: CGFloat
+    var earRadius: CGFloat = 0
 
     var animatableData: AnimatablePair<
         AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>
@@ -137,10 +157,10 @@ struct JellyGoo: View, Animatable {
                 let cap: CGFloat = 40
                 // The body, with the top edge pushed above the window so the blur cannot thin it.
                 layer.fill(
-                    JellyShape(width: width, height: height, bottomRadius: bodyRadius).path(in: rect),
+                    JellyShape(width: width, height: height, bottomRadius: bodyRadius, earRadius: earRadius).path(in: rect),
                     with: black)
                 layer.fill(
-                    Path(CGRect(x: rect.midX - width / 2, y: -cap, width: width, height: cap + 2)),
+                    Path(CGRect(x: rect.midX - width / 2 - earRadius, y: -cap, width: width + 2 * earRadius, height: cap + 2)),
                     with: black)
                 if bud > 0.001 {
                     let grown = CGSize(width: budSize.width * bud, height: budSize.height * bud)

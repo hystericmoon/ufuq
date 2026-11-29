@@ -66,7 +66,12 @@ enum AppSettings {
 
     static let accentKey = "appearanceAccent"
     static let glassStyleKey = "appearanceGlassStyle"
+    static let glassAmountKey = "appearanceGlassAmount"
     static let shapeStyleKey = "appearanceShapeStyle"
+    static let widgetPreferencesKey = "bentoWidgetPreferences"
+    static let prayerLocationKey = "prayerLocationRecord"
+    static let prayerSettingsKey = "prayerCalculationSettings"
+    static let prayerPreAdhanMinutesKey = "prayerPreAdhanMinutes"
 
     static var accent: UfuqAccent {
         let raw = UserDefaults.standard.string(forKey: accentKey) ?? ""
@@ -78,9 +83,101 @@ enum AppSettings {
         return UfuqGlassStyle(rawValue: raw) ?? .automatic
     }
 
+    /// Continuous Black (0.0) ↔ Liquid Glass (1.0) surface level.
+    /// Falls back to migrating any legacy `appearanceGlassStyle` setting if unset.
+    static var glassAmount: Double {
+        get {
+            if let value = UserDefaults.standard.object(forKey: glassAmountKey) as? Double {
+                return UfuqGlassMix.clamp(value)
+            }
+            if UserDefaults.standard.object(forKey: glassStyleKey) != nil {
+                return UfuqGlassMix.defaultAmount(for: glassStyle)
+            }
+            return UfuqGlassMix.defaultAmount
+        }
+        set {
+            let clamped = UfuqGlassMix.clamp(newValue)
+            UserDefaults.standard.set(clamped, forKey: glassAmountKey)
+            let legacy: UfuqGlassStyle
+            if UfuqGlassMix.isSolid(clamped) {
+                legacy = .solid
+            } else if clamped < 0.55 {
+                legacy = .frosted
+            } else {
+                legacy = .automatic
+            }
+            UserDefaults.standard.set(legacy.rawValue, forKey: glassStyleKey)
+        }
+    }
+
     static var shapeStyle: UfuqShapeStyle {
         let raw = UserDefaults.standard.string(forKey: shapeStyleKey) ?? ""
         return UfuqShapeStyle(rawValue: raw) ?? .standard
+    }
+
+    static var widgetPreferences: BentoWidgetPreferences {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: widgetPreferencesKey),
+                  let decoded = BentoWidgetPreferences.decodeJSON(data) else {
+                return .default
+            }
+            return decoded
+        }
+        set {
+            if let data = newValue.encodeJSON() {
+                UserDefaults.standard.set(data, forKey: widgetPreferencesKey)
+            }
+        }
+    }
+
+    static var prayerLocationRecord: PrayerLocationRecord {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: prayerLocationKey),
+                  let decoded = try? JSONDecoder().decode(PrayerLocationRecord.self, from: data) else {
+                return PrayerLocationRecord(from: defaultLocation)
+            }
+            return decoded
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(data, forKey: prayerLocationKey)
+            }
+        }
+    }
+
+    static var prayerLocation: PrayerLocation {
+        prayerLocationRecord.toLocation()
+    }
+
+    static var prayerSettings: CalculationSettings {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: prayerSettingsKey),
+                  let decoded = try? JSONDecoder().decode(CalculationSettings.self, from: data) else {
+                return CalculationSettings()
+            }
+            return decoded
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(data, forKey: prayerSettingsKey)
+            }
+        }
+    }
+
+    static var prayerPreAdhanMinutes: Int {
+        get {
+            if let value = UserDefaults.standard.object(forKey: prayerPreAdhanMinutesKey) as? Int {
+                return max(0, min(60, value))
+            }
+            return Int(PrayerPeeks.defaultLead / 60)
+        }
+        set {
+            UserDefaults.standard.set(max(0, min(60, newValue)), forKey: prayerPreAdhanMinutesKey)
+        }
+    }
+
+    static var prayerPreAdhanLead: TimeInterval {
+        TimeInterval(prayerPreAdhanMinutes * 60)
     }
 
     static let systemStatsKey = "systemStatsEnabled"

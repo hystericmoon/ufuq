@@ -64,16 +64,18 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
             Text("The hotkey ⌥Space always opens the panel.")
                 .foregroundStyle(.secondary)
+            PrayerSection()
+            AppearanceSection()
+            WidgetsSection()
             AgentStatusSection()
             GitHubActionsSection()
             CalendarMeetingsSection()
             NowPlayingSection()
-            AppearanceSection()
             UtilitiesSection()
             UpdateSettingsSection(updater: updater)
         }
         .formStyle(.grouped)
-        .frame(width: 420)
+        .frame(width: 440)
         .padding()
     }
 }
@@ -415,30 +417,333 @@ struct NowPlayingSection: View {
     }
 }
 
-/// Make It Yours: accent color, panel glass style, and notch corner shape.
+/// Prayer times location, calculation method, madhab, pre-adhan peek, and offsets.
+struct PrayerSection: View {
+    @State private var locationRecord = AppSettings.prayerLocationRecord
+    @State private var calcSettings = AppSettings.prayerSettings
+    @State private var preAdhanMinutes = AppSettings.prayerPreAdhanMinutes
+    @State private var showCustomCoords = false
+    @State private var showOffsets = false
+    @StateObject private var locationHelper = PrayerLocationHelper()
+
+    private static let customTag = "__custom__"
+    private static let preAdhanOptions = [0, 5, 10, 15, 20]
+
+    private var selectedCityID: String {
+        PrayerCityPreset.matching(locationRecord.toLocation())?.id ?? Self.customTag
+    }
+
+    var body: some View {
+        Section("Prayer Times") {
+            Picker("City", selection: Binding(
+                get: { selectedCityID },
+                set: { newID in
+                    if newID == Self.customTag {
+                        showCustomCoords = true
+                    } else if let preset = PrayerCityPreset.all.first(where: { $0.id == newID }) {
+                        locationRecord = preset.location
+                        if calcSettings.method != .custom {
+                            calcSettings.method = preset.recommendedMethod
+                        }
+                        saveLocation()
+                        saveSettings()
+                    }
+                }
+            )) {
+                ForEach(PrayerCityPreset.all) { preset in
+                    Text(preset.location.name).tag(preset.id)
+                }
+                Divider()
+                Text("Custom coordinates…").tag(Self.customTag)
+            }
+
+            HStack(spacing: 8) {
+                Text(String(format: "%.3f°, %.3f° · %dm · %@",
+                            locationRecord.latitude, locationRecord.longitude,
+                            locationRecord.elevation, locationRecord.timeZoneIdentifier))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+                if locationHelper.isFetching {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button("Use Current Location") {
+                        locationHelper.fetchCurrentLocation { result in
+                            if case .success(let record) = result {
+                                locationRecord = record
+                                saveLocation()
+                            }
+                        }
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            if let status = locationHelper.statusMessage {
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            DisclosureGroup("Edit coordinates & time zone", isExpanded: $showCustomCoords) {
+                TextField("City name", text: $locationRecord.name)
+                    .onChange(of: locationRecord.name) { _, _ in saveLocation() }
+                HStack {
+                    Text("Latitude")
+                    Spacer()
+                    TextField("Lat", value: $locationRecord.latitude, format: .number.precision(.fractionLength(4)))
+                        .frame(width: 90)
+                        .multilineTextAlignment(.trailing)
+                        .onChange(of: locationRecord.latitude) { _, _ in saveLocation() }
+                }
+                HStack {
+                    Text("Longitude")
+                    Spacer()
+                    TextField("Lon", value: $locationRecord.longitude, format: .number.precision(.fractionLength(4)))
+                        .frame(width: 90)
+                        .multilineTextAlignment(.trailing)
+                        .onChange(of: locationRecord.longitude) { _, _ in saveLocation() }
+                }
+                Stepper("Elevation: \(locationRecord.elevation) m", value: $locationRecord.elevation, in: 0...4000, step: 10)
+                    .onChange(of: locationRecord.elevation) { _, _ in saveLocation() }
+                Picker("Time zone", selection: $locationRecord.timeZoneIdentifier) {
+                    ForEach(TimeZone.knownTimeZoneIdentifiers, id: \.self) { tz in
+                        Text(tz).tag(tz)
+                    }
+                }
+                .onChange(of: locationRecord.timeZoneIdentifier) { _, _ in saveLocation() }
+            }
+
+            Picker("Calculation method", selection: $calcSettings.method) {
+                ForEach(CalcMethod.allCases, id: \.self) { method in
+                    Text(method.displayName).tag(method)
+                }
+            }
+            .onChange(of: calcSettings.method) { _, _ in saveSettings() }
+
+            if calcSettings.method == .custom {
+                HStack {
+                    Text("Fajr angle (°)")
+                    Spacer()
+                    TextField("20.0", value: $calcSettings.customFajrAngle, format: .number.precision(.fractionLength(1)))
+                        .frame(width: 72)
+                        .multilineTextAlignment(.trailing)
+                        .onChange(of: calcSettings.customFajrAngle) { _, _ in saveSettings() }
+                }
+                HStack {
+                    Text("Isha angle (°)")
+                    Spacer()
+                    TextField("18.0", value: $calcSettings.customIshaAngle, format: .number.precision(.fractionLength(1)))
+                        .frame(width: 72)
+                        .multilineTextAlignment(.trailing)
+                        .onChange(of: calcSettings.customIshaAngle) { _, _ in saveSettings() }
+                }
+            }
+
+            Picker("Asr juristic method", selection: $calcSettings.asr) {
+                ForEach(AsrMethod.allCases, id: \.self) { asr in
+                    Text(asr.displayName).tag(asr)
+                }
+            }
+            .onChange(of: calcSettings.asr) { _, _ in saveSettings() }
+
+            Picker("Pre-adhan peek alert", selection: $preAdhanMinutes) {
+                ForEach(Self.preAdhanOptions, id: \.self) { minutes in
+                    Text(minutes == 0 ? "Off" : "\(minutes) min before").tag(minutes)
+                }
+            }
+            .onChange(of: preAdhanMinutes) { _, newValue in
+                AppSettings.prayerPreAdhanMinutes = newValue
+            }
+
+            DisclosureGroup("Fine-tune offsets (minutes)", isExpanded: $showOffsets) {
+                offsetStepper("Subuh", value: $calcSettings.offsets.subuh)
+                offsetStepper("Terbit", value: $calcSettings.offsets.terbit)
+                offsetStepper("Dzuhur", value: $calcSettings.offsets.dzuhur)
+                offsetStepper("Ashar", value: $calcSettings.offsets.ashar)
+                offsetStepper("Maghrib", value: $calcSettings.offsets.maghrib)
+                offsetStepper("Isya", value: $calcSettings.offsets.isya)
+                Button("Reset offsets") {
+                    calcSettings.offsets = PrayerOffsets()
+                    saveSettings()
+                }
+                .controlSize(.small)
+            }
+        }
+        .onAppear {
+            showCustomCoords = selectedCityID == Self.customTag
+        }
+    }
+
+    private func offsetStepper(_ label: String, value: Binding<Int>) -> some View {
+        Stepper("\(label): \(value.wrappedValue >= 0 ? "+" : "")\(value.wrappedValue) min", value: value, in: -30...30)
+            .onChange(of: value.wrappedValue) { _, _ in saveSettings() }
+    }
+
+    private func saveLocation() {
+        AppSettings.prayerLocationRecord = locationRecord
+    }
+
+    private func saveSettings() {
+        AppSettings.prayerSettings = calcSettings
+    }
+}
+
+/// Make It Yours: accent color, continuous Black↔Glass surface slider, and notch corner shape.
 struct AppearanceSection: View {
     @AppStorage(AppSettings.accentKey) private var accent = UfuqAccent.emerald.rawValue
-    @AppStorage(AppSettings.glassStyleKey) private var glass = UfuqGlassStyle.automatic.rawValue
+    @AppStorage(AppSettings.glassAmountKey) private var glassAmount = UfuqGlassMix.defaultAmount
     @AppStorage(AppSettings.shapeStyleKey) private var shape = UfuqShapeStyle.standard.rawValue
+
+    private var clampedGlass: Double {
+        if UserDefaults.standard.object(forKey: AppSettings.glassAmountKey) != nil {
+            return UfuqGlassMix.clamp(glassAmount)
+        }
+        return AppSettings.glassAmount
+    }
 
     var body: some View {
         Section("Make It Yours") {
             Picker("Accent", selection: $accent) {
                 ForEach(UfuqAccent.allCases, id: \.rawValue) { item in
-                    Text(item.displayName).tag(item.rawValue)
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(Color(hex: item.hex))
+                            .frame(width: 8, height: 8)
+                        Text(item.displayName)
+                    }
+                    .tag(item.rawValue)
                 }
             }
-            Picker("Panel glass", selection: $glass) {
-                ForEach(UfuqGlassStyle.allCases, id: \.rawValue) { item in
-                    Text(item.displayName).tag(item.rawValue)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Surface: Black ↔ Glass")
+                    Spacer()
+                    Text("\(UfuqGlassMix.percentage(clampedGlass))% · \(UfuqGlassMix.styleName(for: clampedGlass))")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                HStack(spacing: 8) {
+                    Image(systemName: "circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Slider(
+                        value: Binding(
+                            get: { clampedGlass },
+                            set: { newValue in
+                                glassAmount = UfuqGlassMix.clamp(newValue)
+                                AppSettings.glassAmount = newValue
+                            }
+                        ),
+                        in: 0...1
+                    )
+                    .accessibilityLabel("Panel surface from solid black to liquid glass")
+                    Image(systemName: "sparkles")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                HStack(spacing: 6) {
+                    glassPresetButton("Black", value: 0.0)
+                    glassPresetButton("Smoked", value: 0.45)
+                    glassPresetButton("Glass", value: 0.85)
                 }
             }
+
             Picker("Notch shape", selection: $shape) {
                 ForEach(UfuqShapeStyle.allCases, id: \.rawValue) { item in
                     Text(item.displayName).tag(item.rawValue)
                 }
             }
         }
+    }
+
+    private func glassPresetButton(_ title: String, value: Double) -> some View {
+        Button(title) {
+            glassAmount = value
+            AppSettings.glassAmount = value
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.mini)
+    }
+}
+
+/// Bento widget visibility & order (synced with the in-notch widget customizer).
+struct WidgetsSection: View {
+    @State private var prefs = AppSettings.widgetPreferences.normalized()
+
+    var body: some View {
+        Section("Widgets & Layout") {
+            Text("Tip: Click the sliders icon in the top-right of the open notch to customize widgets live.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Toggle("Prayer Times (tall tile)", isOn: visibilityBinding(for: .prayer))
+            Toggle("AI Usage (tall tile)", isOn: visibilityBinding(for: .ai))
+
+            let order = prefs.smallOrder
+            ForEach(Array(order.enumerated()), id: \.element) { index, widget in
+                HStack(spacing: 8) {
+                    Toggle(isOn: visibilityBinding(for: widget)) {
+                        Label(widget.displayName, systemImage: widget.symbolName)
+                    }
+                    Spacer()
+                    Button {
+                        prefs.moveSmall(widget, by: -1)
+                        save()
+                    } label: {
+                        Image(systemName: "arrow.up")
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(index == 0)
+                    .accessibilityLabel("Move \(widget.displayName) earlier")
+
+                    Button {
+                        prefs.moveSmall(widget, by: 1)
+                        save()
+                    } label: {
+                        Image(systemName: "arrow.down")
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(index == order.count - 1)
+                    .accessibilityLabel("Move \(widget.displayName) later")
+                }
+            }
+
+            Button("Reset Widget Layout") {
+                prefs = .default
+                save()
+            }
+            .controlSize(.small)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            let latest = AppSettings.widgetPreferences.normalized()
+            if latest != prefs { prefs = latest }
+        }
+    }
+
+    private func visibilityBinding(for widget: BentoWidgetID) -> Binding<Bool> {
+        Binding(
+            get: { prefs.isVisible(widget) },
+            set: { isVisible in
+                if isVisible {
+                    prefs.hidden.remove(widget)
+                } else {
+                    prefs.hidden.insert(widget)
+                }
+                save()
+            }
+        )
+    }
+
+    private func save() {
+        prefs = prefs.normalized()
+        AppSettings.widgetPreferences = prefs
     }
 }
 

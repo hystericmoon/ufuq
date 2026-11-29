@@ -108,7 +108,8 @@ final class NotchHostingView: NSHostingView<NotchRootView> {
         let bodyHeight = bodySize.height > 0 ? bodySize.height : height
         let dx = point.x - width / 2
         lastX = dx.rounded()
-        let isInside = abs(dx) <= bodyWidth / 2 && point.y >= height - bodyHeight
+        let earReach = point.y >= height - 14 ? NotchGeometry.earRadius : 0
+        let isInside = abs(dx) <= (bodyWidth / 2 + earReach) && point.y >= height - bodyHeight
         if isInside != inside {
             inside = isInside
             if isInside { onMouseEntered?() } else { onMouseExited?() }
@@ -227,6 +228,7 @@ final class NotchController: NSObject {
                 if let audio = self.registry.module(id: "audioAccessory") as? AudioAccessoryModule {
                     audio.isEnabled = AppSettings.audioAccessoryEnabled
                 }
+                self.syncPrayerAndWidgetSettings()
                 guard self.allDisplays != AppSettings.allDisplays else { return }
                 self.allDisplays = AppSettings.allDisplays
                 self.rebuildIslands()
@@ -464,7 +466,10 @@ final class NotchController: NSObject {
                 }
                 updateFrame(island, for: newState.kind)
             }
-            if oldState.kind == .expanded { focusedTile = island.model.focusedTile }
+            if oldState.kind == .expanded {
+                focusedTile = island.model.focusedTile
+                island.model.isCustomizingWidgets = false
+            }
             island.model.state = newState
         }
 
@@ -732,7 +737,10 @@ final class NotchController: NSObject {
                 NotchGeometry.paddedWindowFrame(
                     for: island.model.state.kind, metrics: island.metrics,
                     smallTiles: island.model.content.smallTiles.count,
-                    trayRow: TrayController.shared.isRowShown),
+                    trayRow: TrayController.shared.isRowShown,
+                    showPrayer: island.model.content.showsPrayerTile,
+                    showAI: island.model.content.showsAITile,
+                    customizing: island.model.isCustomizingWidgets),
                 display: true)
             island.panel.orderFrontRegardless()
         }
@@ -770,17 +778,68 @@ final class NotchController: NSObject {
                 }
             }
             .store(in: &island.cancellables)
+        island.model.$isCustomizingWidgets
+            .removeDuplicates()
+            .sink { [weak self, weak island] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let island, island.model.state.kind == .expanded else { return }
+                    self.updateFrame(island, for: .expanded)
+                }
+            }
+            .store(in: &island.cancellables)
+        island.model.$widgetPreferences
+            .removeDuplicates()
+            .sink { [weak self, weak island] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let island, island.model.state.kind == .expanded else { return }
+                    self.updateFrame(island, for: .expanded)
+                }
+            }
+            .store(in: &island.cancellables)
         return island
+    }
+
+    private func syncPrayerAndWidgetSettings() {
+        let prefs = AppSettings.widgetPreferences
+        for island in islands {
+            if island.model.widgetPreferences != prefs {
+                island.model.widgetPreferences = prefs
+            }
+        }
+        guard let prayer = registry.module(id: "prayer") as? PrayerModule else { return }
+        let nextLocation = AppSettings.prayerLocation
+        let nextSettings = AppSettings.prayerSettings
+        let nextLead = AppSettings.prayerPreAdhanLead
+        guard prayer.location != nextLocation || prayer.settings != nextSettings || prayer.preAdhanLead != nextLead else {
+            return
+        }
+        prayer.location = nextLocation
+        prayer.settings = nextSettings
+        prayer.preAdhanLead = nextLead
+        let now = Date()
+        snapshot = prayer.snapshot(at: now)
+        let newLayout = arbiter.layout(for: registry.activities(at: now), at: now)
+        if newLayout != layout { layout = newLayout }
+        for island in islands {
+            island.model.layout = layout
+            if island.displayID == activeID, machine.isExpanded {
+                island.model.snapshot = snapshot
+            }
+        }
     }
 
     private func applyMetrics(_ island: ScreenIsland) {
         let m = island.metrics
+        let content = island.model.content
         island.model.topInset = m.hasNotch ? m.safeAreaTop : 0
         island.model.centerGap = m.hasNotch ? NotchGeometry.notchWidth(m) : 16
         island.model.stripHeight = NotchGeometry.stripHeight(m)
         island.model.shapeSize = NotchGeometry.size(
-            for: island.model.state.kind, metrics: m, smallTiles: island.model.content.smallTiles.count,
-            trayRow: TrayController.shared.isRowShown)
+            for: island.model.state.kind, metrics: m, smallTiles: content.smallTiles.count,
+            trayRow: TrayController.shared.isRowShown,
+            showPrayer: content.showsPrayerTile,
+            showAI: content.showsAITile,
+            customizing: island.model.isCustomizingWidgets)
         island.hostingView.bodySize = island.model.shapeSize
     }
 
@@ -796,13 +855,15 @@ final class NotchController: NSObject {
     /// Grow the window first, then let the shape morph; on shrink wait for the morph to finish.
     private func updateFrame(_ island: ScreenIsland, for kind: NotchState.Kind, neck: Bool? = nil) {
         applyMetrics(island)
-        let smallTiles = island.model.content.smallTiles.count
+        let content = island.model.content
+        let smallTiles = content.smallTiles.count
         let trayRow = TrayController.shared.isRowShown
-        island.model.shapeSize = NotchGeometry.size(for: kind, metrics: island.metrics, smallTiles: smallTiles, trayRow: trayRow)
-        island.hostingView.bodySize = island.model.shapeSize
         let target = NotchGeometry.paddedWindowFrame(
             for: kind, metrics: island.metrics, smallTiles: smallTiles, trayRow: trayRow,
-            neck: neck ?? (island.model.fileDrag != nil))
+            neck: neck ?? (island.model.fileDrag != nil),
+            showPrayer: content.showsPrayerTile,
+            showAI: content.showsAITile,
+            customizing: island.model.isCustomizingWidgets)
         let current = island.panel.frame
         island.shrinkTask?.cancel()
         guard target != current else { return }

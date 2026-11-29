@@ -9,6 +9,9 @@ struct NotchRootView: View {
     @ObservedObject var model: NotchModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
+    @AppStorage(AppSettings.shapeStyleKey) private var shapeStyleRaw = UfuqShapeStyle.standard.rawValue
+    @AppStorage(AppSettings.accentKey) private var accentRaw = UfuqAccent.emerald.rawValue
+    @AppStorage(AppSettings.glassAmountKey) private var glassAmount = UfuqGlassMix.defaultAmount
 
     /// Drawn size and radius; -1 until the first layout, then the model's values are used.
     @State private var dw: CGFloat = -1
@@ -57,6 +60,14 @@ struct NotchRootView: View {
         .onChange(of: model.state) { old, new in reactToState(from: old, to: new) }
         .onChange(of: model.fileDrag) { _, new in updateNeck(new) }
         .onChange(of: model.swallowToken) { _, _ in swallow() }
+        .onChange(of: shapeStyleRaw) { _, _ in
+            let nextRadius = Self.radius(for: model.state.kind)
+            if reduceMotion {
+                snap { dr = nextRadius }
+            } else {
+                withAnimation(Jelly.morph) { dr = nextRadius }
+            }
+        }
     }
 
     // MARK: Layers
@@ -85,7 +96,8 @@ struct NotchRootView: View {
                 bud: gooOn ? min(budP, 1 + Jelly.overshootFraction) : 0,
                 neckLength: neckLen, neckX: neckX,
                 bodyRadius: gooOn ? Tokens.Radius.collapsed : shownRadius(kind),
-                budSize: budSize, budRadius: Tokens.Radius.peek)
+                budSize: budSize, budRadius: Tokens.Radius.peek,
+                earRadius: NotchGeometry.earRadius)
         } else {
             crispBody(kind: kind)
         }
@@ -108,9 +120,11 @@ struct NotchRootView: View {
             lean += jiggle
             if kind == .collapsed { skew = model.swipeSkew }
         }
-        let shape = JellyShape(width: width, height: height, bottomRadius: radius, lean: lean, skew: skew, bulge: bulge)
+        let shape = JellyShape(
+            width: width, height: height, bottomRadius: radius,
+            lean: lean, skew: skew, bulge: bulge, earRadius: NotchGeometry.earRadius)
         return shape
-            // The open panel draws its own black strip and glass body.
+            // The open panel draws its own unified eared Black↔Glass body.
             .fill(kind == .expanded ? Color.clear : Tokens.notchBg)
             .overlay(
                 shape.stroke(Tokens.textMuted, lineWidth: contrast == .increased && kind != .expanded ? 1 : 0))
@@ -143,7 +157,19 @@ struct NotchRootView: View {
                 stripHeight: model.stripHeight,
                 focusedTile: $model.focusedTile,
                 focusToken: model.focusToken,
-                onEscape: model.onEscape)
+                earRadius: NotchGeometry.earRadius,
+                isCustomizing: $model.isCustomizingWidgets,
+                onUpdateWidgetPreferences: { prefs in
+                    AppSettings.widgetPreferences = prefs
+                    model.widgetPreferences = prefs
+                },
+                onEscape: {
+                    if model.isCustomizingWidgets {
+                        model.isCustomizingWidgets = false
+                    } else {
+                        model.onEscape()
+                    }
+                })
                 .transition(transition)
         }
     }

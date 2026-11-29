@@ -59,7 +59,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
 
         let registry = ModuleRegistry()
-        try? registry.register(PrayerModule(location: AppSettings.defaultLocation))
+        try? registry.register(PrayerModule(
+            location: AppSettings.prayerLocation,
+            settings: AppSettings.prayerSettings,
+            preAdhanLead: AppSettings.prayerPreAdhanLead))
         try? registry.register(AIUsageModule(
             claudeDirs: ClaudeAccounts.configDirs(),
             codexSessionsDir: CodexParser.defaultSessionsDir(),

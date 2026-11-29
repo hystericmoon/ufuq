@@ -333,6 +333,43 @@ final class SnapshotTests: XCTestCase {
         try render(OnboardingView(), size: CGSize(width: 480, height: 500), name: "onboarding-view", backdrop: Color(hex: 0x141416))
     }
 
+    func testDroppyEarsAndCustomizerSnapshot() throws {
+        let eared = ZStack(alignment: .top) {
+            JellyShape(width: 368, height: 32, bottomRadius: 14, earRadius: NotchGeometry.earRadius)
+                .fill(Tokens.notchBg)
+            CollapsedView(layout: wings, centerGap: 188)
+                .frame(width: 368, height: 32)
+        }
+        try render(
+            eared,
+            size: CGSize(width: 368 + 2 * NotchGeometry.jellyMarginX, height: 38),
+            name: "collapsed-notch-eared",
+            backdrop: Color(hex: 0x33445A)
+        )
+
+        let customizerSize = BentoLayout.size(smallTiles: 0, stripHeight: 32, customizing: true)
+        let customizerView = ExpandedView(
+            content: BentoContent(snapshot: jakarta, now: fixedNow, ai: Self.aiRows),
+            layout: wings,
+            centerGap: 188,
+            stripHeight: 32,
+            focusedTile: .constant(.prayer),
+            focusToken: 0,
+            surface: .solid,
+            focusable: false,
+            earRadius: NotchGeometry.earRadius,
+            isCustomizing: .constant(true),
+            onUpdateWidgetPreferences: { _ in }
+        )
+        try render(
+            customizerView
+                .frame(width: customizerSize.width, height: customizerSize.height, alignment: .top),
+            size: CGSize(width: customizerSize.width + 2 * NotchGeometry.jellyMarginX, height: customizerSize.height + 8),
+            name: "expanded-bento-customizer",
+            backdrop: Color(hex: 0x33445A)
+        )
+    }
+
     private var jakarta: PrayerSnapshot? { PrayerSnapshots.at(fixedNow, location: AppSettings.defaultLocation) }
 
     private static let aiRows = [
