@@ -50,6 +50,37 @@ final class Phase7bTests: XCTestCase {
         XCTAssertNil(tracker.active)
     }
 
+    func testAutoBrightnessDriftIsFilteredWithoutAccumulatingDelta() {
+        var tracker = HUDStateTracker()
+        XCTAssertNil(tracker.ingest(HUDReading(kind: .brightness, level: 0.50, timestamp: t0)))
+
+        // Simulate ambient auto-brightness stepping 1% at a time with no user key/drag/click.
+        for step in 1...10 {
+            let level = 0.50 + Double(step) * 0.01
+            let shouldShow = HUDBrightnessGate.shouldShow(delta: 0.01, keyAge: 60, dragAge: 60, clickAge: 60)
+            XCTAssertFalse(shouldShow)
+            XCTAssertNil(tracker.ingest(
+                HUDReading(kind: .brightness, level: level, timestamp: t0.addingTimeInterval(Double(step) * 0.35)),
+                userInitiated: shouldShow
+            ))
+        }
+        XCTAssertNil(tracker.active)
+        XCTAssertEqual(tracker.baseline(for: .brightness)?.level ?? 0, 0.60, accuracy: 0.001)
+
+        // Pressing a brightness key (even for a tiny Option+Shift 1.5% step) shows immediately.
+        XCTAssertTrue(HUDBrightnessGate.shouldShow(delta: 0.015, keyAge: 0.2, dragAge: 60, clickAge: 60))
+        let manual = tracker.ingest(
+            HUDReading(kind: .brightness, level: 0.615, timestamp: t0.addingTimeInterval(4.0)),
+            userInitiated: true
+        )
+        XCTAssertEqual(manual?.percent, 62)
+
+        // Dragging Control Center brightness slider shows immediately.
+        XCTAssertTrue(HUDBrightnessGate.shouldShow(delta: 0.008, keyAge: 60, dragAge: 0.1, clickAge: 60))
+        // Full single brightness key jump (>= 5.5%) still shows even if key monitor wasn't delivered.
+        XCTAssertTrue(HUDBrightnessGate.shouldShow(delta: 0.0625, keyAge: 60, dragAge: 60, clickAge: 60))
+    }
+
     func testClipboardHistoryRecordDedupePinTrimAndIgnore() {
         XCTAssertTrue(ClipboardHistory.shouldIgnore(pasteboardTypes: ["public.utf8-plain-text", "org.nspasteboard.ConcealedType"]))
         XCTAssertTrue(ClipboardHistory.shouldIgnore(pasteboardTypes: ["com.agilebits.onepassword"]))

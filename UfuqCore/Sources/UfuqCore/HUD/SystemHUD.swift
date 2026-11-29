@@ -53,6 +53,29 @@ public struct HUDReading: Equatable, Sendable {
     }
 }
 
+/// Decides whether a polled brightness or keyboard-backlight change was initiated by the user
+/// (hardware key press, slider drag/click, or full-step hardware jump) vs macOS auto-brightness.
+public enum HUDBrightnessGate {
+    public static let keyWindow: TimeInterval = 1.5
+    public static let dragWindow: TimeInterval = 1.0
+    public static let clickWindow: TimeInterval = 0.6
+    public static let minClickDelta: Double = 0.012
+    public static let fullKeyStepFallbackDelta: Double = 0.055
+
+    public static func shouldShow(
+        delta: Double,
+        keyAge: TimeInterval,
+        dragAge: TimeInterval,
+        clickAge: TimeInterval
+    ) -> Bool {
+        if keyAge >= 0 && keyAge <= keyWindow { return true }
+        if dragAge >= 0 && dragAge <= dragWindow { return true }
+        let absDelta = abs(delta)
+        if clickAge >= 0 && clickAge <= clickWindow && absDelta >= minClickDelta { return true }
+        return absDelta >= fullKeyStepFallbackDelta
+    }
+}
+
 /// Tracks baselines per HUD kind so app launch never flashes a stale HUD, and triggers only on
 /// real level or mute changes.
 public struct HUDStateTracker: Equatable, Sendable {
@@ -64,15 +87,21 @@ public struct HUDStateTracker: Equatable, Sendable {
         self.displayDuration = displayDuration
     }
 
+    public func baseline(for kind: HUDKind) -> HUDReading? {
+        baselines[kind]
+    }
+
     @discardableResult
-    public mutating func ingest(_ reading: HUDReading) -> HUDReading? {
+    public mutating func ingest(_ reading: HUDReading, userInitiated: Bool = true) -> HUDReading? {
         guard let prev = baselines[reading.kind] else {
             baselines[reading.kind] = reading
             return nil
         }
         let changed = abs(reading.level - prev.level) >= 0.005 || reading.isMuted != prev.isMuted
         guard changed else { return nil }
+        // Always advance the baseline even when ignoring auto-brightness so drift never accumulates.
         baselines[reading.kind] = reading
+        guard userInitiated else { return nil }
         active = reading
         return reading
     }

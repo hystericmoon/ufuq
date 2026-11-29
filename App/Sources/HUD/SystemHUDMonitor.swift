@@ -1,3 +1,4 @@
+import AppKit
 import AudioToolbox
 import CoreAudio
 import CoreGraphics
@@ -13,6 +14,9 @@ final class SystemHUDMonitor {
 
     private var tracker = HUDStateTracker()
     private var timer: Timer?
+    private var systemEventMonitor: Any?
+    private var lastBrightnessKeyAt: Date = .distantPast
+    private var lastKeyboardKeyAt: Date = .distantPast
     private var defaultDeviceID: AudioDeviceID = kAudioObjectUnknown
     private var defaultDeviceListener: AudioObjectPropertyListenerBlock?
     private var devicePropertyListener: AudioObjectPropertyListenerBlock?
@@ -40,6 +44,7 @@ final class SystemHUDMonitor {
         if let kbd = readKeyboardBacklight(at: now) { _ = tracker.ingest(kbd) }
 
         registerCoreAudioListeners()
+        registerSystemKeyMonitor()
 
         let timer = Timer(timeInterval: 0.35, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
@@ -51,6 +56,10 @@ final class SystemHUDMonitor {
     func stop() {
         timer?.invalidate()
         timer = nil
+        if let systemEventMonitor {
+            NSEvent.removeMonitor(systemEventMonitor)
+            self.systemEventMonitor = nil
+        }
         unregisterCoreAudioListeners()
     }
 
@@ -60,11 +69,51 @@ final class SystemHUDMonitor {
         if let vol = readVolume(at: now), let event = tracker.ingest(vol) {
             onReading?(event)
         }
-        if let bright = readBrightness(at: now), let event = tracker.ingest(bright) {
-            onReading?(event)
+        let dragAge = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDragged)
+        let clickAge = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
+        if let bright = readBrightness(at: now) {
+            let delta = bright.level - (tracker.baseline(for: .brightness)?.level ?? bright.level)
+            let userInitiated = HUDBrightnessGate.shouldShow(
+                delta: delta,
+                keyAge: now.timeIntervalSince(lastBrightnessKeyAt),
+                dragAge: dragAge,
+                clickAge: clickAge
+            )
+            if let event = tracker.ingest(bright, userInitiated: userInitiated) {
+                onReading?(event)
+            }
         }
-        if let kbd = readKeyboardBacklight(at: now), let event = tracker.ingest(kbd) {
-            onReading?(event)
+        if let kbd = readKeyboardBacklight(at: now) {
+            let delta = kbd.level - (tracker.baseline(for: .keyboardBacklight)?.level ?? kbd.level)
+            let userInitiated = HUDBrightnessGate.shouldShow(
+                delta: delta,
+                keyAge: now.timeIntervalSince(lastKeyboardKeyAt),
+                dragAge: dragAge,
+                clickAge: clickAge
+            )
+            if let event = tracker.ingest(kbd, userInitiated: userInitiated) {
+                onReading?(event)
+            }
+        }
+    }
+
+    private func registerSystemKeyMonitor() {
+        systemEventMonitor = NSEvent.addGlobalMonitorForEvents(matching: .systemDefined) { [weak self] event in
+            // NX_SUBTYPE_AUX_CONTROL_BUTTONS == 8
+            guard event.subtype.rawValue == 8 else { return }
+            let keyCode = (event.data1 & 0xFFFF0000) >> 16
+            let keyState = (event.data1 & 0x0000FF00) >> 8
+            guard keyState == 0x0A || keyState == 0x0B else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let now = Date()
+                // NX_KEYTYPE_BRIGHTNESS_UP = 2, DOWN = 3; ILLUMINATION_UP = 21, DOWN = 22
+                if keyCode == 2 || keyCode == 3 {
+                    self.lastBrightnessKeyAt = now
+                } else if keyCode == 21 || keyCode == 22 {
+                    self.lastKeyboardKeyAt = now
+                }
+            }
         }
     }
 
