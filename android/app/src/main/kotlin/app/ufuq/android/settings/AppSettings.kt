@@ -1,9 +1,25 @@
 package app.ufuq.android.settings
 
+import app.ufuq.core.prayer.AsrMethod
 import app.ufuq.core.prayer.CalcMethod
 import app.ufuq.core.prayer.CalculationSettings
 import app.ufuq.core.prayer.PrayerLocation
 import java.time.ZoneId
+
+enum class ThemeMode(val label: String) {
+    DYNAMIC("System"),
+    OBSIDIAN_DARK("Dark"),
+    LIGHT_STUDIO("Light"),
+}
+
+enum class ColorThemeOption(val label: String) {
+    BASELINE_INDIGO("M3 Baseline"),
+    COBALT_BLUE("Ocean Blue"),
+    SLATE_NEUTRAL("Graphite"),
+    WARM_AMBER("Sandstone"),
+    ROSE_QUARTZ("Rose"),
+    DYNAMIC("Wallpaper"),
+}
 
 /** Everything the user can change. Defaults: Jakarta, Kemenag, Live Update on, island off. */
 data class AppSettings(
@@ -14,6 +30,7 @@ data class AppSettings(
     /** True when the place came from "Use my location" rather than the city list. */
     val usesDeviceLocation: Boolean = false,
     val method: CalcMethod = CalcMethod.KEMENAG,
+    val asrMethod: AsrMethod = AsrMethod.STANDARD,
     /** The island overlay is OFF by default; it needs the "display over other apps" permission. */
     val overlayEnabled: Boolean = false,
     /** The Live Update chip is the accessible default. */
@@ -32,6 +49,12 @@ data class AppSettings(
     val ramadanManual: Boolean = false,
     /** Travel mode: the city, coordinates and time zone follow the phone. */
     val followLocation: Boolean = false,
+    /** Companion Material 3 theme preferences. */
+    val themeMode: ThemeMode = ThemeMode.DYNAMIC,
+    val colorTheme: ColorThemeOption = ColorThemeOption.BASELINE_INDIGO,
+    val prayerAlertsEnabled: Boolean = true,
+    val agentAlertsEnabled: Boolean = true,
+    val usageAlertsEnabled: Boolean = true,
 ) {
     val location: PrayerLocation
         get() = PrayerLocation(placeName, latitude, longitude, runCatching { ZoneId.of(zoneId) }.getOrDefault(ZoneId.systemDefault()))
@@ -44,7 +67,7 @@ data class AppSettings(
     val placeName: String
         get() = if (usesDeviceLocation) app.ufuq.android.travel.TravelLogic.placeName(latitude, longitude, Cities.ALL, cityName) else cityName
 
-    val calculation: CalculationSettings get() = CalculationSettings(method = method)
+    val calculation: CalculationSettings get() = CalculationSettings(method = method, asr = asrMethod)
 
     companion object {
         const val DEFAULT_LEAD_MINUTES = 10

@@ -1,5 +1,7 @@
 package app.ufuq.android.media
 
+import android.graphics.Bitmap
+
 /** The media session the island shows: one player's now-playing state, free of Android types. */
 data class MediaState(
     val title: String,
@@ -14,6 +16,9 @@ data class MediaState(
     /** The player accepts seek requests. */
     val canSeek: Boolean = true,
     val packageName: String? = null,
+    val album: String = "",
+    val artwork: Bitmap? = null,
+    val accentArgb: Int = 0xFF4FD1A5.toInt(),
 ) {
     /** The position now: the reported one, advanced by the time since while playing. */
     fun positionAt(elapsedNowMs: Long): Long {

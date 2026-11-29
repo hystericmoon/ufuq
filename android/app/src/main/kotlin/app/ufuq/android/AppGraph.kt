@@ -6,6 +6,8 @@ import app.ufuq.core.sync.SyncProtocol
 import app.ufuq.android.activities.ActivitiesListenerAdapter
 import app.ufuq.android.activities.AndroidActivityStrings
 import app.ufuq.android.activities.OtherAppsModule
+import app.ufuq.android.data.CompanionDatabase
+import app.ufuq.android.data.CompanionRepository
 import app.ufuq.android.live.LiveUpdateController
 import app.ufuq.android.island.IslandController
 import app.ufuq.android.media.MediaModule
@@ -84,6 +86,10 @@ class AppGraph(val context: Context) {
     val updateRepository = app.ufuq.android.update.UpdateRepository(context)
     val updates = app.ufuq.android.update.UpdateController(updateRepository, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
 
+    // Companion Tray DB (Beam Shelf, Clipboard History, Quick Notes, Sync Event History).
+    val companionDatabase: CompanionDatabase by lazy { CompanionDatabase.getInstance(context) }
+    val companionRepository: CompanionRepository by lazy { CompanionRepository(companionDatabase.dao()) }
+
     init {
         registry.register(SyncUsageModule(sync, AndroidIslandStrings(context)))
         registry.register(SyncAgentModule(sync, syncStrings))
@@ -101,6 +107,11 @@ class AppGraph(val context: Context) {
         scope.launch {
             combine(activities.ongoing, settings.settings) { list, s -> Triple(list, s.otherAppsEnabled, s.otherAppsAllowed) }
                 .collect { (list, enabled, allowed) -> otherApps.update(list, enabled, allowed) }
+        }
+        scope.launch {
+            sync.events.collect { event ->
+                runCatching { companionRepository.recordSyncEvent(event) }
+            }
         }
     }
 
