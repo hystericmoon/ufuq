@@ -201,6 +201,50 @@ enum AppSettings {
         set { UserDefaults.standard.set(newValue, forKey: onboardingDoneKey) }
     }
 
+    /// Opt-in live Claude 5h/Weekly % limits using a privately stored token (never prompts Keychain in background).
+    static let claudeLiveLimitsKey = "claudeLiveLimitsEnabled"
+    static var claudeLiveLimitsEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: claudeLiveLimitsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: claudeLiveLimitsKey) }
+    }
+
+    static let claudeLiveLimitsStatusKey = "claudeLiveLimitsStatus"
+    static var claudeLiveLimitsStatus: String? {
+        get { UserDefaults.standard.string(forKey: claudeLiveLimitsStatusKey) }
+        set {
+            if let newValue {
+                UserDefaults.standard.set(newValue, forKey: claudeLiveLimitsStatusKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: claudeLiveLimitsStatusKey)
+            }
+        }
+    }
+
+    static let hapticsKey = "hapticsEnabled"
+    static var hapticsEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: hapticsKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: hapticsKey) }
+    }
+
+    static let microSoundsKey = "microSoundsEnabled"
+    static var microSoundsEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: microSoundsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: microSoundsKey) }
+    }
+
+    static let microSoundVolumeKey = "microSoundVolume"
+    static var microSoundVolume: Double {
+        get {
+            guard let raw = UserDefaults.standard.object(forKey: microSoundVolumeKey) as? Double else {
+                return FeedbackEngine.defaultVolume
+            }
+            return FeedbackEngine.clampVolume(raw)
+        }
+        set {
+            UserDefaults.standard.set(FeedbackEngine.clampVolume(newValue), forKey: microSoundVolumeKey)
+        }
+    }
+
     /// Sparkle keeps its own automatic-check preference; this only names the feed host
     /// shown in the privacy line in Settings.
     static let updateDisclosure = "Ufuq contacts GitHub to check for new versions."

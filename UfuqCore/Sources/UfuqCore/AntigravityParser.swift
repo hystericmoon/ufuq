@@ -66,7 +66,6 @@ public enum AntigravityParser {
         var activeCount = 0
         var recent5hCount = 0
         var recent7d: [(id: String, in5h: Bool)] = []
-        var earliestRecent5h: Date?
 
         while sqlite3_step(stmt) == SQLITE_ROW {
             guard let idC = sqlite3_column_text(stmt, 0) else { continue }
@@ -79,9 +78,6 @@ public enum AntigravityParser {
                 let in5h = modDate >= cutoff5h
                 if in5h {
                     recent5hCount += 1
-                    if earliestRecent5h == nil || modDate < earliestRecent5h! {
-                        earliestRecent5h = modDate
-                    }
                 }
                 if recent7d.count < 200 {
                     recent7d.append((id: convID, in5h: in5h))
@@ -101,12 +97,11 @@ public enum AntigravityParser {
             }
         }
 
-        let resetsAt = earliestRecent5h?.addingTimeInterval(windowLength)
         return .available(AntigravityUsageReport(
             tokens: tokens5h,
             activeCount: activeCount,
             recentCount: recent5hCount,
-            resetsAt: resetsAt,
+            resetsAt: nil,
             weeklyTokens: weeklyTokens
         ))
         #else

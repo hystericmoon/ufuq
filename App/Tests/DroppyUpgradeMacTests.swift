@@ -174,4 +174,170 @@ final class DroppyUpgradeMacTests: XCTestCase {
         XCTAssertFalse(machine.isExpanded)
         XCTAssertEqual(NotchState.shown(machine.state, onActiveDisplay: true, peek: nil, hud: nil).kind, .collapsed)
     }
+
+    func testSettingsPanesMetadataComplete() {
+        let panes = SettingsPane.allCases
+        XCTAssertEqual(panes.count, 8)
+        XCTAssertEqual(Set(panes.map(\.id)).count, 8)
+        for pane in panes {
+            XCTAssertFalse(pane.title.isEmpty)
+            XCTAssertFalse(pane.subtitle.isEmpty)
+            XCTAssertFalse(pane.symbolName.isEmpty)
+        }
+    }
+
+    func testClaudeLiveLimitsNeverReadsKeychainWhenDisabledAndUsesPrivateTokenFile() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ufuq-claude-token-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let disabledSource = ClaudeKeychainLimitSource(tokenDirectory: dir, isEnabled: { false })
+        XCTAssertTrue(disabledSource.saveToken("test-token-123"))
+        XCTAssertEqual(disabledSource.readSavedToken(), "test-token-123")
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: disabledSource.tokenFileURL.path)
+        let posix = attrs[.posixPermissions] as? NSNumber
+        XCTAssertEqual(posix?.intValue, 0o600)
+
+        let account = UsageAccount(id: "claude.test", provider: .claude, displayName: "Claude", configDir: dir.path)
+        do {
+            _ = try await disabledSource.fetchLimits(for: account)
+            XCTFail("Expected missingCredentials when disabled")
+        } catch let error as ClaudeKeychainLimitSource.SourceError {
+            guard case .missingCredentials = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        }
+
+        disabledSource.deleteSavedToken()
+        XCTAssertNil(disabledSource.readSavedToken())
+    }
+
+    func testClaudeKeychainExtractAccessTokenFormats() {
+        let nestedJSON = Data(#"{"claudeAiOauth":{"accessToken":"sk-ant-oat01-nested"}}"#.utf8)
+        XCTAssertEqual(ClaudeKeychainLimitSource.extractAccessToken(from: nestedJSON), "sk-ant-oat01-nested")
+
+        let flatJSON = Data(#"{"accessToken":"sk-ant-oat01-flat"}"#.utf8)
+        XCTAssertEqual(ClaudeKeychainLimitSource.extractAccessToken(from: flatJSON), "sk-ant-oat01-flat")
+
+        let hexString = nestedJSON.map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(
+            ClaudeKeychainLimitSource.extractAccessToken(from: Data(hexString.utf8)),
+            "sk-ant-oat01-nested"
+        )
+        XCTAssertEqual(
+            ClaudeKeychainLimitSource.extractAccessToken(from: Data(("0x" + hexString).utf8)),
+            "sk-ant-oat01-nested"
+        )
+
+        let bareToken = Data("  sk-ant-oat01-bare\n".utf8)
+        XCTAssertEqual(ClaudeKeychainLimitSource.extractAccessToken(from: bareToken), "sk-ant-oat01-bare")
+
+        XCTAssertNil(ClaudeKeychainLimitSource.extractAccessToken(from: Data("not-a-token".utf8)))
+        XCTAssertNil(ClaudeKeychainLimitSource.extractAccessToken(from: Data()))
+    }
+
+    func testFeedbackEngineSpecsAndVolumeClamping() {
+        for event in FeedbackEvent.allCases {
+            let spec = FeedbackEngine.spec(for: event)
+            XCTAssertFalse(spec.soundName.isEmpty)
+            XCTAssertGreaterThan(spec.volumeScale, 0)
+            XCTAssertLessThanOrEqual(spec.volumeScale, 1.0)
+        }
+
+        XCTAssertEqual(FeedbackEngine.clampVolume(-0.5), FeedbackEngine.minVolume, accuracy: 0.001)
+        XCTAssertEqual(FeedbackEngine.clampVolume(2.0), FeedbackEngine.maxVolume, accuracy: 0.001)
+        XCTAssertEqual(FeedbackEngine.clampVolume(.nan), FeedbackEngine.defaultVolume, accuracy: 0.001)
+        XCTAssertEqual(
+            FeedbackEngine.effectiveVolume(base: 0.5, event: .notchOpen),
+            0.5 * FeedbackEngine.spec(for: .notchOpen).volumeScale,
+            accuracy: 0.001
+        )
+    }
+
+    func testFeedbackEngineRespectsTogglesAndDebouncesRapidCalls() {
+        var now = Date(timeIntervalSince1970: 1_000)
+        var hapticsEnabled = false
+        var soundsEnabled = false
+        var hapticCalls: [NSHapticFeedbackManager.FeedbackPattern] = []
+        var soundCalls: [(String, Float)] = []
+
+        let engine = FeedbackEngine(
+            hapticsEnabledProvider: { hapticsEnabled },
+            soundsEnabledProvider: { soundsEnabled },
+            volumeProvider: { 0.6 },
+            hapticPerformer: { hapticCalls.append($0) },
+            soundPlayer: { name, vol in soundCalls.append((name, vol)) },
+            nowProvider: { now }
+        )
+
+        engine.trigger(.notchOpen)
+        XCTAssertTrue(hapticCalls.isEmpty)
+        XCTAssertTrue(soundCalls.isEmpty)
+
+        hapticsEnabled = true
+        soundsEnabled = true
+        engine.trigger(.notchOpen)
+        XCTAssertEqual(hapticCalls.count, 1)
+        XCTAssertEqual(soundCalls.count, 1)
+        XCTAssertEqual(soundCalls[0].0, "Tink")
+        XCTAssertEqual(soundCalls[0].1, 0.6 * 0.75, accuracy: 0.001)
+
+        // Rapid repeat within 20 ms is debounced.
+        now = now.addingTimeInterval(0.020)
+        engine.trigger(.notchOpen)
+        XCTAssertEqual(hapticCalls.count, 1)
+        XCTAssertEqual(soundCalls.count, 1)
+
+        // After 60 ms it fires again.
+        now = now.addingTimeInterval(0.060)
+        engine.trigger(.notchOpen)
+        XCTAssertEqual(hapticCalls.count, 2)
+        XCTAssertEqual(soundCalls.count, 2)
+    }
+
+    func testTrayFormattedSizeHandlesFoldersAndFiles() {
+        let folder = TrayItem(path: "/tmp/Projects", name: "Projects", size: nil, kind: .folder)
+        XCTAssertEqual(TrayController.formattedSize(folder), "Folder")
+
+        let file = TrayItem(path: "/tmp/notes.pdf", name: "notes.pdf", size: 2_048, kind: .file)
+        XCTAssertFalse(TrayController.formattedSize(file).isEmpty)
+
+        let unsizedFile = TrayItem(path: "/tmp/unknown", name: "unknown", size: nil, kind: .file)
+        XCTAssertEqual(TrayController.formattedSize(unsizedFile), "")
+    }
+
+    func testBentoLayoutShelfHeightMatchesConstant() {
+        XCTAssertEqual(BentoLayout.trayRowHeight, 88)
+        let plain = BentoLayout.height(stripHeight: 32, trayRow: false)
+        let withShelf = BentoLayout.height(stripHeight: 32, trayRow: true)
+        XCTAssertEqual(withShelf - plain, BentoLayout.gap + 88)
+    }
+
+    func testFloatingNowPlayingClampsOriginWithinVisibleFrame() {
+        let visible = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let size = FloatingNowPlayingPanel.size
+
+        let defaultOrigin = FloatingNowPlayingLayout.clampedOrigin(nil, panelSize: size, visibleFrame: visible)
+        XCTAssertEqual(defaultOrigin.x, 1440 - size.width - 24, accuracy: 0.01)
+        XCTAssertEqual(defaultOrigin.y, 24, accuracy: 0.01)
+
+        let clampedLow = FloatingNowPlayingLayout.clampedOrigin(NSPoint(x: -500, y: -200), panelSize: size, visibleFrame: visible)
+        XCTAssertEqual(clampedLow, NSPoint(x: 0, y: 0))
+
+        let clampedHigh = FloatingNowPlayingLayout.clampedOrigin(NSPoint(x: 5000, y: 3000), panelSize: size, visibleFrame: visible)
+        XCTAssertEqual(clampedHigh.x, 1440 - size.width, accuracy: 0.01)
+        XCTAssertEqual(clampedHigh.y, 900 - size.height, accuracy: 0.01)
+    }
+
+    func testFloatingNowPlayingProgressAndTimeFormatting() {
+        XCTAssertNil(FloatingNowPlayingLayout.progressFraction(position: 10, duration: nil))
+        XCTAssertNil(FloatingNowPlayingLayout.progressFraction(position: 10, duration: 0))
+        XCTAssertEqual(FloatingNowPlayingLayout.progressFraction(position: 30, duration: 120) ?? -1, 0.25, accuracy: 0.001)
+        XCTAssertEqual(FloatingNowPlayingLayout.progressFraction(position: 200, duration: 120) ?? -1, 1.0, accuracy: 0.001)
+
+        XCTAssertEqual(FloatingNowPlayingLayout.timeString(-5), "0:00")
+        XCTAssertEqual(FloatingNowPlayingLayout.timeString(65), "1:05")
+        XCTAssertEqual(FloatingNowPlayingLayout.timeString(182), "3:02")
+    }
 }

@@ -34,7 +34,75 @@ struct OpenSettingsButton: View {
     }
 }
 
+/// Categories in the Droppy-style Sidebar Settings window.
+enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
+    case general
+    case appearance
+    case widgets
+    case prayer
+    case ai
+    case calendarMedia
+    case utilities
+    case updates
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: return "General"
+        case .appearance: return "Appearance"
+        case .widgets: return "Notch & Widgets"
+        case .prayer: return "Prayer Times"
+        case .ai: return "AI & Agents"
+        case .calendarMedia: return "Calendar & Media"
+        case .utilities: return "Utilities"
+        case .updates: return "Updates & About"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .general: return "Notch behavior, displays, HUDs, and phone sync"
+        case .appearance: return "Accent color, Black ↔ Glass surface, and notch shape"
+        case .widgets: return "Show, hide, and reorder Bento tiles in the open notch"
+        case .prayer: return "City, calculation method, madhab, and pre-adhan alerts"
+        case .ai: return "Claude live limits, Claude Code hooks, and GitHub Actions"
+        case .calendarMedia: return "Upcoming meetings, Auto DND, and Now Playing"
+        case .utilities: return "System stats, Downloads, Bluetooth audio, and Setup Guide"
+        case .updates: return "Automatic updates and app version"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .general: return "gearshape.fill"
+        case .appearance: return "paintbrush.fill"
+        case .widgets: return "square.grid.2x2.fill"
+        case .prayer: return "moon.stars.fill"
+        case .ai: return "sparkles"
+        case .calendarMedia: return "calendar.badge.clock"
+        case .utilities: return "wrench.and.screwdriver.fill"
+        case .updates: return "arrow.down.circle.fill"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .general: return .gray
+        case .appearance: return .purple
+        case .widgets: return .indigo
+        case .prayer: return .green
+        case .ai: return .orange
+        case .calendarMedia: return .pink
+        case .utilities: return .teal
+        case .updates: return .blue
+        }
+    }
+}
+
 struct SettingsView: View {
+    @AppStorage("settingsSelectedPane") private var selectedPaneRaw = SettingsPane.general.rawValue
+    @AppStorage(AppSettings.accentKey) private var accentRaw = UfuqAccent.emerald.rawValue
     @AppStorage(AppSettings.hoverKey) private var hoverToOpen = false
     @AppStorage(AppSettings.syncKey) private var shareWithPhone = false
     @AppStorage(AppSettings.allDisplaysKey) private var allDisplays = true
@@ -43,40 +111,366 @@ struct SettingsView: View {
 
     @ObservedObject private var updater = UpdaterController.shared
     @ObservedObject private var sync = SyncService.shared
+    @Environment(\.openWindow) private var openWindow
+
+    private var selectedPane: SettingsPane {
+        SettingsPane(rawValue: selectedPaneRaw) ?? .general
+    }
+
+    private var resolvedAccent: Color {
+        Color(hex: (UfuqAccent(rawValue: accentRaw) ?? .emerald).hex)
+    }
 
     var body: some View {
-        Form {
-            Toggle("Open the panel when the pointer enters the notch", isOn: $hoverToOpen)
-            Toggle("Show the island on every display", isOn: $allDisplays)
-            Toggle("System HUDs (volume, brightness, keyboard)", isOn: $systemHUDs)
-            Toggle("Clipboard history", isOn: $clipboardHistory)
-            Text("Keeps recent text copies in memory only; skips passwords.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            LaunchAtLoginToggle()
-            Toggle("Share with phone on this network", isOn: $shareWithPhone)
-                .onChange(of: shareWithPhone) { _, _ in SyncService.shared.apply() }
-            if shareWithPhone {
-                PhoneStatusRow(service: sync)
+        HStack(spacing: 0) {
+            sidebar
+            Divider()
+            detailPane
+        }
+        .frame(minWidth: 700, idealWidth: 760, maxWidth: 880, minHeight: 500, idealHeight: 560, maxHeight: 740)
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(resolvedAccent.gradient)
+                        .frame(width: 28, height: 28)
+                    Image(systemName: "moon.stars.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Ufuq")
+                        .font(.headline)
+                    Text("v\(updater.versionText)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
             }
-            Text("Off by default. Choose Pair phone… in the menu bar to link a phone; data is encrypted and never leaves your network.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Text("The hotkey ⌥Space always opens the panel.")
-                .foregroundStyle(.secondary)
-            PrayerSection()
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
+
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(SettingsPane.allCases) { pane in
+                        sidebarRow(for: pane)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+            }
+
+            Spacer(minLength: 0)
+            Divider()
+
+            Button {
+                NSApp.activate(ignoringOtherApps: true)
+                openWindow(id: "onboarding")
+            } label: {
+                Label("Setup Guide…", systemImage: "hand.wave.fill")
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .accessibilityLabel("Open Setup Guide")
+        }
+        .frame(width: 216)
+        .background(.ultraThinMaterial)
+    }
+
+    private func sidebarRow(for pane: SettingsPane) -> some View {
+        let isSelected = selectedPane == pane
+        return Button {
+            selectedPaneRaw = pane.rawValue
+        } label: {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(pane.tint.gradient)
+                        .frame(width: 22, height: 22)
+                    Image(systemName: pane.symbolName)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                Text(pane.title)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 32)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected ? resolvedAccent.opacity(0.18) : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(isSelected ? resolvedAccent.opacity(0.35) : Color.clear, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(pane.title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var detailPane: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(selectedPane.tint.gradient)
+                        .frame(width: 32, height: 32)
+                    Image(systemName: selectedPane.symbolName)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(selectedPane.title)
+                        .font(.title2.bold())
+                    Text(selectedPane.subtitle)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+
+            Divider()
+
+            Form {
+                paneContent(selectedPane)
+            }
+            .formStyle(.grouped)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func paneContent(_ pane: SettingsPane) -> some View {
+        switch pane {
+        case .general:
+            Section("Notch Behavior") {
+                Toggle("Open the panel when the pointer enters the notch", isOn: $hoverToOpen)
+                Toggle("Show the island on every display", isOn: $allDisplays)
+                Text("The hotkey ⌥Space always opens the panel.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Section("Features") {
+                Toggle("System HUDs (volume, brightness, keyboard)", isOn: $systemHUDs)
+                Toggle("Clipboard history", isOn: $clipboardHistory)
+                Text("Keeps recent text copies in memory only; skips passwords.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                LaunchAtLoginToggle()
+            }
+            FeedbackSection()
+            Section("Phone Sync") {
+                Toggle("Share with phone on this network", isOn: $shareWithPhone)
+                    .onChange(of: shareWithPhone) { _, _ in SyncService.shared.apply() }
+                if shareWithPhone {
+                    PhoneStatusRow(service: sync)
+                }
+                Text("Off by default. Choose Pair phone… in the menu bar to link a phone; data is encrypted and never leaves your network.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+
+        case .appearance:
             AppearanceSection()
+
+        case .widgets:
             WidgetsSection()
+
+        case .prayer:
+            PrayerSection()
+
+        case .ai:
+            ClaudeLiveLimitsSection()
             AgentStatusSection()
             GitHubActionsSection()
+
+        case .calendarMedia:
             CalendarMeetingsSection()
             NowPlayingSection()
+
+        case .utilities:
             UtilitiesSection()
+
+        case .updates:
             UpdateSettingsSection(updater: updater)
+            Section {
+                HStack {
+                    Spacer()
+                    CheckForUpdatesButton(updater: updater)
+                }
+            }
         }
-        .formStyle(.grouped)
-        .frame(width: 440)
-        .padding()
+    }
+}
+
+/// Opt-in live Claude 5h & Weekly % limits stored in a private 0600 file so background refreshes never prompt Keychain.
+struct ClaudeLiveLimitsSection: View {
+    @AppStorage(AppSettings.claudeLiveLimitsKey) private var enabled = false
+    @AppStorage(AppSettings.claudeLiveLimitsStatusKey) private var statusNote: String = ""
+    @State private var hasSavedToken = false
+    @State private var isConnecting = false
+    @State private var feedback: String?
+    @State private var feedbackIsError = false
+
+    private let source = ClaudeKeychainLimitSource()
+
+    var body: some View {
+        Section("Claude Live % Limits") {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(statusTitle)
+                        .fontWeight(.medium)
+                    Text(statusDetail)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if isConnecting {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                if enabled && hasSavedToken {
+                    Button("Refresh Token…") { connectFromKeychain() }
+                        .disabled(isConnecting)
+                    Button("Disconnect") { disconnect() }
+                        .disabled(isConnecting)
+                } else {
+                    Button("Connect from Keychain…") { connectFromKeychain() }
+                        .disabled(isConnecting)
+                }
+            }
+            if let feedback {
+                Text(feedback)
+                    .font(.callout)
+                    .foregroundStyle(feedbackIsError ? Color.orange : Color.green)
+            }
+            Text("Uses local estimates by default with zero Keychain prompts. Connect once to save your Claude OAuth token privately for exact 5h & Weekly % limits.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+        .onAppear { refreshState() }
+    }
+
+    private var statusTitle: String {
+        if enabled && hasSavedToken {
+            return statusNote.isEmpty ? "Connected — saved privately" : statusNote
+        }
+        return "Off — using local estimates"
+    }
+
+    private var statusDetail: String {
+        if enabled && hasSavedToken {
+            return "No background Keychain password prompts."
+        }
+        return "Zero Keychain prompts until you click Connect."
+    }
+
+    private func refreshState() {
+        hasSavedToken = source.readSavedToken() != nil
+        if enabled && !hasSavedToken {
+            enabled = false
+        }
+    }
+
+    private func connectFromKeychain() {
+        isConnecting = true
+        feedbackIsError = false
+        feedback = "Waiting for macOS Keychain…"
+        let tokenSource = source
+        Task.detached {
+            let result = tokenSource.importTokenFromKeychainDetailed()
+            await MainActor.run {
+                isConnecting = false
+                switch result {
+                case .success:
+                    enabled = true
+                    hasSavedToken = true
+                    statusNote = ""
+                    feedbackIsError = false
+                    feedback = "Connected & saved privately. Refreshing live Claude %…"
+                    AIUsageControl.refresh?()
+                case .failure(let error):
+                    feedbackIsError = true
+                    feedback = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func disconnect() {
+        source.deleteSavedToken()
+        enabled = false
+        hasSavedToken = false
+        statusNote = ""
+        feedbackIsError = false
+        feedback = "Disconnected. Using local token estimates."
+        AIUsageControl.refresh?()
+    }
+}
+
+/// Haptics & Micro-Sounds controls in the General pane.
+struct FeedbackSection: View {
+    @AppStorage(AppSettings.hapticsKey) private var hapticsEnabled = true
+    @AppStorage(AppSettings.microSoundsKey) private var microSoundsEnabled = false
+    @AppStorage(AppSettings.microSoundVolumeKey) private var microSoundVolume = FeedbackEngine.defaultVolume
+
+    private var clampedVolume: Double {
+        FeedbackEngine.clampVolume(microSoundVolume)
+    }
+
+    var body: some View {
+        Section("Haptics & Micro-Sounds") {
+            Toggle("Trackpad haptics", isOn: $hapticsEnabled)
+            Toggle("Micro-sounds", isOn: $microSoundsEnabled)
+            if microSoundsEnabled {
+                HStack(spacing: 10) {
+                    Text("Volume")
+                    Slider(
+                        value: Binding(
+                            get: { clampedVolume },
+                            set: { microSoundVolume = FeedbackEngine.clampVolume($0) }
+                        ),
+                        in: FeedbackEngine.minVolume...FeedbackEngine.maxVolume
+                    )
+                    .accessibilityLabel("Micro-sounds volume")
+                    Text("\(Int((clampedVolume * 100).rounded()))%")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(width: 36, alignment: .trailing)
+                }
+            }
+            HStack {
+                Text("Subtle tactile clicks on notch open, file drops, and taps.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Test Feel") {
+                    FeedbackEngine.shared.trigger(.fileDrop, force: true)
+                }
+                .controlSize(.small)
+                .accessibilityLabel("Test haptics and micro-sounds")
+            }
+        }
     }
 }
 
@@ -401,11 +795,22 @@ struct CalendarMeetingsSection: View {
 /// Which Now Playing source works: the MediaRemote adapter, else Spotify.
 struct NowPlayingSection: View {
     @State private var text = "Checking…"
+    @ObservedObject private var floatingPlayer = FloatingNowPlayingController.shared
 
     var body: some View {
         Section("Now Playing") {
             Text(text)
                 .task { await load() }
+            HStack {
+                Text("Pop out a compact mini player that floats above windows.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(floatingPlayer.isShown ? "Close Floating Player" : "Open Floating Player") {
+                    NowPlayingControl.toggleFloating(NowPlayingControl.module?.nowPlaying)
+                }
+                .controlSize(.small)
+            }
         }
     }
 
@@ -604,7 +1009,18 @@ struct AppearanceSection: View {
         return AppSettings.glassAmount
     }
 
+    private var resolvedAccent: Color {
+        Color(hex: (UfuqAccent(rawValue: accent) ?? .emerald).hex)
+    }
+
+    private var resolvedShape: UfuqShapeStyle {
+        UfuqShapeStyle(rawValue: shape) ?? .standard
+    }
+
     var body: some View {
+        Section("Preview") {
+            liveNotchPreview
+        }
         Section("Make It Yours") {
             Picker("Accent", selection: $accent) {
                 ForEach(UfuqAccent.allCases, id: \.rawValue) { item in
@@ -661,6 +1077,70 @@ struct AppearanceSection: View {
                 }
             }
         }
+    }
+
+    private var liveNotchPreview: some View {
+        let previewShape = EaredNotchShape(
+            bottomRadius: CGFloat(resolvedShape.expandedRadius) * 0.72,
+            earRadius: 8
+        )
+        let isSolid = UfuqGlassMix.isSolid(clampedGlass)
+        let blackOpacity = UfuqGlassMix.overlayBlackOpacity(for: clampedGlass)
+
+        return ZStack(alignment: .top) {
+            LinearGradient(
+                colors: [resolvedAccent.opacity(0.45), Color.indigo.opacity(0.42), Color.black.opacity(0.85)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            VStack(spacing: 6) {
+                HStack {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(resolvedAccent)
+                            .frame(width: 7, height: 7)
+                        Text("Asr · 18m")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    Spacer()
+                    Text("42%")
+                        .font(.system(size: 11, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(resolvedAccent)
+                }
+                HStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.white.opacity(0.08))
+                        .frame(height: 22)
+                        .overlay(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(resolvedAccent.opacity(0.35))
+                                .frame(width: 56, height: 22)
+                        }
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.white.opacity(0.08))
+                        .frame(width: 64, height: 22)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(width: 240)
+            .background {
+                if isSolid {
+                    previewShape.fill(Color.black)
+                } else {
+                    previewShape.fill(.regularMaterial)
+                        .overlay(previewShape.fill(Color.black.opacity(blackOpacity)))
+                }
+            }
+            .overlay(previewShape.stroke(Color.white.opacity(0.14), lineWidth: 1))
+        }
+        .frame(height: 92)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Live notch preview, \(resolvedAccent.description), \(UfuqGlassMix.styleName(for: clampedGlass)), \(resolvedShape.displayName) corners")
     }
 
     private func glassPresetButton(_ title: String, value: Double) -> some View {

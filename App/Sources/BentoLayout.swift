@@ -15,8 +15,8 @@ enum BentoLayout {
     static let smallTilesPerColumn = 2
     /// Fixed comfortable width while the user is inside the in-notch widget customizer.
     static let customizerWidth: CGFloat = 648
-    /// The tray row under the tiles (file tray); present only while the tray is shown.
-    static let trayRowHeight: CGFloat = 76
+    /// The tray row under the tiles (file shelf); present only while the tray is shown.
+    static let trayRowHeight: CGFloat = 88
 
     static var tileRadius: CGFloat { max(8, CGFloat(AppSettings.shapeStyle.expandedRadius) - padding) }
     /// Two rows and the gap between them: the height of Prayer, AI and a lone small tile.

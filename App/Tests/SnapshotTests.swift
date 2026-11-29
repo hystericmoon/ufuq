@@ -119,6 +119,7 @@ final class SnapshotTests: XCTestCase {
         XCTAssertTrue(paced[0].accessibilityValue.contains("weekly total"))
         XCTAssertEqual(paced[1].detail, "No session running")
         XCTAssertEqual(paced[1].secondaryDetail, "Week 6.2M")
+        XCTAssertEqual(paced[2].detail, "5h local tokens")
         XCTAssertEqual(paced[2].secondaryDetail, "Week 6.2M")
         XCTAssertTrue(paced[3].isBetaSource)
         XCTAssertTrue(paced[3].isUnavailable)

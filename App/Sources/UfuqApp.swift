@@ -7,6 +7,7 @@ struct UfuqApp: App {
     @StateObject private var updater = UpdaterController.shared
     @StateObject private var stayAwake = StayAwakeController.shared
     @StateObject private var transcriber = SpeechTranscriber.shared
+    @StateObject private var floatingPlayer = FloatingNowPlayingController.shared
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
@@ -29,6 +30,9 @@ struct UfuqApp: App {
             }
             Button(transcriber.isRecording ? "Stop Voice Transcribe" : "Voice Transcribe…") {
                 transcriber.toggleRecording()
+            }
+            Button(floatingPlayer.isShown ? "Hide Floating Now Playing" : "Floating Now Playing") {
+                NowPlayingControl.toggleFloating(NowPlayingControl.module?.nowPlaying)
             }
             Divider()
             LaunchAtLoginToggle()
@@ -70,6 +74,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             claudeLimitSource: ClaudeKeychainLimitSource(),
             claudeEstimate: UsageEstimate(sessionBudgetTokens: 45_000_000, weeklyBudgetTokens: 300_000_000))
         try? registry.register(aiModule)
+        AIUsageControl.refresh = {
+            Task { try? await aiModule.refresh() }
+        }
         let agentModule = AgentStatusModule(
             directory: AgentStateStore.resolveDirectory(environment: ProcessInfo.processInfo.environment))
         try? registry.register(agentModule)
@@ -85,6 +92,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         NowPlayingControl.module = nowPlayingModule
         NowPlayingControl.send = { command in
             Task { await nowPlayingModule.send(command); try? await nowPlayingModule.refresh() }
+        }
+        NowPlayingControl.toggleFloating = { track in
+            Task { @MainActor in
+                FloatingNowPlayingController.shared.toggle(track: track ?? nowPlayingModule.nowPlaying)
+            }
         }
         let calendarModule = CalendarModule(
             source: EventKitCalendarSource.shared,
