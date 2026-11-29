@@ -435,6 +435,23 @@ final class TrayController: ObservableObject {
 
     func clearError() { errorText = nil }
 
+    /// Opens a standard macOS file picker to add files or folders to the shelf.
+    func browseFilesToAdd() {
+        let panel = NSOpenPanel()
+        panel.title = "Add files to Ufuq Shelf"
+        panel.prompt = "Add to Shelf"
+        panel.allowsMultipleSelection = true
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        NSApp.activate(ignoringOtherApps: true)
+        panel.begin { [weak self] response in
+            guard response == .OK else { return }
+            Task { @MainActor in
+                self?.add(urls: panel.urls)
+            }
+        }
+    }
+
     private func sync() {
         items = store.items
         pinned = store.pinnedFolders
@@ -466,6 +483,13 @@ final class TrayController: ObservableObject {
         guard item.kind == .file else { return "Folder" }
         guard let size = item.size else { return "File" }
         return "File, " + ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
+    }
+
+    /// Compact card caption: "Folder" or "1.2 MB".
+    static func formattedSize(_ item: TrayItem) -> String {
+        guard item.kind == .file else { return "Folder" }
+        guard let size = item.size else { return "" }
+        return ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
     }
 }
 

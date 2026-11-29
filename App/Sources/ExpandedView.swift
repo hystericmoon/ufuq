@@ -118,7 +118,7 @@ struct ExpandedView: View {
                 } else {
                     tiles
                     if tray.isRowShown {
-                        TrayRow(tray: tray, focus: $trayFocus, focusable: focusable)
+                        TrayRow(tray: tray, focus: $trayFocus, focusable: focusable, accent: resolvedAccent)
                     }
                 }
             }
@@ -170,6 +170,37 @@ struct ExpandedView: View {
                 CollapsedView(layout: layout, centerGap: centerGap)
                 if onUpdateWidgetPreferences != nil {
                     Button {
+                        FeedbackEngine.shared.trigger(.widgetToggle)
+                        if tray.isRowShown && tray.items.isEmpty {
+                            tray.revealed = false
+                        } else {
+                            tray.revealed.toggle()
+                        }
+                    } label: {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: tray.isRowShown ? "tray.and.arrow.down.fill" : "tray.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(tray.isRowShown ? resolvedAccent : Tokens.textSecondary)
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
+                            if !tray.items.isEmpty {
+                                Text("\(min(tray.items.count, 99))")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Tokens.notchBg)
+                                    .padding(.horizontal, 4)
+                                    .frame(minWidth: 14, minHeight: 14)
+                                    .background(Capsule().fill(resolvedAccent))
+                                    .offset(x: 2, y: 1)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .help(tray.isRowShown ? "Hide file shelf" : "Show file shelf")
+                    .accessibilityLabel(tray.isRowShown ? "Hide file shelf" : "Show file shelf")
+
+                    Button {
+                        FeedbackEngine.shared.trigger(.widgetToggle)
                         isCustomizing.wrappedValue.toggle()
                     } label: {
                         Image(systemName: isCustomizing.wrappedValue ? "checkmark.circle.fill" : "slider.horizontal.3")
@@ -433,15 +464,28 @@ private struct WidgetCustomizerView: View {
         preferences.normalized()
     }
 
+    private var activeCount: Int {
+        BentoWidgetID.allCases.filter { normalized.isVisible($0) }.count
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("CUSTOMIZE NOTCH")
-                        .font(Tokens.Typography.tileLabel)
-                        .tracking(0.4)
-                        .foregroundStyle(Tokens.textSecondary)
-                    Text("Show, hide, or reorder Bento tiles")
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("CUSTOMIZE NOTCH")
+                            .font(Tokens.Typography.tileLabel)
+                            .tracking(0.4)
+                            .foregroundStyle(Tokens.textSecondary)
+                        Text("\(activeCount) of \(BentoWidgetID.allCases.count) active")
+                            .font(.system(size: 10, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(accent.opacity(0.16)))
+                    }
+                    Text("Add, remove, or reorder Bento tiles")
                         .font(Tokens.Typography.caption)
                         .foregroundStyle(Tokens.textMuted)
                 }
@@ -450,7 +494,23 @@ private struct WidgetCustomizerView: View {
                     primaryChip(.prayer)
                     primaryChip(.ai)
                 }
+                if !normalized.hidden.isEmpty {
+                    Button("Show All") {
+                        FeedbackEngine.shared.trigger(.widgetToggle)
+                        var next = normalized
+                        next.hidden.removeAll()
+                        onUpdate(next)
+                    }
+                    .buttonStyle(.plain)
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(accent.opacity(0.14)))
+                    .accessibilityLabel("Show all hidden widgets")
+                }
                 Button("Reset") {
+                    FeedbackEngine.shared.trigger(.widgetToggle)
                     onUpdate(.default)
                 }
                 .buttonStyle(.plain)
@@ -487,28 +547,33 @@ private struct WidgetCustomizerView: View {
     private func primaryChip(_ widget: BentoWidgetID) -> some View {
         let visible = normalized.isVisible(widget)
         return Button {
+            FeedbackEngine.shared.trigger(.widgetToggle)
             var next = normalized
             next.toggle(widget)
             onUpdate(next)
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
+                Image(systemName: visible ? "checkmark.circle.fill" : "plus.circle")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(visible ? accent : Tokens.textMuted)
                 Image(systemName: widget.symbolName)
                     .font(.system(size: 10, weight: .semibold))
                 Text(widget.displayName)
                     .font(Tokens.Typography.caption)
-                Image(systemName: visible ? "eye.fill" : "eye.slash")
-                    .font(.system(size: 10))
             }
             .foregroundStyle(visible ? Tokens.textPrimary : Tokens.textMuted)
             .padding(.horizontal, 8)
             .frame(height: 28)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(visible ? accent.opacity(0.22) : Tokens.Fill.tile)
+                    .fill(visible ? accent.opacity(0.20) : Tokens.Fill.tile.opacity(0.7))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(visible ? accent.opacity(0.55) : Color.clear, lineWidth: 1)
+                    .strokeBorder(
+                        visible ? accent.opacity(0.55) : Tokens.textMuted.opacity(0.35),
+                        style: visible ? StrokeStyle(lineWidth: 1) : StrokeStyle(lineWidth: 1, dash: [3, 3])
+                    )
             )
         }
         .buttonStyle(.plain)
@@ -519,27 +584,46 @@ private struct WidgetCustomizerView: View {
         let visible = normalized.isVisible(widget)
         return HStack(spacing: 4) {
             Button {
+                FeedbackEngine.shared.trigger(.widgetToggle)
                 var next = normalized
                 next.toggle(widget)
                 onUpdate(next)
             } label: {
                 HStack(spacing: 6) {
+                    Image(systemName: visible ? "checkmark.circle.fill" : "plus.circle")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(visible ? accent : Tokens.textMuted)
                     Image(systemName: widget.symbolName)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(visible ? accent : Tokens.textMuted)
+                        .foregroundStyle(visible ? Tokens.textPrimary : Tokens.textMuted)
                         .frame(width: 14)
                     Text(widget.displayName)
                         .font(Tokens.Typography.value)
                         .foregroundStyle(visible ? Tokens.textPrimary : Tokens.textMuted)
                         .lineLimit(1)
+                    if visible {
+                        let visibleIndex = normalized.smallOrder
+                            .filter { normalized.isVisible($0) }
+                            .firstIndex(of: widget)
+                        if let visibleIndex {
+                            Text("#\(visibleIndex + 1)")
+                                .font(.system(size: 9, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(accent)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(accent.opacity(0.16)))
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(widget.displayName), \(visible ? "visible" : "hidden")")
+            .accessibilityLabel("\(widget.displayName), \(visible ? "active" : "hidden")")
 
             Button {
+                FeedbackEngine.shared.trigger(.widgetToggle)
                 var next = normalized
                 next.moveSmall(widget, by: -1)
                 onUpdate(next)
@@ -555,6 +639,7 @@ private struct WidgetCustomizerView: View {
             .accessibilityLabel("Move \(widget.displayName) earlier")
 
             Button {
+                FeedbackEngine.shared.trigger(.widgetToggle)
                 var next = normalized
                 next.moveSmall(widget, by: 1)
                 onUpdate(next)
@@ -574,11 +659,14 @@ private struct WidgetCustomizerView: View {
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(Tokens.Fill.tile)
-                .opacity(visible ? 1 : 0.5)
+                .opacity(visible ? 1 : 0.52)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(visible ? accent.opacity(0.35) : Color.clear, lineWidth: 1)
+                .strokeBorder(
+                    visible ? accent.opacity(0.42) : Tokens.textMuted.opacity(0.28),
+                    style: visible ? StrokeStyle(lineWidth: 1) : StrokeStyle(lineWidth: 1, dash: [3, 3])
+                )
         )
     }
 }

@@ -2,9 +2,17 @@ import Foundation
 import Security
 import UfuqCore
 
-/// Reads Claude Code's OAuth token from the macOS Keychain (`Claude Code-credentials`)
+enum AIUsageControl {
+    static var refresh: (() -> Void)?
+}
+
+/// Reads Claude Code's OAuth token from a private `0600` file (`claude-oauth-token`)
 /// and fetches real 5-hour and 7-day utilization percentages from Anthropic's usage endpoint.
+/// Never reads macOS Keychain during background refreshes; `importTokenFromKeychain()` is
+/// called only when the user explicitly clicks Connect/Refresh in Settings.
 struct ClaudeKeychainLimitSource: ClaudeLimitSource {
+    static let tokenFileName = "claude-oauth-token"
+
     enum SourceError: Error {
         case missingCredentials
         case invalidCredentials
@@ -12,11 +20,33 @@ struct ClaudeKeychainLimitSource: ClaudeLimitSource {
         case emptyWindows
     }
 
+    enum ImportError: Error, LocalizedError, Equatable {
+        case notFound
+        case denied(OSStatus)
+        case invalidFormat
+        case saveFailed
+
+        var errorDescription: String? {
+            switch self {
+            case .notFound:
+                return "No Claude Code login found in Keychain. Sign in to Claude Code first."
+            case .denied(let status):
+                return "Keychain access was denied (code \(status)). Click Connect and choose Allow."
+            case .invalidFormat:
+                return "Found Claude Code credentials in Keychain, but could not read the OAuth token."
+            case .saveFailed:
+                return "Could not save token to private Ufuq storage."
+            }
+        }
+    }
+
     private struct CredentialsFile: Decodable {
         struct OAuth: Decodable {
             let accessToken: String?
         }
         let claudeAiOauth: OAuth?
+        let accessToken: String?
+        let oauth_token: String?
     }
 
     private struct UsageResponse: Decodable {
@@ -28,8 +58,29 @@ struct ClaudeKeychainLimitSource: ClaudeLimitSource {
         let seven_day: Window?
     }
 
+    let tokenDirectory: URL
+    let isEnabled: @Sendable () -> Bool
+    let onAuthExpired: @Sendable () -> Void
+
+    init(
+        tokenDirectory: URL = SyncKeyStore.defaultDirectory,
+        isEnabled: @escaping @Sendable () -> Bool = { AppSettings.claudeLiveLimitsEnabled },
+        onAuthExpired: @escaping @Sendable () -> Void = {
+            AppSettings.claudeLiveLimitsStatus = "Session expired — click Refresh Token in Settings"
+        }
+    ) {
+        self.tokenDirectory = tokenDirectory
+        self.isEnabled = isEnabled
+        self.onAuthExpired = onAuthExpired
+    }
+
+    var tokenFileURL: URL {
+        tokenDirectory.appendingPathComponent(Self.tokenFileName)
+    }
+
     func fetchLimits(for account: UsageAccount) async throws -> [UsageWindowReading] {
-        guard let token = readAccessToken(), !token.isEmpty else {
+        guard isEnabled(),
+              let token = readSavedToken(), !token.isEmpty else {
             throw SourceError.missingCredentials
         }
         var req = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/usage")!)
@@ -40,6 +91,9 @@ struct ClaudeKeychainLimitSource: ClaudeLimitSource {
 
         let (data, response) = try await URLSession.shared.data(for: req)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            if http.statusCode == 401 || http.statusCode == 403 {
+                onAuthExpired()
+            }
             throw SourceError.httpError(http.statusCode)
         }
         let decoded = try JSONDecoder().decode(UsageResponse.self, from: data)
@@ -71,7 +125,44 @@ struct ClaudeKeychainLimitSource: ClaudeLimitSource {
         return readings
     }
 
-    private func readAccessToken() -> String? {
+    func readSavedToken() -> String? {
+        guard let raw = try? String(contentsOf: tokenFileURL, encoding: .utf8) else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    @discardableResult
+    func saveToken(_ token: String) -> Bool {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: tokenDirectory, withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
+            try Data(trimmed.utf8).write(to: tokenFileURL, options: .atomic)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tokenFileURL.path)
+            return true
+        } catch {
+            NSLog("Ufuq: could not save Claude OAuth token: \(error)")
+            return false
+        }
+    }
+
+    func deleteSavedToken() {
+        try? FileManager.default.removeItem(at: tokenFileURL)
+    }
+
+    /// Reads `Claude Code-credentials` from the login Keychain on explicit user action only,
+    /// and saves the token to the private `0600` file so background refreshes never prompt again.
+    @discardableResult
+    func importTokenFromKeychain() -> Bool {
+        if case .success = importTokenFromKeychainDetailed() {
+            return true
+        }
+        return false
+    }
+
+    func importTokenFromKeychainDetailed() -> Result<Void, ImportError> {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "Claude Code-credentials",
@@ -79,12 +170,118 @@ struct ClaudeKeychainLimitSource: ClaudeLimitSource {
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
         var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data,
-              let creds = try? JSONDecoder().decode(CredentialsFile.self, from: data) else {
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+
+        var rawData: Data?
+        var lastError: ImportError = .notFound
+
+        if status == errSecSuccess, let data = result as? Data {
+            rawData = data
+        } else {
+            if status == errSecAuthFailed || status == errSecUserCanceled {
+                lastError = .denied(status)
+            } else if status != errSecItemNotFound {
+                lastError = .denied(status)
+            }
+            // Ad-hoc signed builds can fail SecItemCopyMatching ACL checks; fall back to
+            // `/usr/bin/security` ONLY during this explicit user-triggered Settings action.
+            switch readWithSecurityCLI() {
+            case .success(let cliData):
+                rawData = cliData
+            case .failure(let cliError):
+                lastError = cliError
+            }
+        }
+
+        if rawData == nil {
+            let localCreds = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent(".claude/.credentials.json")
+            if let fileData = try? Data(contentsOf: localCreds), !fileData.isEmpty {
+                rawData = fileData
+            }
+        }
+
+        guard let data = rawData else {
+            return .failure(lastError)
+        }
+        guard let token = Self.extractAccessToken(from: data) else {
+            return .failure(.invalidFormat)
+        }
+        guard saveToken(token) else {
+            return .failure(.saveFailed)
+        }
+        AppSettings.claudeLiveLimitsStatus = nil
+        return .success(())
+    }
+
+    private func readWithSecurityCLI() -> Result<Data, ImportError> {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+        process.arguments = ["find-generic-password", "-s", "Claude Code-credentials", "-w"]
+        let stdout = Pipe()
+        let stderr = Pipe()
+        process.standardOutput = stdout
+        process.standardError = stderr
+        do {
+            try process.run()
+        } catch {
+            return .failure(.notFound)
+        }
+        let outData = stdout.fileHandleForReading.readDataToEndOfFile()
+        let errData = stderr.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        if process.terminationStatus == 0, !outData.isEmpty {
+            return .success(outData)
+        }
+        let errText = String(data: errData, encoding: .utf8)?.lowercased() ?? ""
+        if errText.contains("user canceled") || errText.contains("denied") || process.terminationStatus == 51 {
+            return .failure(.denied(errSecAuthFailed))
+        }
+        return .failure(.notFound)
+    }
+
+    static func extractAccessToken(from rawData: Data) -> String? {
+        if let token = decodeTokenFromJSON(rawData) {
+            return token
+        }
+        guard let text = String(data: rawData, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+            !text.isEmpty else {
             return nil
         }
-        return creds.claudeAiOauth?.accessToken
+        if let hexData = decodeHexString(text), let token = decodeTokenFromJSON(hexData) {
+            return token
+        }
+        if text.hasPrefix("sk-ant-"),
+           text.rangeOfCharacter(from: .whitespacesAndNewlines) == nil {
+            return text
+        }
+        return nil
+    }
+
+    private static func decodeTokenFromJSON(_ data: Data) -> String? {
+        guard let creds = try? JSONDecoder().decode(CredentialsFile.self, from: data) else {
+            return nil
+        }
+        let candidate = creds.claudeAiOauth?.accessToken ?? creds.accessToken ?? creds.oauth_token
+        let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (trimmed?.isEmpty == false) ? trimmed : nil
+    }
+
+    private static func decodeHexString(_ text: String) -> Data? {
+        let stripped = text.hasPrefix("0x") || text.hasPrefix("0X")
+            ? String(text.dropFirst(2))
+            : text
+        guard !stripped.isEmpty, stripped.count % 2 == 0 else { return nil }
+        var data = Data(capacity: stripped.count / 2)
+        var idx = stripped.startIndex
+        while idx < stripped.endIndex {
+            let next = stripped.index(idx, offsetBy: 2)
+            guard let byte = UInt8(stripped[idx..<next], radix: 16) else { return nil }
+            data.append(byte)
+            idx = next
+        }
+        return data
     }
 
     private func parseISO(_ raw: String) -> Date? {
@@ -108,16 +305,22 @@ enum AIUsageRows {
         switch line.value {
         case .tokens(let count, let resetsAt):
             row.tokens = count
-            let future = resetsAt.flatMap { $0 > now ? $0 : nil }
-            if let future {
-                row.detail = "Resets in \(duration(future.timeIntervalSince(now)))"
-            } else {
-                row.detail = "No session running"
-            }
             let spoken = TokenFormat.spoken(count)
-            var a11y = "\(spoken) used in this 5-hour session"
-            if let future {
-                a11y += ", resets in \(PrayerFormat.spoken(future.timeIntervalSince(now)))"
+            var a11y: String
+            if line.provider == .antigravity {
+                row.detail = count > 0 ? "5h local tokens" : "No recent local activity"
+                a11y = "\(spoken) in local Antigravity chats over 5 hours"
+            } else {
+                let future = resetsAt.flatMap { $0 > now ? $0 : nil }
+                if let future {
+                    row.detail = "Resets in \(duration(future.timeIntervalSince(now)))"
+                } else {
+                    row.detail = "No session running"
+                }
+                a11y = "\(spoken) used in this 5-hour session"
+                if let future {
+                    a11y += ", resets in \(PrayerFormat.spoken(future.timeIntervalSince(now)))"
+                }
             }
             if let weekly = line.weeklyTokens, weekly > 0 {
                 row.secondaryDetail = "Week \(TokenFormat.compact(weekly))"

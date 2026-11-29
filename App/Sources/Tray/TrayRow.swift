@@ -31,12 +31,13 @@ struct TrayRow: View {
     @ObservedObject var tray: TrayController
     var focus: FocusState<UUID?>.Binding
     var focusable = true
+    var accent: Color = Tokens.accentPrayer
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: BentoLayout.tileRadius, style: .continuous)
         HStack(spacing: BentoLayout.gap) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
                     ForEach(tray.pinned, id: \.self) { PinnedChip(path: $0, tray: tray) }
                     if tray.items.isEmpty {
                         emptyZone
@@ -50,77 +51,120 @@ struct TrayRow: View {
             }
             trailing
         }
-        .padding(.horizontal, BentoLayout.tilePadding - 4)
+        .padding(.horizontal, BentoLayout.tilePadding - 2)
         .frame(maxWidth: .infinity)
         .frame(height: BentoLayout.trayRowHeight)
-        .background(shape.fill(Tokens.Fill.tile))
+        .background(
+            shape.fill(Tokens.Fill.tile)
+                .overlay(shape.fill(accent.opacity(tray.dropTargeted ? 0.10 : 0)))
+        )
         .overlay(
             shape.strokeBorder(
-                Tokens.textSecondary,
+                tray.dropTargeted ? accent : Tokens.textSecondary,
                 style: StrokeStyle(lineWidth: tray.dropTargeted ? 2 : 1, dash: [4, 3]))
                 .opacity(tray.items.isEmpty || tray.dragActive || tray.dropTargeted ? 1 : 0))
         .contentShape(shape)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Tray")
+        .accessibilityLabel("File shelf")
     }
 
     private var emptyZone: some View {
-        Text("Drop files here")
-            .font(Tokens.Typography.caption)
-            .foregroundStyle(Tokens.textSecondary)
-            .frame(maxWidth: .infinity, minHeight: 56)
-            .padding(.horizontal, 8)
-            .modifier(ZoneFocus(enabled: focusable, focus: focus))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Tray, empty")
-            .accessibilityHint("Drop files here, or use Add to Ufuq Tray from the Services menu")
+        HStack(spacing: 8) {
+            Image(systemName: "tray.and.arrow.down")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(tray.dropTargeted ? accent : Tokens.textSecondary)
+            Text("Drop files here or click Add")
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(tray.dropTargeted ? Tokens.textPrimary : Tokens.textSecondary)
+        }
+        .frame(maxWidth: .infinity, minHeight: 68)
+        .padding(.horizontal, 12)
+        .modifier(ZoneFocus(enabled: focusable, focus: focus))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("File shelf, empty")
+        .accessibilityHint("Drop files here, click Add, or use Add to Ufuq Tray from the Services menu")
     }
 
     @ViewBuilder
     private var trailing: some View {
-        VStack(alignment: .trailing, spacing: 4) {
+        VStack(alignment: .trailing, spacing: 6) {
             if let text = tray.errorText {
                 Text(text)
                     .font(Tokens.Typography.caption)
                     .foregroundStyle(Tokens.stateCritical)
                     .lineLimit(2)
                     .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: 140, alignment: .trailing)
+                    .frame(maxWidth: 180, alignment: .trailing)
                     .onTapGesture { tray.clearError() }
                     .accessibilityLabel("Error: \(text)")
             } else if let status = tray.statusText {
                 Text(status)
                     .font(Tokens.Typography.caption)
-                    .foregroundStyle(Tokens.accentPrayer)
+                    .foregroundStyle(accent)
                     .lineLimit(1)
-                    .frame(maxWidth: 140, alignment: .trailing)
+                    .frame(maxWidth: 180, alignment: .trailing)
                     .accessibilityLabel(status)
+            } else if !tray.items.isEmpty {
+                Text("\(tray.items.count) \(tray.items.count == 1 ? "item" : "items")")
+                    .font(.system(size: 10, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Tokens.textMuted)
             }
-            HStack(spacing: 8) {
-                Button("OCR") { tray.captureScreenOCR() }
-                    .buttonStyle(.plain)
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(Tokens.textSecondary)
-                    .frame(minHeight: 28)
-                    .accessibilityLabel("Capture text from screen")
-                if tray.canCombineTrayToPDF {
-                    Button("PDF") { tray.combineTrayToPDF() }
-                        .buttonStyle(.plain)
-                        .font(Tokens.Typography.caption)
-                        .foregroundStyle(Tokens.accentPrayer)
-                        .frame(minHeight: 28)
-                        .accessibilityLabel("Combine tray items to PDF")
+            HStack(spacing: 6) {
+                shelfActionButton("Add", symbol: "plus", tinted: true) {
+                    FeedbackEngine.shared.trigger(.widgetToggle)
+                    tray.browseFilesToAdd()
                 }
+                .accessibilityLabel("Add files to shelf")
+
+                shelfActionButton("OCR", symbol: "text.viewfinder") {
+                    FeedbackEngine.shared.trigger(.widgetToggle)
+                    tray.captureScreenOCR()
+                }
+                .accessibilityLabel("Capture text from screen")
+
+                if tray.canCombineTrayToPDF {
+                    shelfActionButton("PDF", symbol: "doc.richtext", tinted: true) {
+                        FeedbackEngine.shared.trigger(.widgetToggle)
+                        tray.combineTrayToPDF()
+                    }
+                    .accessibilityLabel("Combine shelf items to PDF")
+                }
+
                 if !tray.items.isEmpty {
-                    Button("Clear") { tray.clear() }
-                        .buttonStyle(.plain)
-                        .font(Tokens.Typography.caption)
-                        .foregroundStyle(Tokens.textSecondary)
-                        .frame(minHeight: 28)
-                        .accessibilityLabel("Clear Tray")
+                    shelfActionButton("Clear", symbol: "trash") {
+                        FeedbackEngine.shared.trigger(.widgetToggle)
+                        tray.clear()
+                    }
+                    .accessibilityLabel("Clear shelf")
                 }
             }
         }
+    }
+
+    private func shelfActionButton(
+        _ title: String,
+        symbol: String,
+        tinted: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10, weight: .semibold))
+                Text(title)
+                    .font(Tokens.Typography.caption)
+            }
+            .foregroundStyle(tinted ? accent : Tokens.textSecondary)
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .background(
+                Capsule()
+                    .fill(tinted ? accent.opacity(0.16) : Color.white.opacity(0.08))
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -174,41 +218,94 @@ private struct PinnedChip: View {
     }
 }
 
-/// One tray item: icon and name; drag it out, or use the menu, keys or VoiceOver actions.
+/// Lightweight in-memory thumbnail cache for image files on the shelf.
+private enum TrayThumbnailCache {
+    private static var cache: [String: NSImage] = [:]
+
+    static func image(for item: TrayItem) -> NSImage {
+        if TrayAction.isImage(item) {
+            if let cached = cache[item.path] { return cached }
+            if let img = NSImage(contentsOfFile: item.path) {
+                if cache.count > 24 { cache.removeAll() }
+                cache[item.path] = img
+                return img
+            }
+        }
+        return NSWorkspace.shared.icon(forFile: item.path)
+    }
+}
+
+/// One tray item: icon/thumbnail, name, size caption, hover quick-remove, and drag-out.
 struct TrayItemView: View {
     let item: TrayItem
     @ObservedObject var tray: TrayController
     var focus: FocusState<UUID?>.Binding
     var focusable = true
     @FocusState private var renameFocus: Bool
+    @State private var isHovered = false
 
     var body: some View {
         let actions = TrayAction.available(for: item)
-        VStack(spacing: 4) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: item.path))
-                .resizable()
-                .frame(width: 32, height: 32)
-            if tray.renamingID == item.id {
-                TextField("Name", text: $tray.renameText)
-                    .textFieldStyle(.plain)
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(Tokens.textPrimary)
-                    .multilineTextAlignment(.center)
-                    .focused($renameFocus)
-                    .onSubmit { tray.commitRename(item) }
-                    .onExitCommand { tray.cancelRename() }
-                    .onAppear { renameFocus = true }
-                    .accessibilityLabel("New name for \(item.name)")
-            } else {
-                Text(item.name)
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(Tokens.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+        let sizeText = TrayController.formattedSize(item)
+        ZStack(alignment: .topTrailing) {
+            VStack(spacing: 3) {
+                Image(nsImage: TrayThumbnailCache.image(for: item))
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 30, height: 30)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                if tray.renamingID == item.id {
+                    TextField("Name", text: $tray.renameText)
+                        .textFieldStyle(.plain)
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(Tokens.textPrimary)
+                        .multilineTextAlignment(.center)
+                        .focused($renameFocus)
+                        .onSubmit { tray.commitRename(item) }
+                        .onExitCommand { tray.cancelRename() }
+                        .onAppear { renameFocus = true }
+                        .accessibilityLabel("New name for \(item.name)")
+                } else {
+                    Text(item.name)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Tokens.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                if !sizeText.isEmpty && tray.renamingID != item.id {
+                    Text(sizeText)
+                        .font(.system(size: 9))
+                        .foregroundStyle(Tokens.textMuted)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+            .frame(width: 84, height: 70)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.white.opacity(isHovered ? 0.11 : 0.06))
+            )
+
+            if isHovered && tray.renamingID != item.id {
+                Button {
+                    FeedbackEngine.shared.trigger(.widgetToggle)
+                    moveFocusAway()
+                    tray.remove(item)
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Tokens.textSecondary)
+                        .background(Circle().fill(Tokens.notchBg))
+                }
+                .buttonStyle(.plain)
+                .offset(x: -3, y: 3)
+                .accessibilityLabel("Remove \(item.name) from shelf")
             }
         }
-        .frame(width: 72, height: 60)
-        .contentShape(Rectangle())
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onHover { isHovered = $0 }
+        .onTapGesture(count: 2) { tray.perform(.open, on: item) }
         .onDrag { NSItemProvider(contentsOf: item.url) ?? NSItemProvider() }
         .contextMenu {
             ForEach(actions) { action in

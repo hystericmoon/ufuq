@@ -7,4 +7,6 @@ enum NowPlayingControl {
     static var send: (NowPlayingCommand) -> Void = { _ in }
     /// For Settings.
     static var module: NowPlayingModule?
+    /// Toggles the detached Floating Now Playing mini-player.
+    static var toggleFloating: (NowPlaying?) -> Void = { _ in }
 }

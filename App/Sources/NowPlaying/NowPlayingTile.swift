@@ -70,11 +70,28 @@ struct NowPlayingTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("NOW PLAYING")
-                .font(Tokens.Typography.tileLabel)
-                .tracking(0.4)
-                .foregroundStyle(Tokens.textSecondary)
-                .frame(minHeight: 16, alignment: .leading)
+            HStack(spacing: 4) {
+                Text("NOW PLAYING")
+                    .font(Tokens.Typography.tileLabel)
+                    .tracking(0.4)
+                    .foregroundStyle(Tokens.textSecondary)
+                Spacer(minLength: 0)
+                Button {
+                    FeedbackEngine.shared.trigger(.widgetToggle)
+                    NowPlayingControl.toggleFloating(track)
+                } label: {
+                    Image(systemName: "pip.enter")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Tokens.textSecondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, -6)
+                .help("Float mini player")
+                .accessibilityLabel("Float mini player")
+            }
+            .frame(minHeight: 16, alignment: .leading)
             HStack(spacing: 8) {
                 artwork
                 VStack(alignment: .leading, spacing: 0) {
@@ -115,6 +132,7 @@ struct NowPlayingTile: View {
         .accessibilityAction(named: Text("Previous track")) { NowPlayingControl.send(.previous) }
         .accessibilityAction(named: Text("Forward 10 seconds")) { _ = seek(Self.seekStep) }
         .accessibilityAction(named: Text("Back 10 seconds")) { _ = seek(-Self.seekStep) }
+        .accessibilityAction(named: Text("Float mini player")) { NowPlayingControl.toggleFloating(track) }
     }
 
     private func seek(_ delta: TimeInterval) -> KeyPress.Result {
@@ -156,7 +174,10 @@ struct NowPlayingTile: View {
     }
 
     private func control(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            FeedbackEngine.shared.trigger(.mediaTap)
+            action()
+        } label: {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Tokens.textPrimary)

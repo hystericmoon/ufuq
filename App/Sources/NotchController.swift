@@ -373,6 +373,7 @@ final class NotchController: NSObject {
 
     private func handleCollapsedSwipe(direction: Int) {
         guard !machine.isExpanded else { return }
+        FeedbackEngine.shared.trigger(.mediaTap)
         if let nowPlaying = registry.module(id: "nowPlaying") as? NowPlayingModule,
            nowPlaying.nowPlaying?.isPlaying == true {
             NowPlayingControl.send(direction > 0 ? .next : .previous)
@@ -534,8 +535,10 @@ final class NotchController: NSObject {
 
         let isExpanded = islands.contains { $0.model.state.kind == .expanded }
         if isExpanded, !wasExpanded {
+            FeedbackEngine.shared.trigger(.notchOpen)
             becameExpanded()
         } else if wasExpanded, !isExpanded {
+            FeedbackEngine.shared.trigger(.notchClose)
             leftExpanded(restoreFocus: restoreFocus)
         }
     }
@@ -578,6 +581,7 @@ final class NotchController: NSObject {
     private func refreshNowPlaying(_ island: ScreenIsland, updateLayout: Bool = true) {
         guard let module = registry.module(id: "nowPlaying") as? NowPlayingModule else { return }
         let track = module.nowPlaying
+        FloatingNowPlayingController.shared.update(track: track)
         let now = Date()
         if let track, !track.isPlaying {
             if nowPlayingPausedSince == nil { nowPlayingPausedSince = now }
@@ -736,6 +740,7 @@ final class NotchController: NSObject {
         }
         // One announcement, however many displays show the peek.
         lastAnnouncedPeekID = event.id
+        FeedbackEngine.shared.trigger(event.priority == .critical ? .criticalAlert : .peekAlert)
         var userInfo: [NSAccessibility.NotificationUserInfoKey: Any] = [.announcement: event.announcement]
         let priority: NSAccessibilityPriorityLevel = event.priority == .critical ? .high : .medium
         userInfo[.priority] = priority.rawValue
@@ -991,6 +996,9 @@ extension NotchController {
     /// Mirrors the tray into every island's model; a drop also bumps the swallow token.
     fileprivate func publishTray(swallowed: Bool) {
         let items = TrayController.shared.items
+        if swallowed {
+            FeedbackEngine.shared.trigger(.fileDrop)
+        }
         for island in islands {
             island.model.tray = items
             if swallowed { island.model.swallowToken += 1 }
