@@ -64,12 +64,13 @@ public enum UfuqGlassMix {
         clamp(amount) <= solidThreshold
     }
 
-    /// Black tint laid over Liquid Glass / material so white text keeps WCAG AA contrast.
-    /// Maps `(solidThreshold, 1.0]` smoothly from `0.94` down to `0.26`.
+    /// Black tint laid over Liquid Glass / material so white text keeps WCAG AA contrast
+    /// and the Black↔Glass slider blends continuously across the full range.
+    /// Maps `(solidThreshold, 1.0]` smoothly from `0.92` down to `0.18`.
     public static func overlayBlackOpacity(for amount: Double) -> Double {
         let clamped = clamp(amount)
         if clamped <= solidThreshold { return 1.0 }
-        return 0.94 - (clamped * 0.68)
+        return 0.92 - (clamped * 0.74)
     }
 
     public static func percentage(_ amount: Double) -> Int {

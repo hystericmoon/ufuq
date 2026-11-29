@@ -125,9 +125,15 @@ struct ExpandedView: View {
         ZStack {
             if resolvedSurface == .glass && centerGap > 24 {
                 // Keep the hardware camera housing pitch black even at 100% Liquid Glass.
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Tokens.notchBg)
-                    .frame(width: centerGap, height: stripHeight)
+                UnevenRoundedRectangle(
+                    topLeadingRadius: 0,
+                    bottomLeadingRadius: 12,
+                    bottomTrailingRadius: 12,
+                    topTrailingRadius: 0,
+                    style: .continuous
+                )
+                .fill(Tokens.notchBg)
+                .frame(width: centerGap, height: stripHeight)
             }
             HStack(spacing: 4) {
                 CollapsedView(layout: layout, centerGap: centerGap)
@@ -146,10 +152,9 @@ struct ExpandedView: View {
                     .accessibilityLabel(isCustomizing.wrappedValue ? "Done customizing widgets" : "Customize widgets")
                 }
             }
-            .padding(.horizontal, BentoLayout.padding)
+            .padding(.horizontal, 8)
         }
         .frame(height: stripHeight)
-        .frame(maxWidth: .infinity)
     }
 
     private var tiles: some View {
@@ -239,10 +244,12 @@ struct ExpandedView: View {
     ) -> some View {
         let tileRadius = max(8, CGFloat(resolvedShapeStyle.expandedRadius) - BentoLayout.padding)
         let shape = RoundedRectangle(cornerRadius: tileRadius, style: .continuous)
+        let rimOpacity = resolvedSurface == .glass ? 0.08 * resolvedGlassAmount : 0
         return content()
             .padding(BentoLayout.tilePadding)
             .frame(width: width, height: height, alignment: .topLeading)
             .background(shape.fill(resolvedSurface == .solid ? Tokens.cardBg : Tokens.Fill.tile))
+            .overlay(shape.stroke(Color.white.opacity(rimOpacity), lineWidth: 0.75))
             .overlay(shape.stroke(Tokens.textPrimary, lineWidth: 2).opacity(keyFocus == id ? 1 : 0))
             .contentShape(shape)
             .modifier(TileFocus(
@@ -343,7 +350,10 @@ private struct PanelBody: View {
     }
 
     var body: some View {
-        fill.overlay(shape.stroke(Tokens.textMuted, lineWidth: bordered ? 1 : 0))
+        let rimOpacity = surface == .glass ? 0.14 * UfuqGlassMix.clamp(glassAmount) : 0
+        fill
+            .overlay(shape.stroke(Color.white.opacity(rimOpacity), lineWidth: 0.75))
+            .overlay(shape.stroke(Tokens.textMuted, lineWidth: bordered ? 1 : 0))
     }
 
     @ViewBuilder
@@ -354,7 +364,9 @@ private struct PanelBody: View {
         case .glass:
             #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
-                Color.clear.glassEffect(.regular.tint(blackOverlay), in: shape)
+                Color.clear
+                    .glassEffect(.regular.tint(Tokens.Fill.glassTint), in: shape)
+                    .overlay(shape.fill(blackOverlay))
             } else {
                 material
             }
