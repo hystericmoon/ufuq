@@ -44,6 +44,8 @@ public final class DownloadsModule: UfuqModule, @unchecked Sendable {
         return stripped.isEmpty ? fileName : stripped
     }
 
+    public static let maxPeeksPerRefresh = 3
+
     private struct State {
         var status: ModuleStatus = .ok
         var hasBaseline = false
@@ -53,13 +55,13 @@ public final class DownloadsModule: UfuqModule, @unchecked Sendable {
         var peeks: AsyncStream<PeekEvent>.Continuation?
     }
 
-    private let scanner: @Sendable () -> [ActiveDownload]
+    private let scanner: @Sendable () -> [ActiveDownload]?
     private let clock: @Sendable () -> Date
     private let lock = NSLock()
     private var state = State()
 
     public init(
-        scanner: @escaping @Sendable () -> [ActiveDownload],
+        scanner: @escaping @Sendable () -> [ActiveDownload]?,
         isEnabled: Bool = true,
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -83,7 +85,7 @@ public final class DownloadsModule: UfuqModule, @unchecked Sendable {
             }
             return
         }
-        let scanned = scanner()
+        guard let scanned = scanner() else { return }
         let (continuation, peeks) = withLock { state -> (AsyncStream<PeekEvent>.Continuation?, [PeekEvent]) in
             state.status = .ok
             let active = scanned.filter(\.isInProgress)
@@ -97,19 +99,34 @@ public final class DownloadsModule: UfuqModule, @unchecked Sendable {
                 return (nil, [])
             }
 
-            var events: [PeekEvent] = []
+            var newlyCompleted: [ActiveDownload] = []
             for item in completed {
                 let isNewPath = !state.knownPaths.contains(item.path)
                 let wasPartial = state.activePartialNames.contains(item.fileName)
                 if isNewPath || wasPartial {
-                    events.append(PeekEvent(
+                    newlyCompleted.append(item)
+                    state.activePartialNames.remove(item.fileName)
+                }
+            }
+
+            let events: [PeekEvent]
+            if newlyCompleted.count > Self.maxPeeksPerRefresh {
+                events = [PeekEvent(
+                    id: "download.ready.batch.\(Int(clock().timeIntervalSince1970))",
+                    moduleID: id,
+                    title: "Downloads ready",
+                    message: "\(newlyCompleted.count) new files",
+                    priority: .normal
+                )]
+            } else {
+                events = newlyCompleted.map { item in
+                    PeekEvent(
                         id: "download.ready.\(item.path)",
                         moduleID: id,
                         title: "Download ready",
                         message: item.fileName,
                         priority: .normal
-                    ))
-                    state.activePartialNames.remove(item.fileName)
+                    )
                 }
             }
 

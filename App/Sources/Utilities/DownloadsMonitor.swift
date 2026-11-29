@@ -5,14 +5,18 @@ enum DownloadsMonitor {
     private static let scanQueue = DispatchQueue(label: "app.ufuq.downloads.scan", qos: .utility)
     private static let lock = NSLock()
     private static var inFlight = false
-    private static var cached: [ActiveDownload] = []
+    private static var cached: [ActiveDownload]? = nil
 
     static func scan(directory: URL? = nil) -> [ActiveDownload] {
         if let directory {
-            return scanSync(directory: directory)
+            return scanSync(directory: directory) ?? []
         }
+        return scanIfReady() ?? []
+    }
+
+    static func scanIfReady() -> [ActiveDownload]? {
         guard let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else {
-            return []
+            return nil
         }
 
         lock.lock()
@@ -25,7 +29,9 @@ enum DownloadsMonitor {
             scanQueue.async {
                 let items = scanSync(directory: dir)
                 lock.lock()
-                cached = items
+                if let items {
+                    cached = items
+                }
                 inFlight = false
                 lock.unlock()
             }
@@ -33,14 +39,14 @@ enum DownloadsMonitor {
         return snapshot
     }
 
-    private static func scanSync(directory dir: URL) -> [ActiveDownload] {
+    private static func scanSync(directory dir: URL) -> [ActiveDownload]? {
         let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
         guard let urls = try? FileManager.default.contentsOfDirectory(
             at: dir,
             includingPropertiesForKeys: keys,
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
         ) else {
-            return []
+            return nil
         }
 
         var items: [ActiveDownload] = []
