@@ -46,8 +46,15 @@ final class NotchHostingView: NSHostingView<NotchRootView> {
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         pressed = false
+        // Rebuilding NSTrackingAreas when the panel resizes can emit a spurious mouseExited
+        // even while the pointer sits inside the expanded notch.
+        if isScreenPointInsideBody(NSEvent.mouseLocation, margin: 6) {
+            publish()
+            return
+        }
         if inside {
             inside = false
+            lastX = 0
             onMouseExited?()
         }
         publish()
@@ -107,9 +114,19 @@ final class NotchHostingView: NSHostingView<NotchRootView> {
         let bodyWidth = bodySize.width > 0 ? bodySize.width : width
         let bodyHeight = bodySize.height > 0 ? bodySize.height : height
         let dx = point.x - width / 2
-        lastX = dx.rounded()
         let earReach = point.y >= height - 14 ? NotchGeometry.earRadius : 0
-        let isInside = abs(dx) <= (bodyWidth / 2 + earReach) && point.y >= height - bodyHeight
+        // 6 pt exit hysteresis once inside prevents edge flicker while swelling or moving along the bezel.
+        let edgeMargin: CGFloat = inside ? 6 : 0
+        let isInside = abs(dx) <= (bodyWidth / 2 + earReach + edgeMargin) && point.y >= height - bodyHeight - edgeMargin
+        if isInside {
+            // Quantize to 4 pt steps so 1 px cursor movement doesn't restart the touch spring every frame.
+            let quantized = (dx / 4).rounded() * 4
+            if abs(quantized - lastX) >= 4 || !inside {
+                lastX = quantized
+            }
+        } else {
+            lastX = 0
+        }
         if isInside != inside {
             inside = isInside
             if isInside { onMouseEntered?() } else { onMouseExited?() }
@@ -117,8 +134,21 @@ final class NotchHostingView: NSHostingView<NotchRootView> {
         publish()
     }
 
+    func isScreenPointInsideBody(_ screenPoint: NSPoint, margin: CGFloat = 0) -> Bool {
+        guard let win = window else { return false }
+        let frame = win.frame
+        let bodyWidth = bodySize.width > 0 ? bodySize.width : frame.width
+        let bodyHeight = bodySize.height > 0 ? bodySize.height : frame.height
+        let dx = screenPoint.x - frame.midX
+        let earReach = screenPoint.y >= frame.maxY - 14 ? NotchGeometry.earRadius : 0
+        return abs(dx) <= (bodyWidth / 2 + earReach + margin)
+            && screenPoint.y <= frame.maxY
+            && screenPoint.y >= frame.maxY - bodyHeight - margin
+    }
+
     private func publish() {
-        onPointer?(JellyPointer(hovering: inside, x: lastX, pressed: pressed && inside))
+        let next = JellyPointer(hovering: inside, x: lastX, pressed: pressed && inside)
+        onPointer?(next)
     }
 }
 
@@ -181,6 +211,8 @@ final class NotchController: NSObject {
     private var floatingTray: FloatingTrayController?
     private var hudMonitor: SystemHUDMonitor?
     private var hudDismissTask: Task<Void, Never>?
+    private var hoverOpenTask: Task<Void, Never>?
+    private var hoverCloseTask: Task<Void, Never>?
 
     private var layout = WingLayout()
     private var snapshot: PrayerSnapshot?
@@ -351,18 +383,45 @@ final class NotchController: NSObject {
     }
 
     private func pointerEntered(_ displayID: CGDirectDisplayID) {
+        hoverCloseTask?.cancel()
+        hoverCloseTask = nil
         queue.setHovering(true, at: Date())
         if !machine.isExpanded { activeID = displayID }
-        machine.mouseEntered(hoverEnabled: AppSettings.hoverEnabled)
-        applyState(restoreFocus: false)
+        guard AppSettings.hoverEnabled, !machine.isExpanded else { return }
+        hoverOpenTask?.cancel()
+        hoverOpenTask = Task { @MainActor [weak self] in
+            // Dwell 0.20 s (matching docs/motion.md feel) so accidental bezel brushes don't pop open.
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard !Task.isCancelled, let self else { return }
+            guard let island = self.islands.first(where: { $0.displayID == displayID }),
+                  island.hostingView.isScreenPointInsideBody(NSEvent.mouseLocation, margin: 6) else {
+                return
+            }
+            self.activeID = displayID
+            self.machine.mouseEntered(hoverEnabled: AppSettings.hoverEnabled)
+            self.applyState(restoreFocus: false)
+        }
     }
 
     private func pointerExited(_ displayID: CGDirectDisplayID) {
+        hoverOpenTask?.cancel()
+        hoverOpenTask = nil
         queue.setHovering(false, at: Date())
         // Leaving a collapsed island on another display must not close the open panel.
         guard displayID == activeID || !machine.isExpanded else { return }
-        machine.mouseExited()
-        applyState(restoreFocus: false)
+        guard machine.isExpanded, machine.origin == .hover else { return }
+        hoverCloseTask?.cancel()
+        hoverCloseTask = Task { @MainActor [weak self] in
+            // Brief grace window so crossing the panel rim or a corner doesn't snap shut.
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            guard !Task.isCancelled, let self else { return }
+            if let island = self.islands.first(where: { $0.displayID == displayID }),
+               island.hostingView.isScreenPointInsideBody(NSEvent.mouseLocation, margin: 6) {
+                return
+            }
+            self.machine.mouseExited()
+            self.applyState(restoreFocus: false)
+        }
     }
 
     private func clickedOutside() {
