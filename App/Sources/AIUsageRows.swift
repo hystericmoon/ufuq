@@ -1,5 +1,100 @@
 import Foundation
+import Security
 import UfuqCore
+
+/// Reads Claude Code's OAuth token from the macOS Keychain (`Claude Code-credentials`)
+/// and fetches real 5-hour and 7-day utilization percentages from Anthropic's usage endpoint.
+struct ClaudeKeychainLimitSource: ClaudeLimitSource {
+    enum SourceError: Error {
+        case missingCredentials
+        case invalidCredentials
+        case httpError(Int)
+        case emptyWindows
+    }
+
+    private struct CredentialsFile: Decodable {
+        struct OAuth: Decodable {
+            let accessToken: String?
+        }
+        let claudeAiOauth: OAuth?
+    }
+
+    private struct UsageResponse: Decodable {
+        struct Window: Decodable {
+            let utilization: Double
+            let resets_at: String?
+        }
+        let five_hour: Window?
+        let seven_day: Window?
+    }
+
+    func fetchLimits(for account: UsageAccount) async throws -> [UsageWindowReading] {
+        guard let token = readAccessToken(), !token.isEmpty else {
+            throw SourceError.missingCredentials
+        }
+        var req = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/usage")!)
+        req.timeoutInterval = 8
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
+        req.setValue("claude-code/2.1.0", forHTTPHeaderField: "User-Agent")
+
+        let (data, response) = try await URLSession.shared.data(for: req)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw SourceError.httpError(http.statusCode)
+        }
+        let decoded = try JSONDecoder().decode(UsageResponse.self, from: data)
+        let now = Date()
+        var readings: [UsageWindowReading] = []
+        if let five = decoded.five_hour {
+            readings.append(UsageWindowReading(
+                kind: .session5h,
+                snapshot: UsageSnapshot(
+                    fraction: min(1, max(0, five.utilization / 100.0)),
+                    capturedAt: now,
+                    resetsAt: five.resets_at.flatMap(parseISO)
+                ),
+                isEstimated: false
+            ))
+        }
+        if let seven = decoded.seven_day {
+            readings.append(UsageWindowReading(
+                kind: .weekly,
+                snapshot: UsageSnapshot(
+                    fraction: min(1, max(0, seven.utilization / 100.0)),
+                    capturedAt: now,
+                    resetsAt: seven.resets_at.flatMap(parseISO)
+                ),
+                isEstimated: false
+            ))
+        }
+        guard !readings.isEmpty else { throw SourceError.emptyWindows }
+        return readings
+    }
+
+    private func readAccessToken() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "Claude Code-credentials",
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data,
+              let creds = try? JSONDecoder().decode(CredentialsFile.self, from: data) else {
+            return nil
+        }
+        return creds.claudeAiOauth?.accessToken
+    }
+
+    private func parseISO(_ raw: String) -> Date? {
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = iso.date(from: raw) { return d }
+        iso.formatOptions = [.withInternetDateTime]
+        return iso.date(from: raw)
+    }
+}
 
 /// Turns the AI module's lines into rows for the open panel's AI tile. Pure, so it is unit tested.
 enum AIUsageRows {
@@ -15,43 +110,18 @@ enum AIUsageRows {
             row.tokens = count
             let future = resetsAt.flatMap { $0 > now ? $0 : nil }
             if let future {
-                var parts: [String] = []
-                if let pace = line.paceTokensPerHour, pace > 0 {
-                    parts.append("\(TokenFormat.compact(pace))/h")
-                }
-                if let cost = line.estimatedCostUSD, cost > 0 {
-                    parts.append(ClaudeCost.formatUSD(cost))
-                }
-                if parts.isEmpty {
-                    row.detail = "Resets in \(duration(future.timeIntervalSince(now)))"
-                } else {
-                    parts.append(shortDuration(future.timeIntervalSince(now)))
-                    row.detail = parts.joined(separator: " · ")
-                }
+                row.detail = "Resets in \(duration(future.timeIntervalSince(now)))"
             } else {
                 row.detail = "No session running"
             }
             let spoken = TokenFormat.spoken(count)
             var a11y = "\(spoken) used in this 5-hour session"
-            if let pace = line.paceTokensPerHour, pace > 0 {
-                a11y += ", pace \(TokenFormat.spoken(pace)) per hour"
-            }
-            if let cost = line.estimatedCostUSD, cost > 0 {
-                a11y += ", estimated cost \(ClaudeCost.spokenUSD(cost))"
-            }
             if let future {
                 a11y += ", resets in \(PrayerFormat.spoken(future.timeIntervalSince(now)))"
             }
             if let weekly = line.weeklyTokens, weekly > 0 {
-                var weekParts = ["7d \(TokenFormat.compact(weekly))"]
-                if let weeklyCost = line.weeklyEstimatedCostUSD, weeklyCost > 0 {
-                    weekParts.append(ClaudeCost.formatUSD(weeklyCost))
-                }
-                row.secondaryDetail = weekParts.joined(separator: " · ")
-                a11y += ", 7-day total \(TokenFormat.spoken(weekly))"
-                if let weeklyCost = line.weeklyEstimatedCostUSD, weeklyCost > 0 {
-                    a11y += ", estimated cost \(ClaudeCost.spokenUSD(weeklyCost))"
-                }
+                row.secondaryDetail = "Week \(TokenFormat.compact(weekly))"
+                a11y += ", weekly total \(TokenFormat.spoken(weekly))"
             }
             row.accessibilityValue = a11y
         case .limits(let readings):
@@ -63,18 +133,19 @@ enum AIUsageRows {
                 return row
             }
             row.fraction = fraction
-            let percent = Int((fraction * 100).rounded(.down))
-            let window = windowName(worst.kind)
-            let reset = worst.snapshot.resetsAt.flatMap { $0 > now ? $0 : nil }
-            var detail = "\(window) \(percent)%" + (worst.isEstimated ? " est." : "")
+            let primary = readings.first(where: { $0.kind == .session5h }) ?? worst
+            let primaryFraction = min(max(primary.snapshot.fraction, 0), 1)
+            let primaryPercent = Int((primaryFraction * 100).rounded(.down))
+            let primaryWindow = windowName(primary.kind)
+            let reset = primary.snapshot.resetsAt.flatMap { $0 > now ? $0 : nil }
+            var detail = "\(primaryWindow) \(primaryPercent)%" + (primary.isEstimated ? " est." : "")
             if let reset { detail += " · resets in \(duration(reset.timeIntervalSince(now)))" }
             row.detail = detail
-            var a11y = "\(percent) percent of the \(window.lowercased()) limit used"
-                + (worst.isEstimated ? ", estimated" : "")
+            var a11y = "\(primaryPercent) percent of the \(primaryWindow.lowercased()) limit used"
+                + (primary.isEstimated ? ", estimated" : "")
                 + (reset.map { ", resets in \(PrayerFormat.spoken($0.timeIntervalSince(now)))" } ?? "")
-            if let other = readings
-                .filter({ $0.kind != worst.kind })
-                .max(by: { $0.snapshot.fraction < $1.snapshot.fraction }) {
+            if let other = readings.first(where: { $0.kind == .weekly && $0.kind != primary.kind })
+                ?? readings.filter({ $0.kind != primary.kind }).max(by: { $0.snapshot.fraction < $1.snapshot.fraction }) {
                 let otherPercent = Int((min(max(other.snapshot.fraction, 0), 1) * 100).rounded(.down))
                 let otherWindow = windowName(other.kind)
                 row.secondaryDetail = "\(otherWindow) \(otherPercent)%" + (other.isEstimated ? " est." : "")

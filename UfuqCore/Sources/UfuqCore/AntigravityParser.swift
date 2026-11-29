@@ -124,19 +124,40 @@ public enum AntigravityParser {
             return Date(timeIntervalSince1970: seconds)
         }
         if type == SQLITE_TEXT, let textC = sqlite3_column_text(stmt, index) {
-            let str = String(cString: textC)
-            if let num = Double(str) {
-                let seconds = num > 1e14 ? num / 1e6 : (num > 1e11 ? num / 1e3 : num)
-                return Date(timeIntervalSince1970: seconds)
-            }
-            let iso = ISO8601DateFormatter()
-            iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let d = iso.date(from: str) { return d }
-            iso.formatOptions = [.withInternetDateTime]
-            return iso.date(from: str)
+            return parseDateString(String(cString: textC))
         }
         return nil
     }
+    #endif
+
+    static func parseDateString(_ str: String) -> Date? {
+        let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let num = Double(trimmed) {
+            let seconds = num > 1e14 ? num / 1e6 : (num > 1e11 ? num / 1e3 : num)
+            return Date(timeIntervalSince1970: seconds)
+        }
+        // SQLite datetime strings use a space between date and time ("2026-11-29 06:31:37.121206+00:00").
+        let normalized = trimmed.replacingOccurrences(
+            of: #"^(\d{4}-\d{2}-\d{2}) "#,
+            with: "$1T",
+            options: .regularExpression
+        )
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = iso.date(from: normalized) { return d }
+        iso.formatOptions = [.withInternetDateTime]
+        if let d = iso.date(from: normalized) { return d }
+
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        for format in ["yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXXXX", "yyyy-MM-dd'T'HH:mm:ssXXXXX"] {
+            df.dateFormat = format
+            if let d = df.date(from: normalized) { return d }
+        }
+        return nil
+    }
+
+    #if canImport(SQLite3)
 
     private static func readConversationTokens(at path: String) -> Int {
         guard FileManager.default.fileExists(atPath: path) else { return 0 }

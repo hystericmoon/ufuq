@@ -509,27 +509,27 @@ final class NotchController: NSObject {
                 peek: machine.currentPeek, hud: machine.currentHUD)
             let oldState = island.model.state
             guard newState != oldState else { continue }
-            if oldState.kind != newState.kind {
-                if newState.kind == .expanded {
-                    snapshot = (registry.module(id: "prayer") as? PrayerModule)?.snapshot(at: Date())
-                    island.model.snapshot = snapshot
-                    updateAIRows(island, now: Date())
-                    island.model.agents = (registry.module(id: "agent") as? AgentStatusModule)?.sessions(at: Date()) ?? []
-                    island.model.actions = githubBuilds(at: Date())
-                    refreshMeetings(island, now: Date())
-                    refreshUtilities(island, now: Date(), forceStats: true)
-                    island.model.battery = BatteryReader.read()
-                    refreshNowPlaying(island)
-                    island.model.clipboard = AppSettings.clipboardEnabled ? ClipboardMonitor.shared.items : []
-                    island.model.focusedTile = focusedTile
-                }
-                updateFrame(island, for: newState.kind)
-            }
             if oldState.kind == .expanded {
                 focusedTile = island.model.focusedTile
                 island.model.isCustomizingWidgets = false
             }
+            if oldState.kind != newState.kind, newState.kind == .expanded {
+                snapshot = (registry.module(id: "prayer") as? PrayerModule)?.snapshot(at: Date())
+                island.model.snapshot = snapshot
+                updateAIRows(island, now: Date())
+                island.model.agents = (registry.module(id: "agent") as? AgentStatusModule)?.sessions(at: Date()) ?? []
+                island.model.actions = githubBuilds(at: Date())
+                refreshMeetings(island, now: Date(), updateLayout: false)
+                refreshUtilities(island, now: Date(), forceStats: true, updateLayout: false)
+                island.model.battery = BatteryReader.read()
+                refreshNowPlaying(island, updateLayout: false)
+                island.model.clipboard = AppSettings.clipboardEnabled ? ClipboardMonitor.shared.items : []
+                island.model.focusedTile = focusedTile
+            }
             island.model.state = newState
+            if oldState.kind != newState.kind {
+                updateFrame(island, for: newState.kind)
+            }
         }
 
         let isExpanded = islands.contains { $0.model.state.kind == .expanded }
@@ -575,7 +575,7 @@ final class NotchController: NSObject {
     }
 
     /// Copies the module's state into the model. A track appearing or leaving changes the panel width.
-    private func refreshNowPlaying(_ island: ScreenIsland) {
+    private func refreshNowPlaying(_ island: ScreenIsland, updateLayout: Bool = true) {
         guard let module = registry.module(id: "nowPlaying") as? NowPlayingModule else { return }
         let track = module.nowPlaying
         let now = Date()
@@ -589,7 +589,7 @@ final class NotchController: NSObject {
         if island.model.nowPlayingPausedSince != nowPlayingPausedSince {
             island.model.nowPlayingPausedSince = nowPlayingPausedSince
         }
-        if before != island.model.content.showsNowPlaying { updateFrame(island, for: island.model.state.kind) }
+        if updateLayout, before != island.model.content.showsNowPlaying { updateFrame(island, for: island.model.state.kind) }
     }
 
     private func githubBuilds(at now: Date) -> [GitHubBuild] {
@@ -615,7 +615,7 @@ final class NotchController: NSObject {
         if resized { updateFrame(island, for: island.model.state.kind) }
     }
 
-    private func refreshMeetings(_ island: ScreenIsland, now: Date) {
+    private func refreshMeetings(_ island: ScreenIsland, now: Date, updateLayout: Bool = true) {
         let before = island.model.content.showsMeetings
         let meeting = AppSettings.calendarEnabled
             ? (registry.module(id: "calendar") as? CalendarModule)?.nextMeeting(at: now)
@@ -628,7 +628,7 @@ final class NotchController: NSObject {
         if island.model.meeting != meeting { island.model.meeting = meeting }
         if island.model.mediaDevices != devices { island.model.mediaDevices = devices }
         if island.model.isDNDActive != dnd { island.model.isDNDActive = dnd }
-        if before != island.model.content.showsMeetings {
+        if updateLayout, before != island.model.content.showsMeetings {
             updateFrame(island, for: island.model.state.kind)
         }
     }
@@ -652,7 +652,7 @@ final class NotchController: NSObject {
         }
     }
 
-    private func refreshUtilities(_ island: ScreenIsland, now: Date, forceStats: Bool = false) {
+    private func refreshUtilities(_ island: ScreenIsland, now: Date, forceStats: Bool = false, updateLayout: Bool = true) {
         let beforeTimer = island.model.timer != nil
         let beforeTranscribe = island.model.content.showsTranscribe
         let beforeSystem = island.model.systemStats != nil
@@ -683,7 +683,7 @@ final class NotchController: NSObject {
         let afterTimer = island.model.timer != nil
         let afterTranscribe = island.model.content.showsTranscribe
         let afterSystem = island.model.systemStats != nil
-        if beforeTimer != afterTimer || beforeTranscribe != afterTranscribe || beforeSystem != afterSystem {
+        if updateLayout, (beforeTimer != afterTimer || beforeTranscribe != afterTranscribe || beforeSystem != afterSystem) {
             updateFrame(island, for: island.model.state.kind)
         }
     }
@@ -887,14 +887,15 @@ final class NotchController: NSObject {
         }
     }
 
-    private func applyMetrics(_ island: ScreenIsland) {
+    private func applyMetrics(_ island: ScreenIsland, for kind: NotchState.Kind? = nil) {
         let m = island.metrics
         let content = island.model.content
+        let targetKind = kind ?? island.model.state.kind
         island.model.topInset = m.hasNotch ? m.safeAreaTop : 0
         island.model.centerGap = m.hasNotch ? NotchGeometry.notchWidth(m) : 16
         island.model.stripHeight = NotchGeometry.stripHeight(m)
         island.model.shapeSize = NotchGeometry.size(
-            for: island.model.state.kind, metrics: m, smallTiles: content.smallTiles.count,
+            for: targetKind, metrics: m, smallTiles: content.smallTiles.count,
             trayRow: TrayController.shared.isRowShown,
             showPrayer: content.showsPrayerTile,
             showAI: content.showsAITile,
@@ -913,7 +914,7 @@ final class NotchController: NSObject {
 
     /// Grow the window first, then let the shape morph; on shrink wait for the morph to finish.
     private func updateFrame(_ island: ScreenIsland, for kind: NotchState.Kind, neck: Bool? = nil) {
-        applyMetrics(island)
+        applyMetrics(island, for: kind)
         let content = island.model.content
         let smallTiles = content.smallTiles.count
         let trayRow = TrayController.shared.isRowShown
@@ -929,7 +930,7 @@ final class NotchController: NSObject {
         let shrinking = target.width < current.width || target.height < current.height
         if shrinking {
             island.shrinkTask = Task { [weak island] in
-                try? await Task.sleep(nanoseconds: 400_000_000)
+                try? await Task.sleep(nanoseconds: 460_000_000)
                 guard !Task.isCancelled, let island else { return }
                 island.panel.setFrame(target, display: true)
             }

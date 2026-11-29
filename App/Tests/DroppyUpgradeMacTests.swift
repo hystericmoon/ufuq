@@ -147,4 +147,31 @@ final class DroppyUpgradeMacTests: XCTestCase {
         XCTAssertFalse(host.isScreenPointInsideBody(NSPoint(x: 900, y: 1050), margin: 6))
         panel.close()
     }
+
+    func testHoverMorphMetricsAndCloseSettleWindow() {
+        // The window shrink delay (460 ms) must outlive the close spring so the panel never clips.
+        XCTAssertLessThan(Jelly.closeSpring.settleTime, 0.46)
+
+        let metrics = ScreenMetrics(
+            frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 944),
+            safeAreaTop: 38,
+            auxLeftWidth: 650,
+            auxRightWidth: 650
+        )
+        let collapsed = NotchGeometry.size(for: .collapsed, metrics: metrics)
+        let expanded = NotchGeometry.size(for: .expanded, metrics: metrics)
+        XCTAssertGreaterThan(expanded.width, collapsed.width)
+        XCTAssertGreaterThan(expanded.height, collapsed.height)
+
+        var machine = NotchStateMachine()
+        machine.mouseEntered(hoverEnabled: true)
+        XCTAssertTrue(machine.isExpanded)
+        XCTAssertEqual(machine.origin, .hover)
+        XCTAssertEqual(NotchState.shown(machine.state, onActiveDisplay: true, peek: nil, hud: nil).kind, .expanded)
+
+        machine.mouseExited()
+        XCTAssertFalse(machine.isExpanded)
+        XCTAssertEqual(NotchState.shown(machine.state, onActiveDisplay: true, peek: nil, hud: nil).kind, .collapsed)
+    }
 }

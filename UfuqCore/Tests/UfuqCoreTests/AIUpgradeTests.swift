@@ -207,4 +207,38 @@ final class AIUpgradeTests: XCTestCase {
         XCTAssertEqual(report.recentCount, 1)
     }
     #endif
+
+    func testAntigravityParsesSpaceSeparatedMicrosecondTimestamp() {
+        let parsed = AntigravityParser.parseDateString("2026-11-29 06:31:37.121206+00:00")
+        XCTAssertNotNil(parsed)
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let expected = iso.date(from: "2026-11-29T06:31:37.121Z")!
+        XCTAssertEqual(parsed?.timeIntervalSince1970 ?? 0, expected.timeIntervalSince1970, accuracy: 0.01)
+    }
+
+    func testClaudeLiveLimitsAndSyncReadings() async throws {
+        let live = FakeClaudeLimitSource(result: .success([
+            UsageWindowReading(kind: .session5h, snapshot: UsageSnapshot(fraction: 0.34, capturedAt: base, resetsAt: base.addingTimeInterval(3600))),
+            UsageWindowReading(kind: .weekly, snapshot: UsageSnapshot(fraction: 0.61, capturedAt: base, resetsAt: base.addingTimeInterval(86_400)))
+        ]))
+        let module = AIUsageModule(
+            claudeDirs: ["/tmp/missing-claude-dir"],
+            codexSessionsDir: nil,
+            claudeLimitSource: live
+        )
+        try await module.refresh()
+        let lines = module.lines(at: base)
+        XCTAssertEqual(lines.count, 1)
+        guard case .limits(let readings) = lines[0].value else {
+            return XCTFail("Expected live limits for Claude")
+        }
+        XCTAssertEqual(readings.count, 2)
+        let synced = module.syncReadings(at: base)
+        XCTAssertEqual(synced.count, 2)
+        XCTAssertEqual(synced[0].kind, "session5h")
+        XCTAssertEqual(synced[0].fraction, 0.34, accuracy: 0.001)
+        XCTAssertEqual(synced[1].kind, "weekly")
+        XCTAssertEqual(synced[1].fraction, 0.61, accuracy: 0.001)
+    }
 }

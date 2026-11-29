@@ -19,6 +19,10 @@ struct NotchRootView: View {
     @State private var dh: CGFloat = -1
     @State private var dr: CGFloat = -1
     @State private var lastKind: NotchState.Kind?
+    @State private var glassOpacity: Double = 0
+    @State private var touchScaleX: CGFloat = 1
+    @State private var touchScaleY: CGFloat = 1
+    @State private var touchLean: CGFloat = 0
 
     // Goo (peek bud).
     @State private var gooOn = false
@@ -45,24 +49,26 @@ struct NotchRootView: View {
 
         ZStack(alignment: .top) {
             bodyLayer(kind: kind, body: body)
-            self.content
-                .frame(
-                    width: kind == .expanded ? model.shapeSize.width : box.width,
-                    height: kind == .expanded ? model.shapeSize.height : box.height,
-                    alignment: .top
+            ZStack(alignment: .top) {
+                self.content
+            }
+            .animation(Jelly.resolved(Jelly.contentIn, reduceMotion: reduceMotion), value: kind)
+            .frame(
+                width: kind == .expanded ? model.shapeSize.width : box.width,
+                height: kind == .expanded ? model.shapeSize.height : box.height,
+                alignment: .top
+            )
+            .mask(
+                JellyShape(
+                    width: body.width,
+                    height: body.height,
+                    bottomRadius: body.radius,
+                    lean: body.lean,
+                    skew: body.skew,
+                    bulge: body.bulge,
+                    earRadius: NotchGeometry.earRadius
                 )
-                .mask(
-                    JellyShape(
-                        width: body.width,
-                        height: body.height,
-                        bottomRadius: body.radius,
-                        lean: body.lean,
-                        skew: body.skew,
-                        bulge: body.bulge,
-                        earRadius: NotchGeometry.earRadius
-                    )
-                )
-                .animation(Jelly.resolved(Jelly.contentIn, reduceMotion: reduceMotion), value: kind)
+            )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
@@ -72,9 +78,38 @@ struct NotchRootView: View {
             dw = size.width
             dh = size.height
             dr = Self.radius(for: kind)
+            glassOpacity = showGlass ? 1 : 0
+            if kind != .expanded {
+                let touch = Jelly.touchShape(pointer: activePointer, width: size.width, reduceMotion: reduceMotion)
+                touchScaleX = touch.scaleX
+                touchScaleY = touch.scaleY
+                touchLean = touch.lean
+            }
         }
         .onChange(of: model.shapeSize) { _, new in retarget(to: new) }
         .onChange(of: model.state) { old, new in reactToState(from: old, to: new) }
+        .onChange(of: showGlass) { _, new in
+            withAnimation(reduceMotion ? Jelly.crossFade : .easeInOut(duration: 0.16)) {
+                glassOpacity = new ? 1 : 0
+            }
+        }
+        .onChange(of: activePointer) { _, new in
+            guard model.state.kind != .expanded else { return }
+            let touch = Jelly.touchShape(pointer: new, width: shownSize.width, reduceMotion: reduceMotion)
+            if reduceMotion {
+                snap {
+                    touchScaleX = touch.scaleX
+                    touchScaleY = touch.scaleY
+                    touchLean = touch.lean
+                }
+            } else {
+                withAnimation(Jelly.touch) {
+                    touchScaleX = touch.scaleX
+                    touchScaleY = touch.scaleY
+                    touchLean = touch.lean
+                }
+            }
+        }
         .onChange(of: model.fileDrag) { _, new in updateNeck(new) }
         .onChange(of: model.swallowToken) { _, _ in swallow() }
         .onChange(of: shapeStyleRaw) { _, _ in
@@ -115,13 +150,10 @@ struct NotchRootView: View {
 
     private func bodyGeometry(kind: NotchState.Kind, box: CGSize) -> BodyGeometry {
         let radius = shownRadius(kind)
-        let touch = Jelly.touchShape(
-            pointer: kind == .expanded ? JellyPointer() : model.pointer,
-            width: box.width, reduceMotion: reduceMotion)
-        var width = box.width * touch.scaleX
-        let height = box.height * touch.scaleY
+        var width = box.width * (reduceMotion ? 1 : touchScaleX)
+        let height = box.height * (reduceMotion ? 1 : touchScaleY)
         var bulge: CGFloat = 0
-        var lean = touch.lean
+        var lean = reduceMotion ? 0 : touchLean
         var skew: CGFloat = 0
         if !reduceMotion {
             width *= 1 + Jelly.swallowBulge * swallowAmount
@@ -162,15 +194,22 @@ struct NotchRootView: View {
         return .glass
     }
 
+    private var showGlass: Bool {
+        model.state.kind == .expanded && resolvedSurface == .glass
+    }
+
+    private var activePointer: JellyPointer {
+        model.state.kind == .expanded ? JellyPointer() : model.pointer
+    }
+
     private func crispBody(kind: NotchState.Kind, body: BodyGeometry) -> some View {
         let shape = JellyShape(
             width: body.width, height: body.height, bottomRadius: body.radius,
             lean: body.lean, skew: body.skew, bulge: body.bulge, earRadius: NotchGeometry.earRadius)
-        let showGlass = kind == .expanded && resolvedSurface == .glass
         return ZStack(alignment: .top) {
             shape
                 .fill(Tokens.notchBg)
-                .opacity(showGlass ? 0 : 1)
+                .opacity(resolvedSurface == .glass ? 1 - glassOpacity : 1)
             if resolvedSurface == .glass {
                 PanelBody(
                     surface: .glass,
@@ -183,13 +222,11 @@ struct NotchRootView: View {
                     bulge: body.bulge
                 )
                 .frame(width: body.width, height: body.height)
-                .opacity(showGlass ? 1 : 0)
+                .opacity(glassOpacity)
             }
         }
         .overlay(
             shape.stroke(Tokens.textMuted, lineWidth: contrast == .increased ? 1 : 0))
-        .animation(reduceMotion ? Jelly.crossFade : .easeInOut(duration: 0.16), value: showGlass)
-        .animation(reduceMotion ? nil : Jelly.touch, value: model.pointer)
         .animation(reduceMotion ? nil : Jelly.touch, value: model.swipeSkew)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -255,7 +292,16 @@ struct NotchRootView: View {
         if reduceMotion {
             // Sizes snap; the content cross-fades.
             gooOn = false
-            snap { dw = target.width; dh = target.height; dr = radius }
+            snap {
+                dw = target.width
+                dh = target.height
+                dr = radius
+                if kind == .expanded {
+                    touchScaleX = 1
+                    touchScaleY = 1
+                    touchLean = 0
+                }
+            }
             return
         }
 
@@ -280,7 +326,15 @@ struct NotchRootView: View {
             spring = Jelly.morphSpring
         }
         let grows = target.width > current.width
-        withAnimation(spring.animation) { dw = target.width; dr = radius }
+        withAnimation(spring.animation) {
+            dw = target.width
+            dr = radius
+            if kind == .expanded {
+                touchScaleX = 1
+                touchScaleY = 1
+                touchLean = 0
+            }
+        }
         withAnimation(grows ? spring.animation.delay(Jelly.heightLag) : spring.animation) { dh = target.height }
     }
 
