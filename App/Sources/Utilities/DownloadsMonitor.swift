@@ -2,10 +2,38 @@ import Foundation
 import UfuqCore
 
 enum DownloadsMonitor {
-    static func scan(directory: URL? = nil) -> [ActiveDownload] {
-        let dir = directory ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-        guard let dir else { return [] }
+    private static let scanQueue = DispatchQueue(label: "app.ufuq.downloads.scan", qos: .utility)
+    private static let lock = NSLock()
+    private static var inFlight = false
+    private static var cached: [ActiveDownload] = []
 
+    static func scan(directory: URL? = nil) -> [ActiveDownload] {
+        if let directory {
+            return scanSync(directory: directory)
+        }
+        guard let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else {
+            return []
+        }
+
+        lock.lock()
+        let shouldStart = !inFlight
+        if shouldStart { inFlight = true }
+        let snapshot = cached
+        lock.unlock()
+
+        if shouldStart {
+            scanQueue.async {
+                let items = scanSync(directory: dir)
+                lock.lock()
+                cached = items
+                inFlight = false
+                lock.unlock()
+            }
+        }
+        return snapshot
+    }
+
+    private static func scanSync(directory dir: URL) -> [ActiveDownload] {
         let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
         guard let urls = try? FileManager.default.contentsOfDirectory(
             at: dir,

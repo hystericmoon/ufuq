@@ -147,9 +147,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         case .file:
             guard let b64 = payload.fileBase64,
                   let data = Data(base64Encoded: b64) else { return }
-            let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-                ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
-            let dir = downloads.appendingPathComponent("Ufuq", isDirectory: true)
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+            let dir = appSupport.appendingPathComponent("Ufuq/Beamed", isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let rawName = (payload.title as NSString).lastPathComponent
             let safeName = rawName.isEmpty || rawName == "." || rawName == ".." ? "beamed-file" : rawName
