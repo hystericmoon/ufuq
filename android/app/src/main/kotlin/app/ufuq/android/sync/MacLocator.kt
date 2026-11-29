@@ -46,7 +46,13 @@ class NsdMacLocator(context: Context, private val timeoutMillis: Long = 4_000) :
                     }
 
                     override fun onServiceResolved(info: NsdServiceInfo) {
-                        val address = info.host?.hostAddress
+                        val address = if (android.os.Build.VERSION.SDK_INT >= 34) {
+                            info.hostAddresses.firstOrNull { it is java.net.Inet4Address }?.hostAddress
+                                ?: info.hostAddresses.firstOrNull()?.hostAddress
+                                ?: info.host?.hostAddress
+                        } else {
+                            info.host?.hostAddress
+                        }
                         if (cont.isActive) cont.resume(if (address == null) null else pairing.copy(host = address, port = info.port))
                     }
                 }
