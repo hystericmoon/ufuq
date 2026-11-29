@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import app.ufuq.core.prayer.AsrMethod
 import app.ufuq.core.prayer.CalcMethod
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -37,6 +38,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             zoneId = p[ZONE] ?: d.zoneId,
             usesDeviceLocation = p[DEVICE_LOCATION] ?: d.usesDeviceLocation,
             method = p[METHOD]?.let { name -> CalcMethod.entries.firstOrNull { it.name == name } } ?: d.method,
+            asrMethod = p[ASR_METHOD]?.let { name -> AsrMethod.entries.firstOrNull { it.name == name } } ?: d.asrMethod,
             overlayEnabled = p[OVERLAY] ?: d.overlayEnabled,
             liveUpdateEnabled = p[LIVE_UPDATE] ?: d.liveUpdateEnabled,
             adhanLeadMinutes = p[LEAD] ?: d.adhanLeadMinutes,
@@ -47,6 +49,11 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             silenceMinutes = (p[SILENCE_MIN] ?: d.silenceMinutes).coerceIn(AppSettings.SILENCE_RANGE),
             ramadanManual = p[RAMADAN] ?: d.ramadanManual,
             followLocation = p[FOLLOW] ?: d.followLocation,
+            themeMode = p[THEME_MODE]?.let { name -> ThemeMode.entries.firstOrNull { it.name == name } } ?: d.themeMode,
+            colorTheme = p[COLOR_THEME]?.let { name -> ColorThemeOption.entries.firstOrNull { it.name == name } } ?: d.colorTheme,
+            prayerAlertsEnabled = p[PRAYER_ALERTS] ?: d.prayerAlertsEnabled,
+            agentAlertsEnabled = p[AGENT_ALERTS] ?: d.agentAlertsEnabled,
+            usageAlertsEnabled = p[USAGE_ALERTS] ?: d.usageAlertsEnabled,
         )
     }
 
@@ -57,6 +64,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         p[ZONE] = s.zoneId
         p[DEVICE_LOCATION] = s.usesDeviceLocation
         p[METHOD] = s.method.name
+        p[ASR_METHOD] = s.asrMethod.name
         p[OVERLAY] = s.overlayEnabled
         p[LIVE_UPDATE] = s.liveUpdateEnabled
         p[LEAD] = s.adhanLeadMinutes
@@ -67,6 +75,11 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         p[SILENCE_MIN] = s.silenceMinutes.coerceIn(AppSettings.SILENCE_RANGE)
         p[RAMADAN] = s.ramadanManual
         p[FOLLOW] = s.followLocation
+        p[THEME_MODE] = s.themeMode.name
+        p[COLOR_THEME] = s.colorTheme.name
+        p[PRAYER_ALERTS] = s.prayerAlertsEnabled
+        p[AGENT_ALERTS] = s.agentAlertsEnabled
+        p[USAGE_ALERTS] = s.usageAlertsEnabled
     }
 
     private companion object {
@@ -76,6 +89,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val ZONE = stringPreferencesKey("zone")
         val DEVICE_LOCATION = booleanPreferencesKey("device_location")
         val METHOD = stringPreferencesKey("method")
+        val ASR_METHOD = stringPreferencesKey("asr_method")
         val OVERLAY = booleanPreferencesKey("overlay")
         val LIVE_UPDATE = booleanPreferencesKey("live_update")
         val LEAD = intPreferencesKey("adhan_lead")
@@ -86,5 +100,10 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val SILENCE_MIN = intPreferencesKey("silence_minutes")
         val RAMADAN = booleanPreferencesKey("ramadan_manual")
         val FOLLOW = booleanPreferencesKey("follow_location")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val COLOR_THEME = stringPreferencesKey("color_theme")
+        val PRAYER_ALERTS = booleanPreferencesKey("prayer_alerts")
+        val AGENT_ALERTS = booleanPreferencesKey("agent_alerts")
+        val USAGE_ALERTS = booleanPreferencesKey("usage_alerts")
     }
 }

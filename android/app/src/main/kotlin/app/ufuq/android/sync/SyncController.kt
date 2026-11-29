@@ -7,6 +7,7 @@ import app.ufuq.core.sync.HttpSyncClient
 import app.ufuq.core.sync.PairingPayload
 import app.ufuq.core.sync.SocketTransport
 import app.ufuq.core.sync.SyncClient
+import app.ufuq.core.sync.SyncEvent
 import java.time.Clock
 import java.time.Duration
 import kotlinx.coroutines.CancellationException
@@ -50,6 +51,11 @@ class SyncController(
 
     /** Peeks from the Mac's event log and from agent state changes. */
     val peeks: SharedFlow<PeekEvent> = _peeks
+
+    private val _events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Raw sync events received from the Mac, for local history persistence. */
+    val events: SharedFlow<SyncEvent> = _events
 
     private val nudge = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
@@ -148,6 +154,7 @@ class SyncController(
                         val batch = result.value
                         cursor = batch.latestSeq
                         val now = clock.instant()
+                        batch.events.forEach(_events::tryEmit)
                         batch.events.mapNotNull { SyncMapper.peek(it, now) }.forEach(_peeks::tryEmit)
                         if (batch.events.isEmpty()) delay(EMPTY_POLL_GAP_MS)
                     }

@@ -247,4 +247,29 @@
     <string name="update_beta">Beta versions</string>
     <string name="update_beta_hint">Also offer test versions before they\'re final.</string>
     <string name="update_privacy">Updates come from github.com/hystericmoon/ufuq. Ufuq sends nothing about you; Android checks that each update is signed with the same key as this app.</string>
+
+    <!-- Companion Material 3 Shell -->
+    <string name="status_unpaired">Not paired with desktop</string>
+    <string name="status_connecting">Connecting to desktop…</string>
+    <string name="status_live">Encrypted LAN live</string>
+    <string name="status_pair_again">Pair again</string>
+    <string name="status_unreachable">Desktop not reachable</string>
+    <string name="action_pair_desktop">Pair Desktop</string>
+    <string name="action_refresh">Refresh</string>
+    <string name="action_forget">Forget Desktop</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_share">Share</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_pin">Pin</string>
+    <string name="cd_host_status">Desktop connection status</string>
+    <string name="cd_settings">Open settings</string>
+    <string name="cd_refresh_sync">Refresh desktop snapshot</string>
+    <string name="cd_qr_scanner">Scan pairing QR code</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_add_note">Create quick note</string>
+    <string name="cd_capture_clipboard">Capture phone clipboard</string>
 </resources>
