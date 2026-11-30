@@ -140,9 +140,9 @@ public static class BentoGridPlanner
 
 public sealed record BentoWidgetPreferences
 {
-    public IReadOnlyList<BentoWidgetId> Order { get; init; } = BentoWidgetIdExtensions.DefaultOrder;
-    public IReadOnlySet<BentoWidgetId> Hidden { get; init; } = new HashSet<BentoWidgetId>();
-    public IReadOnlyDictionary<BentoWidgetId, BentoWidgetSpan> Spans { get; init; } = new Dictionary<BentoWidgetId, BentoWidgetSpan>();
+    public List<BentoWidgetId> Order { get; init; } = [.. BentoWidgetIdExtensions.DefaultOrder];
+    public HashSet<BentoWidgetId> Hidden { get; init; } = [];
+    public Dictionary<BentoWidgetId, BentoWidgetSpan> Spans { get; init; } = [];
 
     public BentoWidgetSpan SpanOf(BentoWidgetId id) =>
         Spans.TryGetValue(id, out var s) ? s : id.DefaultSpan();

@@ -52,7 +52,7 @@ public sealed record DesktopSettings
     public string CityName { get; init; } = Cities.Default.Name;
     public CalcMethod Method { get; init; } = CalcMethod.Kemenag;
     public AsrMethod Asr { get; init; } = AsrMethod.Standard;
-    public IReadOnlyList<string> ClaudeDirs { get; init; } = [];
+    public List<string> ClaudeDirs { get; init; } = [];
     public bool HoverToOpen { get; init; } = true;
     public bool LaunchAtLogin { get; init; }
     public bool? ReduceMotion { get; init; }
