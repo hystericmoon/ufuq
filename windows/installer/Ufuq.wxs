@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="Ufuq"
+           Language="1033"
+           Version="$(var.MsiVersion)"
+           Manufacturer="Ufuq"
+           UpgradeCode="5b0d2f7e-3c1a-4e8b-9a64-7f21c3d8e0a5">
+
+    <Package InstallerVersion="500"
+             Compressed="yes"
+             InstallScope="perUser"
+             Platform="x64"
+             Description="Prayer times and AI usage in a Mac-style floating notch" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Ufuq is already installed."
+                  AllowSameVersionUpgrades="yes" />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="INSTALLFOLDER" Name="Ufuq" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="Ufuq" />
+      </Directory>
+    </Directory>
+
+    <DirectoryRef Id="ApplicationProgramsFolder">
+      <Component Id="ApplicationShortcut" Guid="6d4a9b10-8e33-4a2b-9c01-2f44b8d1c710" Win64="yes">
+        <Shortcut Id="StartMenuShortcut"
+                  Name="Ufuq"
+                  Description="Prayer times and AI usage"
+                  Target="[INSTALLFOLDER]Ufuq.exe"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="CleanUpShortCut" Directory="ApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\Ufuq\Install" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="ProductFeature" Title="Ufuq" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="ApplicationShortcut" />
+    </Feature>
+  </Product>
+</Wix>

@@ -1,0 +1,342 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32;
+
+namespace Ufuq.App.Platform;
+
+internal static class Win32Interop
+{
+    public const int GWL_EXSTYLE = -20;
+    public const int GWL_WNDPROC = -4;
+    public const int WS_EX_TOOLWINDOW = 0x00000080;
+    public const int WS_EX_APPWINDOW = 0x00040000;
+    public const int WS_EX_NOACTIVATE = 0x08000000;
+
+    public static readonly IntPtr HWND_TOPMOST = new(-1);
+    public const uint SWP_NOSIZE = 0x0001;
+    public const uint SWP_NOMOVE = 0x0002;
+    public const uint SWP_NOACTIVATE = 0x0010;
+    public const uint SWP_FRAMECHANGED = 0x0020;
+
+    public const int WM_ACTIVATE = 0x0006;
+    public const int WA_INACTIVE = 0;
+    public const int WM_CLIPBOARDUPDATE = 0x031D;
+    public const int WM_COMMAND = 0x0111;
+    public const int WM_USER = 0x0400;
+    public const int WM_TRAYICON = WM_USER + 42;
+    public const int WM_LBUTTONUP = 0x0202;
+    public const int WM_RBUTTONUP = 0x0205;
+
+    private const uint SPI_GETCLIENTAREAANIMATION = 0x1042;
+    private const uint ES_CONTINUOUS = 0x80000000;
+    private const uint ES_DISPLAY_REQUIRED = 0x00000002;
+    private const uint ES_SYSTEM_REQUIRED = 0x00000001;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int X; public int Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SYSTEM_POWER_STATUS
+    {
+        public byte ACLineStatus;
+        public byte BatteryFlag;
+        public byte BatteryLifePercent;
+        public byte SystemStatusFlag;
+        public int BatteryLifeTime;
+        public int BatteryFullLifeTime;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MEMORYSTATUSEX
+    {
+        public uint dwLength;
+        public uint dwMemoryLoad;
+        public ulong ullTotalPhys;
+        public ulong ullAvailPhys;
+        public ulong ullTotalPageFile;
+        public ulong ullAvailPageFile;
+        public ulong ullTotalVirtual;
+        public ulong ullAvailVirtual;
+        public ulong ullAvailExtendedVirtual;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FILETIME { public uint dwLowDateTime; public uint dwHighDateTime; }
+
+    public delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    public delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFO lpmi);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+    [DllImport("user32.dll")] public static extern IntPtr CallWindowProcW(IntPtr lpPrevWndFunc, IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool AddClipboardFormatListener(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool SystemParametersInfoW(uint uiAction, uint uiParam, out bool pvParam, uint fWinIni);
+
+    [DllImport("user32.dll", SetLastError = true)] public static extern IntPtr SetWindowsHookExW(int idHook, HookProc lpfn, IntPtr hMod, uint dwThreadId);
+    [DllImport("user32.dll")] public static extern bool UnhookWindowsHookEx(IntPtr hhk);
+    [DllImport("user32.dll")] public static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandleW(string? lpModuleName);
+
+    [DllImport("kernel32.dll")] private static extern bool GetSystemTimes(out FILETIME idle, out FILETIME kernel, out FILETIME user);
+    [DllImport("kernel32.dll")] private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+    [DllImport("kernel32.dll")] public static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS lpSystemPowerStatus);
+    [DllImport("kernel32.dll")] private static extern uint SetThreadExecutionState(uint esFlags);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern bool Shell_NotifyIconW(uint dwMessage, ref NOTIFYICONDATA lpData);
+
+    [DllImport("user32.dll")] public static extern IntPtr CreatePopupMenu();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool AppendMenuW(IntPtr hMenu, uint uFlags, UIntPtr uIDNewItem, string lpNewItem);
+    [DllImport("user32.dll")] public static extern bool TrackPopupMenu(IntPtr hMenu, uint uFlags, int x, int y, int nReserved, IntPtr hWnd, IntPtr prcRect);
+    [DllImport("user32.dll")] public static extern bool DestroyMenu(IntPtr hMenu);
+    [DllImport("user32.dll")] public static extern bool OpenClipboard(IntPtr hWndNewOwner);
+    [DllImport("user32.dll")] public static extern bool CloseClipboard();
+    [DllImport("user32.dll")] public static extern IntPtr GetClipboardData(uint uFormat);
+    [DllImport("user32.dll")] public static extern bool EmptyClipboard();
+    [DllImport("user32.dll")] public static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
+    [DllImport("kernel32.dll")] public static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
+    [DllImport("kernel32.dll")] public static extern IntPtr GlobalLock(IntPtr hMem);
+    [DllImport("kernel32.dll")] public static extern bool GlobalUnlock(IntPtr hMem);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct NOTIFYICONDATA
+    {
+        public uint cbSize;
+        public IntPtr hWnd;
+        public uint uID;
+        public uint uFlags;
+        public uint uCallbackMessage;
+        public IntPtr hIcon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string szTip;
+    }
+
+    public static void ConfigureNotchToolWindow(IntPtr hwnd, bool focusable)
+    {
+        var style = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
+        style |= WS_EX_TOOLWINDOW;
+        style &= ~WS_EX_APPWINDOW;
+        if (focusable) style &= ~WS_EX_NOACTIVATE;
+        else style |= WS_EX_NOACTIVATE;
+        SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(style));
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+
+    public static bool AnimationsEnabled() =>
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, out var enabled, 0) ? enabled : true;
+
+    public static void SetStayAwake(bool active) =>
+        SetThreadExecutionState(active ? (ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED) : ES_CONTINUOUS);
+
+    public static RECT PrimaryMonitorBounds()
+    {
+        var mon = MonitorFromPoint(new POINT { X = 0, Y = 0 }, 1);
+        var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        return GetMonitorInfoW(mon, ref info)
+            ? info.rcMonitor
+            : new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
+    }
+
+    public static (double CpuPercent, double RamPercent) ReadSystemStats(ref ulong prevIdle, ref ulong prevTotal)
+    {
+        var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+        var ram = GlobalMemoryStatusEx(ref mem) ? mem.dwMemoryLoad : 0.0;
+
+        var cpu = 0.0;
+        if (GetSystemTimes(out var idleFt, out var kernFt, out var userFt))
+        {
+            var idle = ((ulong)idleFt.dwHighDateTime << 32) | idleFt.dwLowDateTime;
+            var kern = ((ulong)kernFt.dwHighDateTime << 32) | kernFt.dwLowDateTime;
+            var user = ((ulong)userFt.dwHighDateTime << 32) | userFt.dwLowDateTime;
+            var total = kern + user;
+            if (prevTotal > 0 && total > prevTotal)
+            {
+                var dIdle = idle - prevIdle;
+                var dTotal = total - prevTotal;
+                cpu = Math.Clamp((1.0 - (double)dIdle / dTotal) * 100.0, 0.0, 100.0);
+            }
+            prevIdle = idle;
+            prevTotal = total;
+        }
+        return (cpu, ram);
+    }
+
+    public static string? TryReadClipboardText()
+    {
+        if (!OpenClipboard(IntPtr.Zero)) return null;
+        try
+        {
+            const uint CF_UNICODETEXT = 13;
+            var h = GetClipboardData(CF_UNICODETEXT);
+            if (h == IntPtr.Zero) return null;
+            var ptr = GlobalLock(h);
+            if (ptr == IntPtr.Zero) return null;
+            try
+            {
+                return Marshal.PtrToStringUni(ptr);
+            }
+            finally
+            {
+                GlobalUnlock(h);
+            }
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+    }
+
+    public static void TryWriteClipboardText(string text)
+    {
+        if (!OpenClipboard(IntPtr.Zero)) return;
+        try
+        {
+            const uint CF_UNICODETEXT = 13;
+            const uint GMEM_MOVEABLE = 0x0002;
+            EmptyClipboard();
+            var bytes = Encoding.Unicode.GetBytes(text + "\0");
+            var hMem = GlobalAlloc(GMEM_MOVEABLE, (UIntPtr)bytes.Length);
+            if (hMem == IntPtr.Zero) return;
+            var ptr = GlobalLock(hMem);
+            if (ptr == IntPtr.Zero) return;
+            try
+            {
+                Marshal.Copy(bytes, 0, ptr, bytes.Length);
+            }
+            finally
+            {
+                GlobalUnlock(hMem);
+            }
+            SetClipboardData(CF_UNICODETEXT, hMem);
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+    }
+}
+
+internal static class LaunchAtLogin
+{
+    private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string ValueName = "Ufuq";
+
+    public static void Set(bool enabled)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true);
+            if (key is null) return;
+            if (enabled)
+            {
+                var exe = Process.GetCurrentProcess().MainModule?.FileName;
+                if (!string.IsNullOrEmpty(exe)) key.SetValue(ValueName, $"\"{exe}\"");
+            }
+            else
+            {
+                key.DeleteValue(ValueName, throwOnMissingValue: false);
+            }
+        }
+        catch
+        {
+            // Ignore registry permission failures.
+        }
+    }
+}
+
+/// <summary>Global Win+Alt+Space hook using WH_KEYBOARD_LL (zero external dependencies).</summary>
+internal sealed class GlobalHotkey : IDisposable
+{
+    private const int WH_KEYBOARD_LL = 13;
+    private const int WM_KEYDOWN = 0x0100;
+    private const int WM_KEYUP = 0x0101;
+    private const int WM_SYSKEYDOWN = 0x0104;
+    private const int WM_SYSKEYUP = 0x0105;
+    private const int VK_LWIN = 0x5B;
+    private const int VK_RWIN = 0x5C;
+    private const int VK_LMENU = 0xA4;
+    private const int VK_RMENU = 0xA5;
+    private const int VK_SPACE = 0x20;
+
+    private readonly Action _onChord;
+    private readonly Win32Interop.HookProc _proc;
+    private IntPtr _hook;
+    private bool _winDown;
+    private bool _altDown;
+    private bool _spaceDown;
+
+    public GlobalHotkey(Action onChord)
+    {
+        _onChord = onChord;
+        _proc = Callback;
+    }
+
+    public void Start()
+    {
+        if (_hook != IntPtr.Zero) return;
+        var mod = Win32Interop.GetModuleHandleW(null);
+        _hook = Win32Interop.SetWindowsHookExW(WH_KEYBOARD_LL, _proc, mod, 0);
+    }
+
+    private IntPtr Callback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0)
+        {
+            var vk = Marshal.ReadInt32(lParam);
+            var msg = wParam.ToInt32();
+            var down = msg is WM_KEYDOWN or WM_SYSKEYDOWN;
+            var up = msg is WM_KEYUP or WM_SYSKEYUP;
+
+            if (down || up)
+            {
+                if (vk is VK_LWIN or VK_RWIN) _winDown = down;
+                else if (vk is VK_LMENU or VK_RMENU) _altDown = down;
+                else if (vk == VK_SPACE)
+                {
+                    if (up)
+                    {
+                        _spaceDown = false;
+                    }
+                    else if (!_spaceDown)
+                    {
+                        _spaceDown = true;
+                        if (_winDown && _altDown) _onChord();
+                    }
+                }
+            }
+        }
+        return Win32Interop.CallNextHookEx(_hook, nCode, wParam, lParam);
+    }
+
+    public void Dispose()
+    {
+        if (_hook != IntPtr.Zero)
+        {
+            Win32Interop.UnhookWindowsHookEx(_hook);
+            _hook = IntPtr.Zero;
+        }
+    }
+}

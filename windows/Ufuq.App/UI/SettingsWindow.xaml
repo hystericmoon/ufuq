@@ -1,0 +1,51 @@
+<Window
+    x:Class="Ufuq.App.UI.SettingsWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Ufuq Settings">
+
+    <ScrollViewer Padding="24,18">
+        <StackPanel Spacing="14" MaxWidth="460">
+            <TextBlock Text="Ufuq Settings" Style="{ThemeResource TitleTextBlockStyle}" />
+
+            <TextBlock Text="Prayer times" Style="{ThemeResource SubtitleTextBlockStyle}" />
+            <ComboBox x:Name="CityBox" Header="City" HorizontalAlignment="Stretch" SelectionChanged="OnCityChanged" />
+            <ComboBox x:Name="MethodBox" Header="Calculation method" HorizontalAlignment="Stretch" SelectionChanged="OnMethodChanged" />
+
+            <MenuFlyoutSeparator />
+            <TextBlock Text="AI usage accounts" Style="{ThemeResource SubtitleTextBlockStyle}" />
+            <TextBlock Text="Codex (.codex) and Antigravity (.gemini\antigravity) are read automatically. Add custom Claude Code folders below if needed:"
+                       Style="{ThemeResource CaptionTextBlockStyle}"
+                       TextWrapping="Wrap" />
+            <StackPanel x:Name="ClaudeListPanel" Spacing="6" />
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="NewClaudeDirBox" Grid.Column="0" PlaceholderText="C:\Users\you\.claude" />
+                <Button Grid.Column="1" Content="Add" Click="OnAddClaudeDirClicked" />
+            </Grid>
+
+            <MenuFlyoutSeparator />
+            <TextBlock Text="Make It Yours" Style="{ThemeResource SubtitleTextBlockStyle}" />
+            <ComboBox x:Name="AccentBox" Header="Accent color" HorizontalAlignment="Stretch" SelectionChanged="OnAccentChanged" />
+            <ComboBox x:Name="ShapeBox" Header="Notch corners" HorizontalAlignment="Stretch" SelectionChanged="OnShapeChanged" />
+            <Slider x:Name="GlassSlider" Header="Glass opacity" Minimum="0" Maximum="100" ValueChanged="OnGlassChanged" />
+
+            <MenuFlyoutSeparator />
+            <TextBlock Text="Behavior" Style="{ThemeResource SubtitleTextBlockStyle}" />
+            <ToggleSwitch x:Name="HoverSwitch" Header="Open on hover" Toggled="OnHoverToggled" />
+            <ToggleSwitch x:Name="LoginSwitch" Header="Launch at login" Toggled="OnLoginToggled" />
+            <ToggleSwitch x:Name="ReduceMotionSwitch" Header="Reduce motion" Toggled="OnReduceMotionToggled" />
+
+            <MenuFlyoutSeparator />
+            <TextBlock Text="Updates" Style="{ThemeResource SubtitleTextBlockStyle}" />
+            <ToggleSwitch x:Name="AutoUpdateSwitch" Header="Check for updates automatically" Toggled="OnAutoUpdateToggled" />
+            <ToggleSwitch x:Name="BetaSwitch" Header="Include beta versions" Toggled="OnBetaToggled" />
+            <Button Content="Check for updates now" Click="OnCheckUpdatesClicked" />
+            <TextBlock Text="Toggle the island anytime with Win+Alt+Space. Press Esc to close."
+                       Style="{ThemeResource CaptionTextBlockStyle}" />
+        </StackPanel>
+    </ScrollViewer>
+</Window>

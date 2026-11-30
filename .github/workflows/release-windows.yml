@@ -1,7 +1,5 @@
 name: Release Windows
 
-# Builds the MSI, signs it for the in-app updater and attaches both files to the tag's GitHub Release.
-# The Mac and Android workflows upload their files to the same release. See docs/release-windows.md.
 on:
   push:
     tags: ["v*"]
@@ -12,7 +10,7 @@ permissions:
 
 jobs:
   msi:
-    name: Signed MSI
+    name: Signed WinUI 3 MSI
     runs-on: windows-latest
     env:
       UFUQ_UPDATE_PUBLIC_KEY: ${{ vars.UFUQ_UPDATE_PUBLIC_KEY }}
@@ -32,27 +30,25 @@ jobs:
           fi
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-dotnet@v4
         with:
-          distribution: temurin
-          java-version: "21"
-      - uses: gradle/actions/setup-gradle@v4
+          dotnet-version: "8.0.x"
 
-      - name: Build MSI
-        shell: bash
-        working-directory: android
-        run: ./gradlew :desktop:packageMsi --stacktrace
+      - name: Run Ufuq.Core tests
+        run: dotnet test windows/Ufuq.Tests/Ufuq.Tests.csproj -c Release
 
-      - name: Name the installer Ufuq-<version>.msi
-        shell: bash
+      - name: Publish WinUI 3 app (win-x64)
         run: |
-          mkdir -p dist
-          SRC="$(ls android/desktop/build/compose/binaries/main/msi/*.msi | head -n 1)"
-          cp "$SRC" "dist/Ufuq-${VERSION}.msi"
+          dotnet publish windows/Ufuq.App/Ufuq.App.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -o windows/publish
 
-      # TODO(Authenticode): once a code-signing certificate exists, add WIN_CERT_PFX (base64 .pfx) and
-      # WIN_CERT_PASSWORD as secrets. This step is skipped while they are absent, and must run BEFORE the
-      # Ed25519 signing below (the .sig covers the final bytes). SmartScreen warns until then.
+      - name: Package MSI installer
+        shell: pwsh
+        run: |
+          $numeric = ($env:VERSION -split '[-+]')[0]
+          $parts = ($numeric -split '\.') + @('0','0','0')
+          $msiVer = ($parts[0..2]) -join '.'
+          & windows/installer/build-msi.ps1 -PublishDir (Resolve-Path windows/publish).Path -MsiVersion $msiVer -OutMsi (Join-Path $PWD "dist/Ufuq-$env:VERSION.msi")
+
       - name: Authenticode sign (skipped without a certificate)
         if: ${{ env.WIN_CERT_PFX != '' }}
         shell: pwsh
