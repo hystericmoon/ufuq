@@ -44,13 +44,17 @@ import app.ufuq.desktop.update.launchMsiexec
 import app.ufuq.desktop.usage.UsageRepository
 import com.sun.jna.Pointer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.Color
 import java.awt.GraphicsEnvironment
+import java.awt.MouseInfo
 import java.awt.RenderingHints
 import java.awt.Toolkit
+import java.awt.event.WindowEvent
+import java.awt.event.WindowFocusListener
 import java.awt.image.BufferedImage
 import java.io.File
 
@@ -83,7 +87,7 @@ private fun trayImage(): BufferedImage {
 }
 
 @Composable
-private fun ApplicationScope.IslandWindow(controller: IslandController, reduceMotion: Boolean) {
+private fun ApplicationScope.IslandWindow(controller: IslandController, reduceMotion: Boolean, hoverToOpen: Boolean) {
     val ui by controller.state.collectAsState()
     val kind = ui.mode.kind
     val rows = ui.pages.size
@@ -97,6 +101,21 @@ private fun ApplicationScope.IslandWindow(controller: IslandController, reduceMo
         windowState.size = DpSize(placement.width.dp, placement.height.dp)
     }
     val expanded = kind == NotchState.Kind.EXPANDED
+    val scope = rememberCoroutineScope()
+    var hoverOpenJob by remember { mutableStateOf<Job?>(null) }
+    var hoverCloseJob by remember { mutableStateOf<Job?>(null) }
+
+    LaunchedEffect(ui.mode) {
+        if (ui.mode != NotchState.Collapsed) {
+            hoverOpenJob?.cancel()
+            hoverOpenJob = null
+        }
+        if (ui.mode != NotchState.Expanded) {
+            hoverCloseJob?.cancel()
+            hoverCloseJob = null
+        }
+    }
+
     Window(
         onCloseRequest = ::exitApplication,
         state = windowState,
@@ -108,15 +127,55 @@ private fun ApplicationScope.IslandWindow(controller: IslandController, reduceMo
         // Only the expanded island takes focus; the pill and peeks never steal it from the app you are using.
         focusable = expanded,
     ) {
+        fun isCursorInsideWindow(margin: Int = 4): Boolean {
+            val pt = runCatching { MouseInfo.getPointerInfo()?.location }.getOrNull() ?: return false
+            val loc = runCatching { window.locationOnScreen }.getOrNull() ?: return false
+            val w = window.width
+            val h = window.height
+            if (w <= 0 || h <= 0) return false
+            // Top edge uses 0 margin so hovering away/up above the notch collapses immediately.
+            return pt.x in (loc.x - margin)..(loc.x + w + margin) &&
+                pt.y in loc.y..(loc.y + h + margin)
+        }
+
+        DisposableEffect(window) {
+            val focusListener = object : WindowFocusListener {
+                override fun windowGainedFocus(e: WindowEvent?) = Unit
+                override fun windowLostFocus(e: WindowEvent?) {
+                    controller.clickedOutside()
+                }
+            }
+            window.addWindowFocusListener(focusListener)
+            onDispose { window.removeWindowFocusListener(focusListener) }
+        }
         LaunchedEffect(window) {
             delay(300)
             Windows.hideFromTaskbar(window)
         }
-        LaunchedEffect(expanded) {
-            if (expanded) {
+        LaunchedEffect(expanded, ui.expandOrigin) {
+            if (expanded && ui.expandOrigin != ExpandOrigin.HOVER) {
                 window.toFront()
                 Windows.bringToForeground(window)
                 window.requestFocus()
+            }
+        }
+        // Fallback guard for Windows layered windows that drop WM_MOUSELEAVE on fast upward flicks or resize.
+        LaunchedEffect(ui.mode, ui.expandOrigin) {
+            if (ui.mode == NotchState.Expanded && ui.expandOrigin == ExpandOrigin.HOVER) {
+                var outsideTicks = 0
+                while (true) {
+                    delay(120)
+                    val hasPointer = runCatching { MouseInfo.getPointerInfo() != null }.getOrDefault(false)
+                    if (hasPointer && !isCursorInsideWindow()) {
+                        outsideTicks++
+                        if (outsideTicks >= 2) {
+                            controller.hoverExited()
+                            break
+                        }
+                    } else {
+                        outsideTicks = 0
+                    }
+                }
             }
         }
         CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
@@ -130,6 +189,30 @@ private fun ApplicationScope.IslandWindow(controller: IslandController, reduceMo
                 onClose = controller::escape,
                 onPeekDismiss = controller::peekDismiss,
                 onPeekHold = controller::peekHold,
+                onHoverChanged = { inside ->
+                    if (inside) {
+                        hoverCloseJob?.cancel()
+                        hoverCloseJob = null
+                        if (hoverToOpen && ui.mode == NotchState.Collapsed && hoverOpenJob?.isActive != true) {
+                            hoverOpenJob = scope.launch {
+                                delay(200)
+                                controller.hoverEntered()
+                            }
+                        }
+                    } else {
+                        hoverOpenJob?.cancel()
+                        hoverOpenJob = null
+                        if (ui.mode == NotchState.Expanded && ui.expandOrigin == ExpandOrigin.HOVER) {
+                            hoverCloseJob?.cancel()
+                            hoverCloseJob = scope.launch {
+                                delay(180)
+                                if (!isCursorInsideWindow()) {
+                                    controller.hoverExited()
+                                }
+                            }
+                        }
+                    }
+                },
             )
         }
     }
@@ -199,7 +282,7 @@ fun main() = application {
         onDispose { hotkey.close() }
     }
 
-    IslandWindow(controller, reduceMotion)
+    IslandWindow(controller, reduceMotion, settings.hoverToOpen)
 
     if (isTraySupported) {
         val icon = remember { BitmapPainter(trayImage().toComposeImageBitmap()) }

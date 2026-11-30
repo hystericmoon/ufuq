@@ -117,7 +117,7 @@ fun SettingsScreen(
                 HorizontalDivider(Modifier.padding(top = 12.dp))
                 SectionTitle("Claude accounts")
                 Text(
-                    "Folders to read, one per account. Empty means ${app.ufuq.core.usage.ClaudeLogParser.defaultConfigDir()}. Codex is read from the .codex folder in your user profile.",
+                    "Folders to read, one per account. Empty means ${app.ufuq.core.usage.ClaudeLogParser.defaultConfigDir()}. Codex (.codex) and Antigravity (.gemini\\antigravity) are read from your user profile.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 settings.claudeDirs.forEach { dir ->
@@ -137,6 +137,11 @@ fun SettingsScreen(
 
                 HorizontalDivider(Modifier.padding(top = 12.dp))
                 SectionTitle("General")
+                SwitchRow(
+                    "Open on hover",
+                    settings.hoverToOpen,
+                    note = "Expand when the pointer rests on the pill, and collapse when it leaves.",
+                ) { onChange(settings.copy(hoverToOpen = it)) }
                 SwitchRow(
                     "Launch at login",
                     settings.launchAtLogin,

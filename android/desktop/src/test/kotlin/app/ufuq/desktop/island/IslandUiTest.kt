@@ -26,7 +26,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -196,6 +198,34 @@ class IslandUiTest {
             waitForIdle()
             ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", File(outDir, "10-settings.png"))
             onNodeWithContentDescription("City, Jakarta").assertExists()
+        }
+    }
+
+    @Test fun contentReportsHoverEnterAndExit() {
+        val events = mutableListOf<Boolean>()
+        runDesktopComposeUiTest(420, 160) {
+            setContent {
+                IslandContent(
+                    NotchState.Collapsed,
+                    PillModel("Ashar 15:12", "82%", UsageLevel.NORMAL, false, "the pill"),
+                    listOf(prayerPage),
+                    s,
+                    onPillClick = {},
+                    onAction = {},
+                    onClose = {},
+                    onPeekDismiss = {},
+                    onPeekHold = {},
+                    onHoverChanged = { events += it },
+                    reduceMotion = true,
+                )
+            }
+            waitForIdle()
+            onRoot().performMouseInput {
+                enter(Offset(150f, 16f))
+                exit(Offset(-10f, -10f))
+            }
+            waitForIdle()
+            assertEquals(listOf(true, false), events)
         }
     }
 }
