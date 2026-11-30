@@ -37,10 +37,10 @@ public sealed class PrayerCalculator
         var dhuhrUtc = solar.Transit;
         var asrUtc = solar.Afternoon(shadowMultiplier);
         var maghribUtc = solar.Sunset;
-        DateTimeOffset ishaUtc;
+        DateTimeOffset? ishaUtc;
         if (spec.IshaIntervalMinutes is int interval)
         {
-            ishaUtc = maghribUtc.AddMinutes(interval);
+            ishaUtc = maghribUtc?.AddMinutes(interval);
         }
         else
         {
@@ -48,7 +48,7 @@ public sealed class PrayerCalculator
         }
 
         if (fajrUtc is null || sunriseUtc is null || dhuhrUtc is null ||
-            asrUtc is null || maghribUtc is null || ishaUtc == default)
+            asrUtc is null || maghribUtc is null || ishaUtc is null)
         {
             throw new InvalidOperationException("Prayer times unavailable for this location");
         }
@@ -71,7 +71,7 @@ public sealed class PrayerCalculator
             Dhuhr: Adjust(dhuhrUtc.Value, ih.Dhuhr, user.Dhuhr),
             Asr: Adjust(asrUtc.Value, ih.Asr, user.Asr),
             Maghrib: Adjust(maghribUtc.Value, ih.Maghrib, user.Maghrib, dipSign: 1),
-            Isha: Adjust(ishaUtc, ih.Isha, user.Isha)
+            Isha: Adjust(ishaUtc.Value, ih.Isha, user.Isha)
         );
     }
 
