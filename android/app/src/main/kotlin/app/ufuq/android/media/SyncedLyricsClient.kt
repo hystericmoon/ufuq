@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -48,36 +49,11 @@ object SyncedLyricsClient {
 
         val result = withContext(Dispatchers.IO) {
             runCatching {
-                val urlBuilder = "https://lrclib.net/api/get".toHttpUrl().newBuilder()
-                    .addQueryParameter("track_name", title)
-                    .addQueryParameter("artist_name", artist)
-                if (album.isNotBlank()) urlBuilder.addQueryParameter("album_name", album)
-                if (durationMs > 1_000L) urlBuilder.addQueryParameter("duration", (durationMs / 1000L).toString())
-
-                val req = Request.Builder()
-                    .url(urlBuilder.build())
-                    .header("User-Agent", "Ufuq/1.0 (Android)")
-                    .get()
-                    .build()
-
-                httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        return@runCatching LyricsState.Unavailable("No synced lyrics found for this track")
-                    }
-                    val body = resp.body?.string().orEmpty()
-                    val json = JSONObject(body)
-                    val synced = json.optString("syncedLyrics", "").trim()
-                    val plain = json.optString("plainLyrics", "").trim()
-                    when {
-                        synced.isNotEmpty() -> {
-                            val parsed = parseLrc(synced)
-                            if (parsed.isNotEmpty()) LyricsState.Synced(parsed)
-                            else LyricsState.Plain(plain.lines().filter { it.isNotBlank() })
-                        }
-                        plain.isNotEmpty() -> LyricsState.Plain(plain.lines().filter { it.isNotBlank() })
-                        else -> LyricsState.Unavailable("Instrumental or lyrics unavailable")
-                    }
-                }
+                val exact = fetchExact(title, artist, album, durationMs)
+                if (exact != null) return@runCatching exact
+                val searched = fetchSearch(cleanQuery("$title $artist"))
+                if (searched != null) return@runCatching searched
+                LyricsState.Unavailable("No synced lyrics found for this track")
             }.getOrElse {
                 LyricsState.Unavailable("Could not load lyrics offline")
             }
@@ -85,6 +61,75 @@ object SyncedLyricsClient {
         cache[cacheKey] = result
         return result
     }
+
+    private fun fetchExact(
+        title: String,
+        artist: String,
+        album: String,
+        durationMs: Long,
+    ): LyricsState? {
+        val urlBuilder = "https://lrclib.net/api/get".toHttpUrl().newBuilder()
+            .addQueryParameter("track_name", title)
+            .addQueryParameter("artist_name", artist)
+        if (album.isNotBlank()) urlBuilder.addQueryParameter("album_name", album)
+        if (durationMs > 1_000L) urlBuilder.addQueryParameter("duration", (durationMs / 1000L).toString())
+
+        val req = Request.Builder()
+            .url(urlBuilder.build())
+            .header("User-Agent", "Ufuq/1.0 (Android)")
+            .get()
+            .build()
+
+        return httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            parseTrackObject(JSONObject(resp.body?.string().orEmpty()))
+        }
+    }
+
+    private fun fetchSearch(query: String): LyricsState? {
+        if (query.isBlank()) return null
+        val url = "https://lrclib.net/api/search".toHttpUrl().newBuilder()
+            .addQueryParameter("q", query)
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Ufuq/1.0 (Android)")
+            .get()
+            .build()
+
+        return httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val array = JSONArray(resp.body?.string().orEmpty())
+            var plainFallback: LyricsState? = null
+            for (i in 0 until minOf(array.length(), 8)) {
+                val parsed = parseTrackObject(array.optJSONObject(i) ?: continue)
+                if (parsed is LyricsState.Synced) return@use parsed
+                if (plainFallback == null && parsed is LyricsState.Plain) plainFallback = parsed
+            }
+            plainFallback
+        }
+    }
+
+    private fun parseTrackObject(json: JSONObject): LyricsState? {
+        val synced = json.optString("syncedLyrics", "").trim()
+        val plain = json.optString("plainLyrics", "").trim()
+        return when {
+            synced.isNotEmpty() -> {
+                val parsed = parseLrc(synced)
+                if (parsed.isNotEmpty()) LyricsState.Synced(parsed)
+                else if (plain.isNotEmpty()) LyricsState.Plain(plain.lines().filter { it.isNotBlank() })
+                else null
+            }
+            plain.isNotEmpty() -> LyricsState.Plain(plain.lines().filter { it.isNotBlank() })
+            else -> null
+        }
+    }
+
+    private fun cleanQuery(raw: String): String = raw
+        .replace(Regex("""\((official|lyric|music|audio|video|hd|4k|remaster(ed)?).*?\)""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""\[.*?]"""), "")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
 
     fun parseLrc(lrcText: String): List<SyncedLyricLine> {
         val result = mutableListOf<SyncedLyricLine>()

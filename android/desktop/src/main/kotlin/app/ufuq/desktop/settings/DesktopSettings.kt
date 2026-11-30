@@ -22,6 +22,8 @@ data class DesktopSettings(
     val betaUpdates: Boolean = false,
     /** Epoch millis of the last update check; 0 means never. */
     val lastUpdateCheck: Long = 0L,
+    /** Expand the island when hovering the collapsed pill, and collapse when the pointer leaves. */
+    val hoverToOpen: Boolean = true,
 ) {
     val location: PrayerLocation get() = Cities.byName(cityName) ?: Cities.DEFAULT
 
@@ -86,6 +88,7 @@ class SettingsStore(private val file: File) {
             setProperty("autoCheckUpdates", s.autoCheckUpdates.toString())
             setProperty("betaUpdates", s.betaUpdates.toString())
             setProperty("lastUpdateCheck", s.lastUpdateCheck.toString())
+            setProperty("hoverToOpen", s.hoverToOpen.toString())
             setProperty("claudeDirs.count", s.claudeDirs.size.toString())
             s.claudeDirs.forEachIndexed { i, d -> setProperty("claudeDirs.$i", d) }
         }
@@ -102,6 +105,7 @@ class SettingsStore(private val file: File) {
                 autoCheckUpdates = p.getProperty("autoCheckUpdates")?.toBooleanStrictOrNull() ?: d.autoCheckUpdates,
                 betaUpdates = p.getProperty("betaUpdates")?.toBooleanStrictOrNull() ?: d.betaUpdates,
                 lastUpdateCheck = p.getProperty("lastUpdateCheck")?.toLongOrNull()?.takeIf { it >= 0 } ?: d.lastUpdateCheck,
+                hoverToOpen = p.getProperty("hoverToOpen")?.toBooleanStrictOrNull() ?: d.hoverToOpen,
             )
         }
     }

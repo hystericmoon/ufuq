@@ -257,6 +257,7 @@ struct NotchRootView: View {
                 focusToken: model.focusToken,
                 earRadius: NotchGeometry.earRadius,
                 drawsBackground: false,
+                maxBodyWidth: model.maxExpandedBodyWidth,
                 isCustomizing: $model.isCustomizingWidgets,
                 onUpdateWidgetPreferences: { prefs in
                     AppSettings.widgetPreferences = prefs
@@ -305,7 +306,9 @@ struct NotchRootView: View {
             return
         }
 
-        let isBudKind: (NotchState.Kind) -> Bool = { $0 == .peek || $0 == .hud }
+        // Only `.peek` buds out via metaball goo; `.hud` is narrower than `.collapsed` on notch
+        // displays and morphs cleanly via `Jelly.morphSpring` without corner clipping.
+        let isBudKind: (NotchState.Kind) -> Bool = { $0 == .peek }
         let involvesPeek = old != kind && (isBudKind(old) || isBudKind(kind))
             && old != .expanded && kind != .expanded
         if involvesPeek, !lowPower {

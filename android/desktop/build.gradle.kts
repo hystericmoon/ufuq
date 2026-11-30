@@ -41,6 +41,7 @@ dependencies {
     implementation(libs.jna)
     implementation(libs.jna.platform)
     implementation(libs.jnativehook)
+    implementation(libs.sqlite.jdbc)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test)

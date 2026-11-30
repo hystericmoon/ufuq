@@ -42,24 +42,21 @@ public enum AntigravityParser {
             return .unavailable(reason: "Antigravity summary DB missing")
         }
 
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(summaryPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
-            if let db { sqlite3_close(db) }
-            return .unavailable(reason: "Cannot open Antigravity DB")
-        }
-        defer { sqlite3_close(db) }
-
         let sql = """
             SELECT conversation_id, status, last_modified_time
             FROM conversation_summaries
             WHERE COALESCE(killed, 0) = 0
             ORDER BY last_modified_time DESC
             """
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-            return .unavailable(reason: "Antigravity schema changed")
+        guard let opened = openAndPrepareReadOnly(path: summaryPath, sql: sql) else {
+            return .unavailable(reason: "Cannot open Antigravity DB")
         }
-        defer { sqlite3_finalize(stmt) }
+        let db = opened.db
+        let stmt = opened.stmt
+        defer {
+            sqlite3_finalize(stmt)
+            sqlite3_close(db)
+        }
 
         let cutoff5h = now.addingTimeInterval(-windowLength)
         let cutoff7d = now.addingTimeInterval(-weekLength)
@@ -155,19 +152,16 @@ public enum AntigravityParser {
     #if canImport(SQLite3)
 
     private static func readConversationTokens(at path: String) -> Int {
-        guard FileManager.default.fileExists(atPath: path) else { return 0 }
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
-            if let db { sqlite3_close(db) }
+        guard FileManager.default.fileExists(atPath: path),
+              let opened = openAndPrepareReadOnly(path: path, sql: "SELECT data FROM gen_metadata") else {
             return 0
         }
-        defer { sqlite3_close(db) }
-
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT data FROM gen_metadata", -1, &stmt, nil) == SQLITE_OK, let stmt else {
-            return 0
+        let db = opened.db
+        let stmt = opened.stmt
+        defer {
+            sqlite3_finalize(stmt)
+            sqlite3_close(db)
         }
-        defer { sqlite3_finalize(stmt) }
 
         var total = 0
         while sqlite3_step(stmt) == SQLITE_ROW {
@@ -178,6 +172,36 @@ public enum AntigravityParser {
             total = saturatingAdd(total, decodeGenMetadataTokens(data))
         }
         return total
+    }
+
+    /// Opens a SQLite database read-only and prepares `sql`. Falls back to `immutable=1` URI
+    /// when a WAL-mode database has no `-shm` file alongside it (`SQLITE_CANTOPEN` on prepare).
+    private static func openAndPrepareReadOnly(path: String, sql: String) -> (db: OpaquePointer, stmt: OpaquePointer)? {
+        var db: OpaquePointer?
+        if sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let liveDB = db {
+            sqlite3_busy_timeout(liveDB, 1500)
+            var stmt: OpaquePointer?
+            if sqlite3_prepare_v2(liveDB, sql, -1, &stmt, nil) == SQLITE_OK, let prepared = stmt {
+                return (liveDB, prepared)
+            }
+            sqlite3_close(liveDB)
+        } else if let partial = db {
+            sqlite3_close(partial)
+        }
+
+        let uri = URL(fileURLWithPath: path).absoluteString + "?immutable=1"
+        var immutableDB: OpaquePointer?
+        guard sqlite3_open_v2(uri, &immutableDB, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK,
+              let roDB = immutableDB else {
+            if let immutableDB { sqlite3_close(immutableDB) }
+            return nil
+        }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(roDB, sql, -1, &stmt, nil) == SQLITE_OK, let prepared = stmt else {
+            sqlite3_close(roDB)
+            return nil
+        }
+        return (roDB, prepared)
     }
     #endif
 

@@ -18,10 +18,10 @@ struct ScreenMetrics: Equatable {
 enum NotchGeometry {
     /// Spec sizes. On a notch screen the collapsed panel is widened so each wing keeps at least
     /// `minWingWidth` beside the camera housing (300 pt alone leaves ~56 pt per wing).
-    static let collapsedSize = CGSize(width: 300, height: 32)
+    static let collapsedSize = CGSize(width: 316, height: 32)
     static let peekSize = CGSize(width: 352, height: 92)
     static let hudSize = CGSize(width: 248, height: 54)
-    static let minWingWidth: CGFloat = 90
+    static let minWingWidth: CGFloat = 102
     /// Smallest collapsed height on a screen without a notch (also used when the menu bar is
     /// auto-hidden and reports 0).
     static let minMenuBarHeight: CGFloat = 24
@@ -66,6 +66,8 @@ enum NotchGeometry {
         trayRow: Bool = false,
         showPrayer: Bool = true,
         showAI: Bool = true,
+        compactAI: Bool = false,
+        gridColumns: Int? = nil,
         customizing: Bool = false
     ) -> CGSize {
         let notch = notchWidth(m)
@@ -83,13 +85,29 @@ enum NotchGeometry {
             let height = m.hasNotch ? max(hudSize.height, m.safeAreaTop + 26) : hudSize.height
             return CGSize(width: max(hudSize.width, notch), height: height)
         case .expanded:
-            return BentoLayout.size(
-                smallTiles: smallTiles,
-                stripHeight: stripHeight(m),
-                trayRow: trayRow,
-                showPrayer: showPrayer,
-                showAI: showAI,
-                customizing: customizing)
+            let rawSize: CGSize
+            if let gridColumns {
+                rawSize = BentoLayout.size(
+                    gridColumns: gridColumns,
+                    stripHeight: stripHeight(m),
+                    trayRow: trayRow,
+                    customizing: customizing
+                )
+            } else {
+                rawSize = BentoLayout.size(
+                    smallTiles: smallTiles,
+                    stripHeight: stripHeight(m),
+                    trayRow: trayRow,
+                    showPrayer: showPrayer,
+                    showAI: showAI,
+                    compactAI: compactAI,
+                    customizing: customizing)
+            }
+            if m.visibleFrame.width > 0 {
+                let maxWidth = max(460, m.visibleFrame.width - 2 * jellyMarginX - 16)
+                return CGSize(width: min(rawSize.width, maxWidth), height: rawSize.height)
+            }
+            return rawSize
         }
     }
 
@@ -112,11 +130,13 @@ enum NotchGeometry {
         neck: Bool = false,
         showPrayer: Bool = true,
         showAI: Bool = true,
+        compactAI: Bool = false,
+        gridColumns: Int? = nil,
         customizing: Bool = false
     ) -> CGRect {
         let frame = windowFrame(
             for: kind, metrics: m, smallTiles: smallTiles, trayRow: trayRow,
-            showPrayer: showPrayer, showAI: showAI, customizing: customizing)
+            showPrayer: showPrayer, showAI: showAI, compactAI: compactAI, gridColumns: gridColumns, customizing: customizing)
         let bottom = neck ? jellyNeckReach : jellyMarginBottom
         return CGRect(
             x: frame.minX - jellyMarginX,
@@ -134,11 +154,13 @@ enum NotchGeometry {
         trayRow: Bool = false,
         showPrayer: Bool = true,
         showAI: Bool = true,
+        compactAI: Bool = false,
+        gridColumns: Int? = nil,
         customizing: Bool = false
     ) -> CGRect {
         let size = size(
             for: kind, metrics: m, smallTiles: smallTiles, trayRow: trayRow,
-            showPrayer: showPrayer, showAI: showAI, customizing: customizing)
+            showPrayer: showPrayer, showAI: showAI, compactAI: compactAI, gridColumns: gridColumns, customizing: customizing)
         let midX = notchRect(m)?.midX ?? m.frame.midX
         return CGRect(
             x: midX - size.width / 2,

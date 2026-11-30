@@ -11,11 +11,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,13 +28,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -40,14 +44,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.pointer.pointerInput
@@ -81,19 +90,25 @@ import app.ufuq.android.R
 import app.ufuq.android.media.MediaFormat
 import app.ufuq.core.PeekEvent
 import app.ufuq.core.UsageLevel
+import kotlin.math.roundToInt
 
 /** The island is always black, like the camera it wraps, so these do not follow the theme (spec: android.* tokens). */
 object IslandColors {
     val Black = Color(0xFF000000)
-    val Track = Color(0xFF26302A)
+    val CardSurface = Color(0xFF0E1310)
+    val CardSurfaceWarning = Color(0xFF15120A)
+    val CardSurfaceCritical = Color(0xFF180C0C)
+    val Track = Color(0xFF222B26)
     val Accent = Color(0xFFA8D8B9)
     val OnAccent = Color(0xFF0F3D25)
-    val Ink = Color(0xFFE6EAE6)
-    val Ink2 = Color(0xFFA1A1A6)
+    val Ink = Color(0xFFF3F6F3)
+    val Ink2 = Color(0xFFA1A7A3)
     val Icon = Color(0xFFC9CFC9)
     val Amber = Color(0xFFFFB340)
     val Red = Color(0xFFFF6B5E)
     val Divider = Color(0xFF1C211E)
+    val ShellBorderTop = Color.White.copy(alpha = 0.14f)
+    val ShellBorderBottom = Color.White.copy(alpha = 0.05f)
 
     /** Label ink on the active track: dark green on mint, black on amber and red (each at least 4.5:1). */
     fun onTone(level: UsageLevel): Color = if (level == UsageLevel.NORMAL) OnAccent else Black
@@ -146,10 +161,9 @@ fun IslandButton(icon: IslandIcon, label: String, onClick: () -> Unit, modifier:
 }
 
 /**
- * The expanded island (owner's option C, 27 Nov): one black card, one row per module, no pages.
- * A row is a heading, a large value and a thin progress line, with its round action on the right.
- * Rows without data ([IslandPageModel.showBar] false) show their message in body text and no line.
- * TalkBack reads each row as one node (label, value, progress), then its button.
+ * The expanded island: container-free pitch-black OLED Monolith cards anchored near the camera
+ * cutout (Prayer, AI Usage, Media, Activity), horizontally swipeable with next-card peek and
+ * swipe-up dismiss. All cards remain composed in the scroll row so TalkBack navigates cleanly.
  */
 @Composable
 fun ExpandedIsland(
@@ -163,11 +177,12 @@ fun ExpandedIsland(
     val interact by rememberUpdatedState(onInteract)
     val close = stringResource(R.string.island_close)
     val dismissNow by rememberUpdatedState(onDismiss)
-    Column(
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+
+    Box(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
-            .background(IslandColors.Black)
             // A swipe up closes it; TalkBack users get the same as a custom action.
             .pointerInput(Unit) {
                 var total = 0f
@@ -176,21 +191,62 @@ fun ExpandedIsland(
                     onDragEnd = { if (total < -48.dp.toPx()) dismissNow() },
                 ) { _, drag -> total += drag }
             }
-            .semantics { customActions = listOf(CustomAccessibilityAction(close) { dismissNow(); true }) }
-            .padding(horizontal = 6.dp, vertical = 6.dp),
+            .semantics { customActions = listOf(CustomAccessibilityAction(close) { dismissNow(); true }) },
     ) {
-        pages.forEachIndexed { index, page ->
-            if (index > 0) Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp).background(IslandColors.Divider))
-            IslandRow(
-                page,
-                onAction = { interact(); onAction(it) },
-                onSeek = { interact(); onSeek(it) },
-            )
+        if (pages.size <= 1) {
+            pages.firstOrNull()?.let { single ->
+                IslandRow(
+                    single,
+                    onAction = { interact(); onAction(it) },
+                    onSeek = { interact(); onSeek(it) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        } else {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val cardSpacing = 10.dp
+                val nextCardPeek = 22.dp
+                val cardWidth = (maxWidth - nextCardPeek).coerceAtLeast(220.dp)
+                val stepPx = with(density) { (cardWidth + cardSpacing).toPx() }
+                val activeIndex by remember(pages.size, stepPx) {
+                    derivedStateOf {
+                        if (stepPx <= 0f) 0
+                        else (scrollState.value / stepPx).roundToInt().coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+                    }
+                }
+
+                // Snap gently to the nearest card once horizontal scrolling settles.
+                LaunchedEffect(scrollState.isScrollInProgress, pages.size, stepPx) {
+                    if (!scrollState.isScrollInProgress && stepPx > 0f && pages.size > 1) {
+                        val target = (activeIndex * stepPx).roundToInt().coerceIn(0, scrollState.maxValue)
+                        if (kotlin.math.abs(scrollState.value - target) > 2) {
+                            interact()
+                            scrollState.animateScrollTo(target)
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(scrollState),
+                    horizontalArrangement = Arrangement.spacedBy(cardSpacing),
+                ) {
+                    pages.forEach { page ->
+                        IslandRow(
+                            page,
+                            onAction = { interact(); onAction(it) },
+                            onSeek = { interact(); onSeek(it) },
+                            modifier = Modifier.width(cardWidth),
+                        )
+                    }
+                }
+            }
         }
     }
 }
 
-/** One module in the expanded card. */
+/** One standalone Monolith Bento card in the expanded island. */
 @Composable
 fun IslandRow(page: IslandPageModel, onAction: (ButtonAction) -> Unit, onSeek: (Float) -> Unit, modifier: Modifier = Modifier) {
     val model = page.slider
@@ -199,14 +255,37 @@ fun IslandRow(page: IslandPageModel, onAction: (ButtonAction) -> Unit, onSeek: (
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     val fraction = (dragFraction ?: model.fraction).coerceIn(0f, 1f)
     val commit by rememberUpdatedState(onSeek)
-    // A message row (no data yet) leads with its short hint and shows the message below it.
-    val heading = if (page.showBar) listOfNotNull(model.label, model.trailing).joinToString(" · ") else model.secondary
+    val toneColor = IslandColors.tone(model.level)
+    val cardBackground = when {
+        !page.showBar -> IslandColors.Black
+        model.level == UsageLevel.CRITICAL -> IslandColors.CardSurfaceCritical
+        model.level == UsageLevel.WARNING -> IslandColors.CardSurfaceWarning
+        else -> IslandColors.Black
+    }
+    val topRim = when {
+        page.showBar && model.level != UsageLevel.NORMAL -> toneColor.copy(alpha = 0.38f)
+        else -> Color.White.copy(alpha = 0.18f)
+    }
+    val bottomRim = when {
+        page.showBar && model.level != UsageLevel.NORMAL -> toneColor.copy(alpha = 0.12f)
+        else -> Color.White.copy(alpha = 0.05f)
+    }
+    val cardShape = RoundedCornerShape(26.dp)
     val dragged = dragFraction?.let { f -> seek?.let { MediaFormat.clock((f * it.durationMs).toLong()) } }
-    val value = if (page.showBar) dragged ?: model.secondary ?: "" else model.label
-    Column(modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+
+    Box(
+        modifier
+            .clip(cardShape)
+            .background(cardBackground)
+            .border(1.dp, Brush.verticalGradient(listOf(topRim, bottomRim)), cardShape)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(
-                Modifier
+                modifier = Modifier
                     .weight(1f)
                     .clearAndSetSemantics {
                         contentDescription = model.description
@@ -222,35 +301,385 @@ fun IslandRow(page: IslandPageModel, onAction: (ButtonAction) -> Unit, onSeek: (
                         }
                     },
             ) {
-                // Text keeps a fixed line count, so a long title ellipsizes; the full text is in the description.
-                heading?.let {
-                    Text(it, color = IslandColors.Ink2, fontFamily = IslandFont, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TabularNums)
-                }
-                if (page.showBar) {
-                    Text(value, color = IslandColors.Ink, fontFamily = IslandFont, fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TabularNums)
-                } else {
-                    Text(value, color = IslandColors.Ink, fontFamily = IslandFont, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                when {
+                    !page.showBar -> MessageMonolithContent(model)
+                    page.id == IslandPageId.PRAYER -> PrayerMonolithContent(model, toneColor, fraction, page.footnote)
+                    page.id == IslandPageId.AI_USAGE -> AiMonolithContent(model, toneColor, fraction, page.footnote)
+                    page.id == IslandPageId.MEDIA -> MediaMonolithContent(
+                        model = model,
+                        toneColor = toneColor,
+                        fraction = fraction,
+                        draggedClock = dragged,
+                        seek = seek,
+                        onDrag = if (seek != null) {
+                            { f, done -> if (done) { commit(f); dragFraction = null } else dragFraction = f }
+                        } else {
+                            null
+                        },
+                        onDragCancel = { dragFraction = null },
+                        footnote = page.footnote,
+                    )
+                    else -> ActivityMonolithContent(model, toneColor, fraction, page.footnote)
                 }
             }
             Spacer(Modifier.width(12.dp))
             IslandButton(page.buttonIcon, page.buttonLabel, onClick = { onAction(page.buttonAction) }, tonal = page.showBar)
         }
-        if (page.showBar) {
-            ProgressLine(
-                fraction = fraction,
-                level = model.level,
-                modifier = Modifier.padding(end = 6.dp),
-                onDrag = if (seek != null) {
-                    { f, done -> if (done) { commit(f); dragFraction = null } else dragFraction = f }
-                } else {
-                    null
-                },
-                onDragCancel = { dragFraction = null },
+    }
+}
+
+@Composable
+private fun PrayerMonolithContent(
+    model: SliderModel,
+    toneColor: Color,
+    fraction: Float,
+    footnote: String?,
+) {
+    val countdown = model.secondary ?: model.label
+    val subtitle = listOfNotNull(model.label.takeIf { it.isNotBlank() }, model.trailing?.takeIf { it.isNotBlank() })
+        .joinToString(" · ")
+    Column {
+        Text(
+            text = countdown,
+            color = IslandColors.Ink,
+            fontFamily = IslandFont,
+            fontSize = 30.sp,
+            lineHeight = 33.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = TabularNums,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = subtitle,
+            color = toneColor,
+            fontFamily = IslandFont,
+            fontSize = 12.5.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = TabularNums,
+        )
+        Spacer(Modifier.height(10.dp))
+        HorizonTrack(fraction = fraction, toneColor = toneColor)
+        footnote?.let {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = it,
+                color = IslandColors.Ink2,
+                fontFamily = IslandFont,
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TabularNums,
             )
         }
-        page.footnote?.let {
-            // Spoken as part of the row's description above.
-            Text(it, Modifier.padding(top = 2.dp).clearAndSetSemantics { }, color = IslandColors.Ink2, fontFamily = IslandFont, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, style = TabularNums)
+    }
+}
+
+@Composable
+private fun AiMonolithContent(
+    model: SliderModel,
+    toneColor: Color,
+    fraction: Float,
+    footnote: String?,
+) {
+    val headline = model.secondary ?: ""
+    Column {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = headline,
+                color = IslandColors.Ink,
+                fontFamily = IslandFont,
+                fontSize = 30.sp,
+                lineHeight = 33.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                style = TabularNums,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = model.label,
+                    color = IslandColors.Ink,
+                    fontFamily = IslandFont,
+                    fontSize = 14.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                model.trailing?.let { meta ->
+                    Text(
+                        text = meta,
+                        color = if (model.level == UsageLevel.NORMAL) IslandColors.Ink2 else toneColor,
+                        fontFamily = IslandFont,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TabularNums,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        SegmentedTelemetryBar(fraction = fraction, toneColor = toneColor)
+        footnote?.let {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = it,
+                color = IslandColors.Ink2,
+                fontFamily = IslandFont,
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TabularNums,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MediaMonolithContent(
+    model: SliderModel,
+    toneColor: Color,
+    fraction: Float,
+    draggedClock: String?,
+    seek: SeekSpec?,
+    onDrag: ((Float, Boolean) -> Unit)?,
+    onDragCancel: () -> Unit,
+    footnote: String?,
+) {
+    val elapsed = draggedClock ?: model.secondary
+    val total = model.trailing
+    val clockLine = listOfNotNull(elapsed, total).joinToString(" / ")
+    Column {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(toneColor.copy(alpha = 0.28f), IslandColors.Track),
+                        ),
+                    )
+                    .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = IslandIcons.of(IslandIcon.PLAY),
+                    contentDescription = null,
+                    tint = toneColor,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = model.label,
+                    color = IslandColors.Ink,
+                    fontFamily = IslandFont,
+                    fontSize = 15.sp,
+                    lineHeight = 19.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (clockLine.isNotBlank()) {
+                    Text(
+                        text = clockLine,
+                        color = IslandColors.Ink2,
+                        fontFamily = IslandFont,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TabularNums,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        ProgressLine(
+            fraction = fraction,
+            level = model.level,
+            showThumb = seek != null,
+            onDrag = onDrag,
+            onDragCancel = onDragCancel,
+        )
+        footnote?.let {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = it,
+                color = IslandColors.Ink2,
+                fontFamily = IslandFont,
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TabularNums,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActivityMonolithContent(
+    model: SliderModel,
+    toneColor: Color,
+    fraction: Float,
+    footnote: String?,
+) {
+    val value = model.secondary ?: model.label
+    val subtitle = if (model.secondary != null) {
+        listOfNotNull(model.label.takeIf { it.isNotBlank() }, model.trailing?.takeIf { it.isNotBlank() }).joinToString(" · ")
+    } else {
+        model.trailing ?: ""
+    }
+    Column {
+        Text(
+            text = value,
+            color = IslandColors.Ink,
+            fontFamily = IslandFont,
+            fontSize = 24.sp,
+            lineHeight = 28.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = TabularNums,
+        )
+        if (subtitle.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                color = IslandColors.Ink2,
+                fontFamily = IslandFont,
+                fontSize = 12.5.sp,
+                lineHeight = 16.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TabularNums,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        HorizonTrack(fraction = fraction, toneColor = toneColor)
+        footnote?.let {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = it,
+                color = IslandColors.Ink2,
+                fontFamily = IslandFont,
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TabularNums,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MessageMonolithContent(model: SliderModel) {
+    val heading = model.secondary ?: model.label
+    val detail = if (model.secondary != null) model.label else null
+    Column {
+        Text(
+            text = heading,
+            color = IslandColors.Ink2,
+            fontFamily = IslandFont,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (!detail.isNullOrBlank()) {
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = detail,
+                color = IslandColors.Ink,
+                fontFamily = IslandFont,
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HorizonTrack(fraction: Float, toneColor: Color) {
+    val clamped = fraction.coerceIn(0f, 1f)
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(12.dp),
+    ) {
+        val cy = size.height / 2f
+        val railHeight = 2.dp.toPx()
+        val fillHeight = 3.dp.toPx()
+        val dotRadius = 4.dp.toPx()
+        val haloRadius = 8.dp.toPx()
+        val markerX = (size.width * clamped).coerceIn(dotRadius, (size.width - dotRadius).coerceAtLeast(dotRadius))
+
+        drawRoundRect(
+            color = IslandColors.Track,
+            topLeft = Offset(0f, cy - railHeight / 2f),
+            size = Size(size.width, railHeight),
+            cornerRadius = CornerRadius(railHeight / 2f),
+        )
+        if (clamped > 0f) {
+            drawRoundRect(
+                color = toneColor,
+                topLeft = Offset(0f, cy - fillHeight / 2f),
+                size = Size(markerX, fillHeight),
+                cornerRadius = CornerRadius(fillHeight / 2f),
+            )
+        }
+        drawCircle(
+            color = toneColor.copy(alpha = 0.28f),
+            radius = haloRadius,
+            center = Offset(markerX, cy),
+        )
+        drawCircle(
+            color = toneColor,
+            radius = dotRadius,
+            center = Offset(markerX, cy),
+        )
+    }
+}
+
+@Composable
+private fun SegmentedTelemetryBar(fraction: Float, toneColor: Color, segments: Int = 14) {
+    val clamped = fraction.coerceIn(0f, 1f)
+    val filledCount = (clamped * segments).roundToInt().coerceIn(0, segments)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(segments) { index ->
+            val filled = index < filledCount
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(if (filled) 8.dp else 6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(if (filled) toneColor else IslandColors.Track),
+            )
         }
     }
 }
@@ -258,7 +687,7 @@ fun IslandRow(page: IslandPageModel, onAction: (ButtonAction) -> Unit, onSeek: (
 private val TabularNums = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
 
 /**
- * A 4 dp line: filled part in the row's tone (amber and red always come with the % in the text).
+ * A 7 dp capsule progress bar: filled part in the row's tone (amber and red always come with the % in text).
  * Draggable when [onDrag] is set; the touch strip is then 24 dp tall. Hidden from TalkBack: the
  * row's text node carries the progress and the seek action.
  */
@@ -267,14 +696,16 @@ private fun ProgressLine(
     fraction: Float,
     level: UsageLevel,
     modifier: Modifier = Modifier,
+    showThumb: Boolean = false,
     onDrag: ((Float, Boolean) -> Unit)? = null,
     onDragCancel: () -> Unit = {},
 ) {
     val drag by rememberUpdatedState(onDrag)
+    val toneColor = IslandColors.tone(level)
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .height(if (onDrag != null) 24.dp else 12.dp)
+            .height(if (onDrag != null) 24.dp else 14.dp)
             .then(
                 if (onDrag != null) {
                     Modifier
@@ -300,9 +731,36 @@ private fun ProgressLine(
             .clearAndSetSemantics { },
         contentAlignment = Alignment.CenterStart,
     ) {
-        Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(IslandColors.Track))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(7.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(IslandColors.Track),
+        )
         if (fraction > 0f) {
-            Box(Modifier.width(maxWidth * fraction).height(4.dp).clip(RoundedCornerShape(2.dp)).background(IslandColors.tone(level)))
+            Box(
+                Modifier
+                    .width(maxWidth * fraction)
+                    .height(7.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(toneColor.copy(alpha = 0.78f), toneColor),
+                        ),
+                    ),
+            )
+        }
+        if (showThumb) {
+            val thumbOffset = ((maxWidth - 11.dp) * fraction).coerceAtLeast(0.dp)
+            Box(
+                Modifier
+                    .offset(x = thumbOffset)
+                    .size(11.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .border(2.dp, toneColor, CircleShape),
+            )
         }
     }
 }
@@ -336,6 +794,7 @@ fun IslandPill(
                 .height(placement.heightDp.dp)
                 .clip(RoundedCornerShape(percent = 50))
                 .background(IslandColors.Black)
+                .border(0.8.dp, IslandColors.ShellBorderTop, RoundedCornerShape(percent = 50))
                 .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -363,6 +822,11 @@ fun IslandPeek(event: PeekEvent, onDismiss: () -> Unit, onHold: (Boolean) -> Uni
             .defaultMinSize(minHeight = 72.dp)
             .clip(RoundedCornerShape(28.dp))
             .background(IslandColors.Black)
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(listOf(IslandColors.ShellBorderTop, IslandColors.ShellBorderBottom)),
+                shape = RoundedCornerShape(28.dp),
+            )
             .pointerInput(Unit) {
                 detectTapGestures(
                     onPress = { holdNow(true); tryAwaitRelease(); holdNow(false) },

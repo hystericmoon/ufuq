@@ -73,15 +73,15 @@ import app.ufuq.android.data.ClipboardEntity
 import app.ufuq.android.data.QuickNoteEntity
 import app.ufuq.android.data.ShelfItemEntity
 import app.ufuq.android.ui.companion.CompanionSyncUiState
-import app.ufuq.android.ui.components.DroppyCapsuleButton
-import app.ufuq.android.ui.components.DroppyFilterOption
-import app.ufuq.android.ui.components.DroppyPillFilterRow
-import app.ufuq.android.ui.components.DroppySegmentedPill
-import app.ufuq.android.ui.components.DroppySwipeToDelete
+import app.ufuq.android.ui.components.UfuqCapsuleButton
+import app.ufuq.android.ui.components.UfuqFilterOption
+import app.ufuq.android.ui.components.UfuqPillFilterRow
+import app.ufuq.android.ui.components.UfuqSegmentedPill
+import app.ufuq.android.ui.components.UfuqSwipeToDelete
 import app.ufuq.android.ui.components.EmptyGlassState
 import app.ufuq.android.ui.components.GlassCard
 import app.ufuq.android.ui.components.SectionHeader
-import app.ufuq.android.ui.components.SpatialDropzone
+import app.ufuq.android.ui.components.UfuqTransferCard
 import app.ufuq.android.ui.components.formatFileSize
 import app.ufuq.android.ui.components.formatRelativeTime
 import app.ufuq.android.ui.theme.JetBrainsMonoFamily
@@ -104,7 +104,7 @@ private enum class TrayClipFilter(val label: String) {
 /**
  * Unified Spatial Tray Screen:
  * Combines Beam Shelf, Clipboard History, and Quick Notes under one sculptural
- * DroppySegmentedPill on phones and a 2-pane adaptive canvas on tablets (>= 720dp).
+ * UfuqSegmentedPill on phones and a 2-pane adaptive canvas on tablets (>= 720dp).
  */
 @Composable
 fun TrayScreen(
@@ -162,7 +162,7 @@ fun TrayScreen(
                     modifier = Modifier.weight(1f),
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    DroppySegmentedPill(
+                    UfuqSegmentedPill(
                         options = listOf("Clips", "Notes"),
                         selectedIndex = wideRightPane,
                         onSelect = { wideRightPane = it },
@@ -198,9 +198,9 @@ fun TrayScreen(
                 }
             }
         } else {
-            val traySegments = remember { listOf("Beam", "Clips", "Notes") }
+            val traySegments = remember { listOf("Send", "Clips", "Notes") }
             Column(modifier = Modifier.fillMaxSize()) {
-                DroppySegmentedPill(
+                UfuqSegmentedPill(
                     options = traySegments,
                     selectedIndex = activePaneIndex,
                     onSelect = onSelectPane,
@@ -272,7 +272,7 @@ fun TrayScreen(
                 )
             },
             confirmButton = {
-                DroppyCapsuleButton(
+                UfuqCapsuleButton(
                     label = "Stage",
                     enabled = textInput.isNotBlank(),
                     onClick = {
@@ -311,7 +311,7 @@ fun TrayScreen(
                 )
             },
             confirmButton = {
-                DroppyCapsuleButton(
+                UfuqCapsuleButton(
                     label = stringResource(R.string.action_save),
                     enabled = clipDraft.isNotBlank(),
                     onClick = {
@@ -367,7 +367,7 @@ fun TrayScreen(
                 }
             },
             confirmButton = {
-                DroppyCapsuleButton(
+                UfuqCapsuleButton(
                     label = stringResource(R.string.action_save),
                     enabled = title.isNotBlank() || body.isNotBlank(),
                     onClick = {
@@ -411,7 +411,7 @@ private fun BeamPane(
     var activeFilter by rememberSaveable { mutableStateOf(TrayShelfFilter.ALL) }
     val filterOptions = remember {
         TrayShelfFilter.entries.map {
-            DroppyFilterOption(it, it.label, "shelf_filter_${it.name.lowercase()}")
+            UfuqFilterOption(it, it.label, "shelf_filter_${it.name.lowercase()}")
         }
     }
 
@@ -448,7 +448,7 @@ private fun BeamPane(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(key = "beam_dropzone") {
-            SpatialDropzone(accentColor = ufuq.selectionBlue) {
+            UfuqTransferCard(accentColor = ufuq.selectionBlue) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -473,13 +473,13 @@ private fun BeamPane(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Spatial Beam Shelf",
+                                text = "Quick Send to Mac",
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Text(
                                 text = when (syncState) {
                                     is CompanionSyncUiState.Live -> "Staging on phone · ${syncState.hostName} live"
-                                    else -> "Drop photos, files, or share from any app"
+                                    else -> "Pick photos, files, or share from any app"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = ufuq.mutedText,
@@ -491,7 +491,7 @@ private fun BeamPane(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        DroppyCapsuleButton(
+                        UfuqCapsuleButton(
                             label = "Photos",
                             icon = Icons.Rounded.PhotoLibrary,
                             primary = true,
@@ -504,7 +504,7 @@ private fun BeamPane(
                                 .weight(1f)
                                 .testTag("beam_pick_photos_button"),
                         )
-                        DroppyCapsuleButton(
+                        UfuqCapsuleButton(
                             label = "Files",
                             icon = Icons.Rounded.AttachFile,
                             primary = false,
@@ -513,7 +513,7 @@ private fun BeamPane(
                                 .weight(1f)
                                 .testTag("beam_pick_files_button"),
                         )
-                        DroppyCapsuleButton(
+                        UfuqCapsuleButton(
                             label = null,
                             icon = Icons.Rounded.Link,
                             contentDescription = "Stage link or text",
@@ -533,7 +533,7 @@ private fun BeamPane(
                     trailingLabel = if (shelfItems.any { !it.isPinned }) "Clear Unpinned" else null,
                     onTrailingClick = onClearUnpinned,
                 )
-                DroppyPillFilterRow(
+                UfuqPillFilterRow(
                     options = filterOptions,
                     selected = activeFilter,
                     onSelect = { activeFilter = it },
@@ -545,7 +545,7 @@ private fun BeamPane(
             item(key = "shelf_empty") {
                 EmptyGlassState(
                     icon = Icons.Rounded.Upcoming,
-                    title = "Tray is Clear",
+                    title = "Desk is Clear",
                     description = "Pick photos, attach documents, or tap Share in any Android app and choose Ufuq Companion.",
                     accent = ufuq.selectionBlue,
                     actionLabel = "Stage Link or Snippet",
@@ -555,7 +555,7 @@ private fun BeamPane(
             }
         } else {
             items(filtered, key = { it.id }) { item ->
-                DroppySwipeToDelete(onDelete = { onDeleteItem(item) }) {
+                UfuqSwipeToDelete(onDelete = { onDeleteItem(item) }) {
                     TrayShelfCard(
                         item = item,
                         onTogglePin = { onTogglePin(item) },
@@ -571,7 +571,7 @@ private fun BeamPane(
                                     putExtra(Intent.EXTRA_TEXT, item.textContent ?: item.title)
                                 }
                             }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share from Ufuq Shelf"))
+                            context.startActivity(Intent.createChooser(shareIntent, "Share from Ufuq"))
                         },
                         onCopy = item.textContent?.let { text -> { onCopyText(text) } },
                         onBeam = { onBeamItem(item) },
@@ -672,7 +672,7 @@ private fun TrayShelfCard(
             IconButton(onClick = onBeam, modifier = Modifier.minimumInteractiveComponentSize()) {
                 Icon(
                     imageVector = Icons.Rounded.FileUpload,
-                    contentDescription = "Beam to Mac",
+                    contentDescription = "Send to Mac",
                     tint = ufuq.horizonCyan,
                 )
             }
@@ -719,7 +719,7 @@ private fun ClipsPane(
     var filter by rememberSaveable { mutableStateOf(TrayClipFilter.ALL) }
     val clipFilterOptions = remember {
         TrayClipFilter.entries.map {
-            DroppyFilterOption(it, it.label, "clip_filter_${it.name.lowercase()}")
+            UfuqFilterOption(it, it.label, "clip_filter_${it.name.lowercase()}")
         }
     }
 
@@ -746,7 +746,7 @@ private fun ClipsPane(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                DroppyCapsuleButton(
+                UfuqCapsuleButton(
                     label = "Capture Clipboard",
                     icon = Icons.Rounded.ContentPaste,
                     primary = true,
@@ -755,7 +755,7 @@ private fun ClipsPane(
                         .weight(1f)
                         .testTag("capture_clipboard_button"),
                 )
-                DroppyCapsuleButton(
+                UfuqCapsuleButton(
                     label = null,
                     icon = Icons.Rounded.Add,
                     contentDescription = "Add clip manually",
@@ -806,7 +806,7 @@ private fun ClipsPane(
                     trailingLabel = if (items.any { !it.isPinned }) "Clear Unpinned" else null,
                     onTrailingClick = onClearUnpinned,
                 )
-                DroppyPillFilterRow(
+                UfuqPillFilterRow(
                     options = clipFilterOptions,
                     selected = filter,
                     onSelect = { filter = it },
@@ -827,7 +827,7 @@ private fun ClipsPane(
             }
         } else {
             items(filtered, key = { it.id }) { clip ->
-                DroppySwipeToDelete(onDelete = { onDelete(clip) }) {
+                UfuqSwipeToDelete(onDelete = { onDelete(clip) }) {
                     TrayClipboardCard(
                         clip = clip,
                         onCopy = { onCopyText(clip.content) },
@@ -917,7 +917,7 @@ private fun TrayClipboardCard(
             IconButton(onClick = onBeam, modifier = Modifier.minimumInteractiveComponentSize()) {
                 Icon(
                     imageVector = Icons.Rounded.FileUpload,
-                    contentDescription = "Beam to Mac",
+                    contentDescription = "Send to Mac",
                     tint = ufuq.horizonCyan,
                 )
             }
@@ -963,7 +963,7 @@ private fun NotesPane(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(key = "notes_header") {
-            DroppyCapsuleButton(
+            UfuqCapsuleButton(
                 label = "New Quick Note",
                 icon = Icons.Rounded.EditNote,
                 primary = true,
@@ -987,7 +987,7 @@ private fun NotesPane(
             }
         } else {
             items(notes, key = { it.id }) { note ->
-                DroppySwipeToDelete(onDelete = { onDelete(note) }) {
+                UfuqSwipeToDelete(onDelete = { onDelete(note) }) {
                     GlassCard(
                         accentGlow = if (note.isPinned) ufuq.prayerAccent else null,
                         onClick = { onEditNote(note) },
@@ -1031,7 +1031,7 @@ private fun NotesPane(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.FileUpload,
-                                    contentDescription = "Beam to Mac",
+                                    contentDescription = "Send to Mac",
                                     tint = ufuq.horizonCyan,
                                 )
                             }

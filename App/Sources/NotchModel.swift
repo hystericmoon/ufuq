@@ -93,6 +93,10 @@ struct BentoContent: Equatable {
         widgetPreferences.isVisible(.ai)
     }
 
+    var isCompactAI: Bool {
+        showsAITile && widgetPreferences.compactAI
+    }
+
     var availableSmallWidgets: Set<BentoWidgetID> {
         var available = Set<BentoWidgetID>()
         if !agents.isEmpty { available.insert(.agents) }
@@ -111,8 +115,22 @@ struct BentoContent: Equatable {
         widgetPreferences.visibleSmallWidgets(from: availableSmallWidgets).compactMap { BentoTileID($0) }
     }
 
+    var availableAllWidgets: Set<BentoWidgetID> {
+        var set = availableSmallWidgets
+        set.insert(.prayer)
+        set.insert(.ai)
+        return set
+    }
+
+    var gridPlan: BentoGridPlan {
+        let items = widgetPreferences
+            .visibleWidgets(from: availableAllWidgets)
+            .map { ($0, widgetPreferences.span(for: $0)) }
+        return BentoGridPlanner.pack(items)
+    }
+
     var tileOrder: [BentoTileID] {
-        (showsPrayerTile ? [.prayer] : []) + (showsAITile ? [.ai] : []) + smallTiles
+        gridPlan.placements.compactMap { BentoTileID($0.widget) }
     }
 }
 
@@ -151,6 +169,8 @@ final class NotchModel: ObservableObject {
     @Published var stripHeight: CGFloat = 32
     /// Size of the black shape for the current state.
     @Published var shapeSize = NotchGeometry.collapsedSize
+    /// Maximum body width available on the current display for horizontal Bento scrolling.
+    @Published var maxExpandedBodyWidth: CGFloat? = nil
     /// Height of the camera housing the content must stay below; 0 on screens without a notch.
     @Published var topInset: CGFloat = 0
     /// Space between the wings: the camera housing, or a small gap on the floating pill.
@@ -171,9 +191,21 @@ final class NotchModel: ObservableObject {
     /// Tray contents, in order. Writer: File Tray.
     @Published var tray: [TrayItem] = []
     /// Custom widget order & hidden set from `AppSettings.widgetPreferences`.
-    @Published var widgetPreferences: BentoWidgetPreferences = AppSettings.widgetPreferences
+    @Published var widgetPreferences: BentoWidgetPreferences = AppSettings.widgetPreferences {
+        didSet {
+            if oldValue != widgetPreferences {
+                onWidgetPreferencesChanged(widgetPreferences)
+            }
+        }
+    }
     /// True while the user is editing widget layout inside the expanded notch.
-    @Published var isCustomizingWidgets = false
+    @Published var isCustomizingWidgets = false {
+        didSet {
+            if oldValue != isCustomizingWidgets {
+                onCustomizingChanged(isCustomizingWidgets)
+            }
+        }
+    }
 
     var content: BentoContent {
         BentoContent(snapshot: snapshot, now: now, ai: ai, battery: battery, agents: agents, actions: actions,
@@ -187,4 +219,6 @@ final class NotchModel: ObservableObject {
     var onEscape: () -> Void = {}
     var onTapCollapsed: () -> Void = {}
     var onPeekAction: (URL) -> Void = { _ in }
+    var onWidgetPreferencesChanged: (BentoWidgetPreferences) -> Void = { _ in }
+    var onCustomizingChanged: (Bool) -> Void = { _ in }
 }

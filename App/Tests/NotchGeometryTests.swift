@@ -21,8 +21,8 @@ final class NotchGeometryTests: XCTestCase {
 
     func testNotchCollapsedFrameIsCenteredAndFlushWithTop() {
         let f = NotchGeometry.windowFrame(for: .collapsed, metrics: notchScreen)
-        // 188 + 2 * 90 wing width = 368.
-        XCTAssertEqual(f, CGRect(x: 572, y: 950, width: 368, height: 32))
+        // 188 + 2 * 102 wing width = 392.
+        XCTAssertEqual(f, CGRect(x: 560, y: 950, width: 392, height: 32))
         XCTAssertEqual(f.midX, 756)
         XCTAssertEqual(f.maxY, notchScreen.frame.maxY)
     }
@@ -55,12 +55,19 @@ final class NotchGeometryTests: XCTestCase {
         XCTAssertEqual(frame.midX, 756)
         XCTAssertEqual(frame.maxY, notchScreen.frame.maxY)
         XCTAssertEqual(frame.size, CGSize(width: 952, height: 288))
+
+        // Compact AI (2x1) stacks 1 small tile below AI, eliminating an extra small column.
+        XCTAssertEqual(BentoLayout.width(smallTiles: 1, showPrayer: true, showAI: true, compactAI: true), 496)
+        XCTAssertEqual(BentoLayout.width(smallTiles: 3, showPrayer: true, showAI: true, compactAI: true), 648)
+        let compactAI = BentoWidgetPreferences(hidden: [.prayer], compactAI: true).normalized()
+        XCTAssertTrue(compactAI.compactAI)
+        XCTAssertFalse(compactAI.isVisible(.prayer))
     }
 
     func testPlainScreenIslandIsFlushWithTopOverMenuBar() {
         // Menu bar = 1080 - 1055 = 25 pt.
         let collapsed = NotchGeometry.windowFrame(for: .collapsed, metrics: plainScreen)
-        XCTAssertEqual(collapsed, CGRect(x: 810, y: 1055, width: 300, height: 25))
+        XCTAssertEqual(collapsed, CGRect(x: 802, y: 1055, width: 316, height: 25))
         XCTAssertEqual(collapsed.maxY, plainScreen.frame.maxY)
         XCTAssertEqual(collapsed.minY, plainScreen.visibleFrame.maxY)
 
@@ -78,7 +85,7 @@ final class NotchGeometryTests: XCTestCase {
             safeAreaTop: 0, auxLeftWidth: 0, auxRightWidth: 0)
         XCTAssertEqual(
             NotchGeometry.windowFrame(for: .collapsed, metrics: hidden),
-            CGRect(x: 810, y: 1056, width: 300, height: 24))
+            CGRect(x: 802, y: 1056, width: 316, height: 24))
 
         let short = ScreenMetrics(
             frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
@@ -108,7 +115,7 @@ final class NotchGeometryTests: XCTestCase {
     }
 
     func testCollapsedNeverSmallerThanSpecSize() {
-        XCTAssertGreaterThanOrEqual(NotchGeometry.size(for: .collapsed, metrics: notchScreen).width, 300)
-        XCTAssertEqual(NotchGeometry.size(for: .collapsed, metrics: plainScreen), CGSize(width: 300, height: 25))
+        XCTAssertGreaterThanOrEqual(NotchGeometry.size(for: .collapsed, metrics: notchScreen).width, 316)
+        XCTAssertEqual(NotchGeometry.size(for: .collapsed, metrics: plainScreen), CGSize(width: 316, height: 25))
     }
 }

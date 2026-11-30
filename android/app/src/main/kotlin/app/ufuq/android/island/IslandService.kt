@@ -184,7 +184,7 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
         val now = Instant.now()
         graph.peeks.tick(now)
         pill = PillMapper.from(graph.arbiter.layout(graph.registry.activities(now), now), now)
-        val progress = PrayerProgress.at(now, graph.prayer)
+        val progress = if (settings.prayerEnabled) PrayerProgress.at(now, graph.prayer) else null
         // The notification's countdown is in whole minutes: repost it when that text changes.
         val minuteKey = progress?.let { "${it.name}|${LiveUpdateContent.inWords(it.remaining)}" }
         if (minuteKey != lastMinuteKey) {
@@ -389,7 +389,7 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
         val notification: Notification = runCatching {
             val now = Instant.now()
             val zone = graph.prayer.snapshot(now)?.zone
-            val progress = PrayerProgress.at(now, graph.prayer)
+            val progress = if (graph.prayer.isEnabled) PrayerProgress.at(now, graph.prayer) else null
             if (zone != null && progress != null) LiveUpdate.build(this, LiveUpdateContent(progress, zone, ticking = true)) else null
         }.getOrNull() ?: LiveUpdate.fallback(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

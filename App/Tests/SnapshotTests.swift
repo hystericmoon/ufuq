@@ -23,11 +23,11 @@ final class SnapshotTests: XCTestCase {
             text: "ufuq · 4m", accessibilityLabel: "Claude Code, ufuq, running"))
 
     func testCollapsedNotch() throws {
-        try render(CollapsedView(layout: wings, centerGap: 188), size: CGSize(width: 368, height: 32), name: "collapsed-notch")
+        try render(CollapsedView(layout: wings, centerGap: 188), size: CGSize(width: 392, height: 32), name: "collapsed-notch")
     }
 
     func testCollapsedPill() throws {
-        try render(CollapsedView(layout: wings, centerGap: 16), size: CGSize(width: 300, height: 32), name: "collapsed-pill")
+        try render(CollapsedView(layout: wings, centerGap: 16), size: CGSize(width: 316, height: 32), name: "collapsed-pill")
     }
 
     func testPeekNormal() throws {
@@ -123,6 +123,11 @@ final class SnapshotTests: XCTestCase {
         XCTAssertEqual(paced[2].secondaryDetail, "Week 6.2M")
         XCTAssertTrue(paced[3].isBetaSource)
         XCTAssertTrue(paced[3].isUnavailable)
+
+        let bento = AIUsageRows.bentoRows(from: lines, now: now)
+        XCTAssertEqual(bento.count, 3)
+        XCTAssertFalse(bento.contains { $0.provider == .codex && $0.isUnavailable })
+        XCTAssertTrue(bento.contains { $0.provider == .codex && !$0.isUnavailable })
     }
 
     func testExpandedBentoUnavailable() throws {
@@ -158,7 +163,7 @@ final class SnapshotTests: XCTestCase {
         XCTAssertTrue(activity.isAlert)
         var layout = wings
         layout.rotating = activity
-        try render(CollapsedView(layout: layout, centerGap: 188), size: CGSize(width: 368, height: 32), name: "collapsed-agent-waiting")
+        try render(CollapsedView(layout: layout, centerGap: 188), size: CGSize(width: 392, height: 32), name: "collapsed-agent-waiting")
     }
 
     func testExpandedBentoAgents() async throws {
@@ -212,7 +217,7 @@ final class SnapshotTests: XCTestCase {
         XCTAssertEqual(activity.text, "CI running")
         var layout = wings
         layout.rotating = activity
-        try render(CollapsedView(layout: layout, centerGap: 188), size: CGSize(width: 368, height: 32), name: "collapsed-ci-running")
+        try render(CollapsedView(layout: layout, centerGap: 188), size: CGSize(width: 392, height: 32), name: "collapsed-ci-running")
     }
 
     func testCollapsedLongTitle() throws {
@@ -220,7 +225,7 @@ final class SnapshotTests: XCTestCase {
         layout.rotating = LiveActivity(
             id: "agent.long", moduleID: "agent", source: .agent,
             text: "muslimdaily · 12m", accessibilityLabel: "Claude Code, muslimdaily, running")
-        try render(CollapsedView(layout: layout, centerGap: 188), size: CGSize(width: 368, height: 32), name: "collapsed-long-title")
+        try render(CollapsedView(layout: layout, centerGap: 188), size: CGSize(width: 392, height: 32), name: "collapsed-long-title")
     }
 
     func testExpandedBentoActions() async throws {
@@ -334,21 +339,26 @@ final class SnapshotTests: XCTestCase {
 
     func testDroppyEarsAndCustomizerSnapshot() throws {
         let eared = ZStack(alignment: .top) {
-            JellyShape(width: 368, height: 32, bottomRadius: 14, earRadius: NotchGeometry.earRadius)
+            JellyShape(width: 392, height: 32, bottomRadius: 14, earRadius: NotchGeometry.earRadius)
                 .fill(Tokens.notchBg)
             CollapsedView(layout: wings, centerGap: 188)
-                .frame(width: 368, height: 32)
+                .frame(width: 392, height: 32)
         }
         try render(
             eared,
-            size: CGSize(width: 368 + 2 * NotchGeometry.jellyMarginX, height: 38),
+            size: CGSize(width: 392 + 2 * NotchGeometry.jellyMarginX, height: 38),
             name: "collapsed-notch-eared",
             backdrop: Color(hex: 0x33445A)
         )
 
-        let customizerSize = BentoLayout.size(smallTiles: 0, stripHeight: 32, customizing: true)
+        let customizerContent = BentoContent(snapshot: jakarta, now: fixedNow, ai: Self.aiRows)
+        let customizerSize = BentoLayout.size(
+            gridColumns: customizerContent.gridPlan.totalColumns,
+            stripHeight: 32,
+            customizing: true
+        )
         let customizerView = ExpandedView(
-            content: BentoContent(snapshot: jakarta, now: fixedNow, ai: Self.aiRows),
+            content: customizerContent,
             layout: wings,
             centerGap: 188,
             stripHeight: 32,
@@ -369,6 +379,131 @@ final class SnapshotTests: XCTestCase {
         )
     }
 
+    func testNowPlaying2x2AndSpanLayoutsSnapshot() throws {
+        var track = NowPlaying(
+            title: "She Appeared Without Music (Extended Version)",
+            artist: "Al-Mutawāri",
+            album: "Desert Horizons",
+            duration: 245,
+            elapsed: 92,
+            timestamp: fixedNow,
+            isPlaying: true,
+            appName: "Music",
+            source: .mediaRemoteAdapter
+        )
+        let stats = SystemStatsSnapshot(
+            cpuPercent: 18,
+            memoryUsedBytes: 11 * 1024 * 1024 * 1024,
+            memoryTotalBytes: 16 * 1024 * 1024 * 1024,
+            downloadBytesPerSec: 4_096,
+            uploadBytesPerSec: 6_144,
+            cpuHistory: [10, 14, 22, 18, 29, 36, 26, 20, 16, 21, 18]
+        )
+        let prefs2x2 = BentoWidgetPreferences(
+            order: [.prayer, .ai, .system, .battery, .nowPlaying],
+            spans: [
+                .ai: BentoWidgetSpan(cols: 2, rows: 1),
+                .system: BentoWidgetSpan(cols: 2, rows: 1),
+                .nowPlaying: BentoWidgetSpan(cols: 2, rows: 2),
+            ]
+        )
+        let npWings = WingLayout(
+            left: wings.left,
+            right: wings.right,
+            rotating: LiveActivity(
+                id: "nowPlaying",
+                moduleID: "nowPlaying",
+                source: .nowPlaying,
+                text: "\(track.title) · \(track.artist ?? "")",
+                accessibilityLabel: "Playing \(track.title)"
+            )
+        )
+        let content2x2 = BentoContent(
+            snapshot: jakarta,
+            now: fixedNow,
+            ai: Self.aiRows,
+            battery: BatteryStatus(percent: 55, isCharging: false, isPluggedIn: false),
+            nowPlaying: track,
+            systemStats: stats,
+            widgetPreferences: prefs2x2
+        )
+        let size2x2 = BentoLayout.size(gridColumns: content2x2.gridPlan.totalColumns, stripHeight: 32)
+        let view2x2 = ExpandedView(
+            content: content2x2,
+            layout: npWings,
+            centerGap: 188,
+            stripHeight: 32,
+            focusedTile: .constant(.prayer),
+            focusToken: 0,
+            surface: .solid,
+            focusable: false,
+            onUpdateWidgetPreferences: { _ in }
+        )
+        try render(view2x2, size: size2x2, name: "expanded-bento-nowplaying-2x2", backdrop: Color(hex: 0x33445A))
+
+        track.album = "Live Session"
+        let widePrefs = BentoWidgetPreferences(
+            order: [.prayer, .ai, .nowPlaying, .battery],
+            spans: [
+                .prayer: BentoWidgetSpan(cols: 3, rows: 1),
+                .ai: BentoWidgetSpan(cols: 3, rows: 1),
+                .nowPlaying: BentoWidgetSpan(cols: 3, rows: 1),
+                .battery: BentoWidgetSpan(cols: 1, rows: 2),
+            ]
+        )
+        try renderBento(
+            name: "expanded-bento-wide-spans",
+            content: BentoContent(
+                snapshot: jakarta,
+                now: fixedNow,
+                ai: Self.aiRows,
+                battery: BatteryStatus(percent: 78, isCharging: true, isPluggedIn: true),
+                nowPlaying: track,
+                widgetPreferences: widePrefs
+            )
+        )
+
+        try render(
+            VStack(alignment: .leading) {
+                WidgetsSection()
+            }
+            .padding(16),
+            size: CGSize(width: 540, height: 420),
+            name: "settings-widgets-boxy",
+            backdrop: Color(hex: 0x1C1C1F)
+        )
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ufuq-pairing-snap-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SyncKeyStore(directory: dir)
+        let pairedService = SyncService(
+            previewConnectedPhone: "Samsung SM-A556E",
+            lastSeen: fixedNow,
+            isRunning: true,
+            keyStore: store
+        )
+        try render(
+            PairingView(service: pairedService, overrideShareEnabled: true),
+            size: CGSize(width: 356, height: 380),
+            name: "pairing-paired",
+            backdrop: Color(hex: 0x1C1C1F)
+        )
+
+        let unpairedService = SyncService(
+            previewConnectedPhone: nil,
+            lastSeen: nil,
+            isRunning: false,
+            keyStore: store
+        )
+        try render(
+            PairingView(service: unpairedService, overrideShareEnabled: false),
+            size: CGSize(width: 356, height: 240),
+            name: "pairing-off",
+            backdrop: Color(hex: 0x1C1C1F)
+        )
+    }
+
     private var jakarta: PrayerSnapshot? { PrayerSnapshots.at(fixedNow, location: AppSettings.defaultLocation) }
 
     private static let aiRows = [
@@ -380,7 +515,7 @@ final class SnapshotTests: XCTestCase {
 
     /// Solid surface: ImageRenderer cannot draw glass or materials, and the layout is what is checked.
     private func renderBento(name: String, content: BentoContent) throws {
-        let size = BentoLayout.size(smallTiles: content.smallTiles.count, stripHeight: 32)
+        let size = BentoLayout.size(gridColumns: content.gridPlan.totalColumns, stripHeight: 32)
         let view = ExpandedView(
             content: content, layout: wings, centerGap: 188, stripHeight: 32,
             focusedTile: .constant(.prayer), focusToken: 0, surface: .solid, focusable: false)

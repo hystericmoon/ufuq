@@ -105,6 +105,10 @@ fun HubScreen(
     onOpenUpdates: () -> Unit,
     onDismissUpdate: () -> Unit,
     modifier: Modifier = Modifier,
+    isMacRemote: Boolean = false,
+    effectiveDndActive: Boolean = telemetry.isDndEnabled,
+    effectiveDndReady: Boolean = telemetry.hasDndPermission,
+    onOpenAdhan: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val snapshot = syncState.snapshotOrNull
@@ -127,11 +131,13 @@ fun HubScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item(key = "horizon_hero") {
-                HorizonHeroCard(
-                    prayerState = prayerState,
-                    onClick = { onNavigateTab(CompanionTab.PRAYER) },
-                )
+            if (prayerState != null) {
+                item(key = "horizon_hero") {
+                    HorizonHeroCard(
+                        prayerState = prayerState,
+                        onClick = onOpenAdhan,
+                    )
+                }
             }
 
             if (updateState.prompt && availableVersion != null) {
@@ -163,13 +169,13 @@ fun HubScreen(
                     )
                     QuickToggleCard(
                         icon = Icons.Rounded.DoNotDisturbOn,
-                        title = "Silence",
+                        title = if (isMacRemote) "Silence Mac" else "Silence",
                         status = when {
-                            !telemetry.hasDndPermission -> "Grant DND"
-                            telemetry.isDndEnabled -> "DND On"
+                            !effectiveDndReady -> if (isMacRemote) "Set Shortcut" else "Grant DND"
+                            effectiveDndActive -> "DND On"
                             else -> "Off"
                         },
-                        active = telemetry.isDndEnabled,
+                        active = effectiveDndActive,
                         activeContainer = scheme.secondaryContainer,
                         activeContent = scheme.onSecondaryContainer,
                         idleAccent = scheme.secondary,
@@ -187,7 +193,7 @@ fun HubScreen(
                 ) {
                     ActionSquircleTile(
                         icon = Icons.Rounded.FileUpload,
-                        label = "Beam",
+                        label = "Send",
                         badgeCount = shelfItems.size,
                         iconBg = scheme.primaryContainer,
                         iconTint = scheme.onPrimaryContainer,
@@ -248,7 +254,7 @@ fun HubScreen(
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            items(readings.take(6), key = { "${it.accountId}-${it.provider}-${it.kind}-${it.group.orEmpty()}" }) { reading ->
+                            items(readings, key = { "${it.accountId}-${it.provider}-${it.kind}-${it.group.orEmpty()}" }) { reading ->
                                 CompactUsageCard(
                                     reading = reading,
                                     onClick = { onNavigatePulsePane(0) },
@@ -264,7 +270,7 @@ fun HubScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         SectionHeader(
                             title = "Activity",
-                            trailingLabel = if (agents.isNotEmpty()) "Agents" else "Open Tray",
+                            trailingLabel = if (agents.isNotEmpty()) "Agents" else "Open Desk",
                             onTrailingClick = {
                                 if (agents.isNotEmpty()) onNavigatePulsePane(0) else onNavigateTrayPane(0)
                             },
@@ -313,7 +319,7 @@ fun HubScreen(
                             WorkspaceOverviewCard(
                                 icon = Icons.Rounded.AllInbox,
                                 iconTint = scheme.primary,
-                                title = "Tray & Clips",
+                                title = "Desk & Clips",
                                 subtitle = when {
                                     clipboardItems.isNotEmpty() -> "${clipboardItems.size} saved clips"
                                     else -> "Stage files & notes"
@@ -325,7 +331,7 @@ fun HubScreen(
                                 icon = Icons.Rounded.AutoAwesome,
                                 iconTint = scheme.tertiary,
                                 title = "Pulse Deck",
-                                subtitle = "Lyrics & droplets",
+                                subtitle = "Lyrics & controls",
                                 onClick = { onNavigateTab(CompanionTab.PULSE) },
                                 modifier = Modifier.weight(1f),
                             )
@@ -1119,7 +1125,7 @@ private fun CompactShelfRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = "Staged on Beam · ${formatRelativeTime(item.createdAtMillis)}",
+                text = "Staged for Mac · ${formatRelativeTime(item.createdAtMillis)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = scheme.onSurfaceVariant,
             )

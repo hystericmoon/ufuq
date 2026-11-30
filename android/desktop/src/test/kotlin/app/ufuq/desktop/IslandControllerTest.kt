@@ -133,4 +133,35 @@ class IslandControllerTest {
         // Jayapura is two hours ahead of Jakarta, so the same instant shows a different clock time.
         assertTrue(c.state.value.pill?.left != before, "pill did not change for another city")
     }
+
+    @Test fun hoverOpensAndHoverExitCollapsesWhenEnabled() {
+        val c = controller()
+        c.hoverEntered()
+        assertEquals(NotchState.Expanded, c.state.value.mode)
+        assertEquals(ExpandOrigin.HOVER, c.state.value.expandOrigin)
+        c.hoverExited()
+        assertEquals(NotchState.Collapsed, c.state.value.mode)
+        assertEquals(listOf("before"), log) // hover exit does not restore foreground focus
+    }
+
+    @Test fun hoverDoesNotOpenWhenSettingIsOff() {
+        val c = IslandController(
+            initial = DesktopSettings(hoverToOpen = false),
+            loadUsage = { _, _ -> samples },
+            clock = { now },
+        )
+        c.hoverEntered()
+        assertEquals(NotchState.Collapsed, c.state.value.mode)
+    }
+
+    @Test fun clickedOutsideCollapsesClickAndHoverWithoutStealingFocus() {
+        val c = controller()
+        c.pillClicked()
+        assertEquals(NotchState.Expanded, c.state.value.mode)
+        c.hoverExited()
+        assertEquals(NotchState.Expanded, c.state.value.mode)
+        c.clickedOutside()
+        assertEquals(NotchState.Collapsed, c.state.value.mode)
+        assertEquals(listOf("before"), log)
+    }
 }

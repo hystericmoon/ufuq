@@ -77,12 +77,177 @@ public struct SyncAgent: Codable, Equatable, Sendable, Identifiable {
     public var title: String
     public var state: SyncAgentState
     public var updatedAt: Date
+    public var projectName: String?
+    public var detail: String?
 
-    public init(id: String, title: String, state: SyncAgentState, updatedAt: Date) {
+    public init(
+        id: String,
+        title: String,
+        state: SyncAgentState,
+        updatedAt: Date,
+        projectName: String? = nil,
+        detail: String? = nil
+    ) {
         self.id = id
         self.title = title
         self.state = state
         self.updatedAt = updatedAt
+        self.projectName = projectName
+        self.detail = detail
+    }
+}
+
+/// Active Mac playback state synced to the phone.
+public struct SyncNowPlaying: Codable, Equatable, Sendable {
+    public var title: String
+    public var artist: String?
+    public var album: String?
+    public var durationSeconds: Double?
+    public var elapsedSeconds: Double?
+    public var timestamp: Date?
+    public var isPlaying: Bool
+    public var playbackRate: Double
+    public var appName: String?
+    public var artworkBase64: String?
+    public var artworkUrl: String?
+
+    public init(
+        title: String,
+        artist: String? = nil,
+        album: String? = nil,
+        durationSeconds: Double? = nil,
+        elapsedSeconds: Double? = nil,
+        timestamp: Date? = nil,
+        isPlaying: Bool,
+        playbackRate: Double = 1.0,
+        appName: String? = nil,
+        artworkBase64: String? = nil,
+        artworkUrl: String? = nil
+    ) {
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.durationSeconds = durationSeconds
+        self.elapsedSeconds = elapsedSeconds
+        self.timestamp = timestamp
+        self.isPlaying = isPlaying
+        self.playbackRate = playbackRate
+        self.appName = appName
+        self.artworkBase64 = artworkBase64
+        self.artworkUrl = artworkUrl
+    }
+}
+
+/// Live Mac focus/pomodoro timer state synced to the phone.
+public struct SyncTimerStatus: Codable, Equatable, Sendable {
+    public var mode: String
+    public var status: String
+    public var totalSeconds: Double
+    public var remainingSeconds: Double
+    public var targetDate: Date?
+    public var cycleCount: Int
+
+    public init(
+        mode: String,
+        status: String,
+        totalSeconds: Double,
+        remainingSeconds: Double,
+        targetDate: Date? = nil,
+        cycleCount: Int = 0
+    ) {
+        self.mode = mode
+        self.status = status
+        self.totalSeconds = totalSeconds
+        self.remainingSeconds = remainingSeconds
+        self.targetDate = targetDate
+        self.cycleCount = cycleCount
+    }
+}
+
+/// Live Mac audio, Focus/DND, timer, shortcuts, and media status included in `/v1/snapshot` and `/v1/command` acks.
+public struct SyncMacStatus: Codable, Equatable, Sendable {
+    public var volume: Double?
+    public var isMuted: Bool?
+    public var isDndActive: Bool?
+    public var hasDndShortcut: Bool
+    public var nowPlaying: SyncNowPlaying?
+    public var timer: SyncTimerStatus?
+    public var shortcuts: [String]?
+
+    public init(
+        volume: Double? = nil,
+        isMuted: Bool? = nil,
+        isDndActive: Bool? = nil,
+        hasDndShortcut: Bool = false,
+        nowPlaying: SyncNowPlaying? = nil,
+        timer: SyncTimerStatus? = nil,
+        shortcuts: [String]? = nil
+    ) {
+        self.volume = volume
+        self.isMuted = isMuted
+        self.isDndActive = isDndActive
+        self.hasDndShortcut = hasDndShortcut
+        self.nowPlaying = nowPlaying
+        self.timer = timer
+        self.shortcuts = shortcuts
+    }
+}
+
+public enum SyncCommandKind: String, Codable, Equatable, Sendable {
+    case setVolume
+    case toggleMute
+    case toggleDnd
+    case mediaPlayPause
+    case mediaNext
+    case mediaPrevious
+    case mediaSeek
+    case timerToggle
+    case timerReset
+    case lockScreen
+    case sleepDisplay
+    case runShortcut
+}
+
+/// `POST /v1/command`.
+public struct SyncCommand: Codable, Equatable, Sendable {
+    public var kind: SyncCommandKind
+    public var value: Double?
+    public var text: String?
+    public var createdAt: Date
+
+    public init(
+        kind: SyncCommandKind,
+        value: Double? = nil,
+        text: String? = nil,
+        createdAt: Date = Date()
+    ) {
+        self.kind = kind
+        self.value = value
+        self.text = text
+        self.createdAt = createdAt
+    }
+}
+
+/// `POST /v1/command` response.
+public struct SyncCommandAck: Codable, Equatable, Sendable {
+    public var version: Int
+    public var generatedAt: Date
+    public var ok: Bool
+    public var message: String?
+    public var mac: SyncMacStatus?
+
+    public init(
+        version: Int = SyncProtocol.version,
+        generatedAt: Date,
+        ok: Bool,
+        message: String? = nil,
+        mac: SyncMacStatus? = nil
+    ) {
+        self.version = version
+        self.generatedAt = generatedAt
+        self.ok = ok
+        self.message = message
+        self.mac = mac
     }
 }
 
@@ -92,12 +257,20 @@ public struct SyncSnapshot: Codable, Equatable, Sendable {
     public var generatedAt: Date
     public var readings: [SyncReading]
     public var agents: [SyncAgent]
+    public var mac: SyncMacStatus?
 
-    public init(version: Int = SyncProtocol.version, generatedAt: Date, readings: [SyncReading], agents: [SyncAgent]) {
+    public init(
+        version: Int = SyncProtocol.version,
+        generatedAt: Date,
+        readings: [SyncReading],
+        agents: [SyncAgent],
+        mac: SyncMacStatus? = nil
+    ) {
         self.version = version
         self.generatedAt = generatedAt
         self.readings = readings
         self.agents = agents
+        self.mac = mac
     }
 }
 

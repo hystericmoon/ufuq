@@ -38,7 +38,12 @@ class SyncMapperTest {
         val weeklyOnly = SyncFixtures.snapshot(listOf(SyncFixtures.reading("Claude Work", "claude", "weekly", 0.5), SyncFixtures.reading("X", "newprovider", "session5h", 0.99)))
         assertEquals(0.5, SyncMapper.headline(weeklyOnly)?.fraction)
         assertNull(SyncMapper.headline(SyncFixtures.snapshot(emptyList())))
-        assertNull(SyncMapper.headline(SyncFixtures.snapshot(listOf(SyncFixtures.reading("Antigravity", "antigravity", "modelGroup", 0.9, group = "G")))))
+        val agFallback = assertNotNull(
+            SyncMapper.headline(SyncFixtures.snapshot(listOf(SyncFixtures.reading("Antigravity", "antigravity", "modelGroup", 0.9, group = "G")))),
+        )
+        assertEquals("Antigravity", agFallback.label)
+        assertEquals(UsageProvider.ANTIGRAVITY, agFallback.provider)
+        assertEquals(0.9, agFallback.fraction)
     }
 
     @Test fun liveDataShowsTheUsageSliderWithAmberAtEighty() {

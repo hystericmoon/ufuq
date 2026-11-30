@@ -241,4 +241,126 @@ final class AIUpgradeTests: XCTestCase {
         XCTAssertEqual(synced[1].kind, "weekly")
         XCTAssertEqual(synced[1].fraction, 0.61, accuracy: 0.001)
     }
+
+    #if canImport(SQLite3)
+    func testAntigravityExportsSyncReadingsAndUnavailableCodexIsOmitted() async throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ufuq-ag-sync-\(UUID().uuidString)")
+        let convDir = tmp.appendingPathComponent("conversations")
+        let codexDir = tmp.appendingPathComponent("codex-sessions")
+        try FileManager.default.createDirectory(at: convDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: codexDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let now = Date()
+        let recentTs = Int64(now.addingTimeInterval(-1800).timeIntervalSince1970)
+        let summaryPath = tmp.appendingPathComponent("conversation_summaries.db").path
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(summaryPath, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE conversation_summaries (conversation_id TEXT, status TEXT, last_modified_time INTEGER, killed INTEGER);", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "INSERT INTO conversation_summaries VALUES ('c-sync', 'CASCADE_RUN_STATUS_IDLE', \(recentTs), 0);", nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+
+        // f1.f4.f1 = 4_500_000 tokens (10% of 45M 5h budget, 1.5% of 300M weekly budget)
+        var f4 = Data([0x08])
+        var v: UInt64 = 4_500_000
+        while true {
+            let b = UInt8(v & 0x7F)
+            v >>= 7
+            if v == 0 { f4.append(b); break }
+            f4.append(b | 0x80)
+        }
+        var f1 = Data([0x22, UInt8(f4.count)])
+        f1.append(f4)
+        var blob = Data([0x0a, UInt8(f1.count)])
+        blob.append(f1)
+
+        var cdb: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(convDir.appendingPathComponent("c-sync.db").path, &cdb), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(cdb, "CREATE TABLE gen_metadata (data BLOB);", nil, nil, nil), SQLITE_OK)
+        var stmt: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(cdb, "INSERT INTO gen_metadata VALUES (?);", -1, &stmt, nil), SQLITE_OK)
+        blob.withUnsafeBytes { raw in
+            _ = sqlite3_bind_blob(stmt, 1, raw.baseAddress, Int32(blob.count), nil)
+            XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+        }
+        sqlite3_finalize(stmt)
+        sqlite3_close(cdb)
+
+        let module = AIUsageModule(
+            claudeDirs: [],
+            codexSessionsDir: codexDir.path,
+            antigravityDir: tmp.path,
+            claudeEstimate: UsageEstimate(sessionBudgetTokens: 45_000_000, weeklyBudgetTokens: 300_000_000),
+            directoryExists: { $0 == tmp.path || $0 == codexDir.path }
+        )
+        try await module.refresh()
+
+        let synced = module.syncReadings(at: now)
+        let ag = synced.filter { $0.provider == .antigravity }
+        guard ag.count == 2 else {
+            return XCTFail("Expected 2 Antigravity sync readings, got \(ag.count)")
+        }
+        XCTAssertEqual(ag[0].kind, "session5h")
+        XCTAssertEqual(ag[0].fraction, 0.10, accuracy: 0.001)
+        XCTAssertTrue(ag[0].isEstimated)
+        XCTAssertEqual(ag[1].kind, "weekly")
+        XCTAssertEqual(ag[1].fraction, 0.015, accuracy: 0.001)
+        XCTAssertFalse(synced.contains { $0.provider == .codex })
+    }
+
+    func testAntigravityReadsWalDatabasesWithoutShm() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ufuq-ag-wal-\(UUID().uuidString)")
+        let convDir = tmp.appendingPathComponent("conversations")
+        try FileManager.default.createDirectory(at: convDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let now = Date()
+        let recentTs = Int64(now.addingTimeInterval(-900).timeIntervalSince1970)
+        let summaryPath = tmp.appendingPathComponent("conversation_summaries.db").path
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(summaryPath, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "PRAGMA journal_mode = WAL;", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE conversation_summaries (conversation_id TEXT, status TEXT, last_modified_time INTEGER, killed INTEGER);", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "INSERT INTO conversation_summaries VALUES ('c-wal', 'CASCADE_RUN_STATUS_IDLE', \(recentTs), 0);", nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+        try? FileManager.default.removeItem(atPath: summaryPath + "-shm")
+
+        var f4 = Data([0x08])
+        var v: UInt64 = 2400
+        while true {
+            let b = UInt8(v & 0x7F)
+            v >>= 7
+            if v == 0 { f4.append(b); break }
+            f4.append(b | 0x80)
+        }
+        var f1 = Data([0x22, UInt8(f4.count)])
+        f1.append(f4)
+        var blob = Data([0x0a, UInt8(f1.count)])
+        blob.append(f1)
+
+        let convPath = convDir.appendingPathComponent("c-wal.db").path
+        var cdb: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(convPath, &cdb), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(cdb, "PRAGMA journal_mode = WAL;", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(cdb, "CREATE TABLE gen_metadata (data BLOB);", nil, nil, nil), SQLITE_OK)
+        var stmt: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(cdb, "INSERT INTO gen_metadata VALUES (?);", -1, &stmt, nil), SQLITE_OK)
+        blob.withUnsafeBytes { raw in
+            _ = sqlite3_bind_blob(stmt, 1, raw.baseAddress, Int32(blob.count), nil)
+            XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+        }
+        sqlite3_finalize(stmt)
+        sqlite3_close(cdb)
+        try? FileManager.default.removeItem(atPath: convPath + "-shm")
+
+        let result = AntigravityParser.parse(configDir: tmp.path, now: now)
+        guard case .available(let report) = result else {
+            return XCTFail("Expected WAL database without -shm to parse via immutable URI fallback")
+        }
+        XCTAssertEqual(report.tokens, 2400)
+        XCTAssertEqual(report.weeklyTokens, 2400)
+    }
+    #endif
 }

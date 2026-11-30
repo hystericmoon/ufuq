@@ -23,11 +23,25 @@ enum AppSettings {
         UserDefaults.standard.bool(forKey: syncKey)
     }
 
+    /// Automatically beam non-sensitive Mac clipboard text to the paired phone. Default on when sync is on.
+    static let autoSyncClipboardKey = "autoSyncClipboard"
+
+    static var autoSyncClipboard: Bool {
+        UserDefaults.standard.object(forKey: autoSyncClipboardKey) as? Bool ?? true
+    }
+
     /// Show system HUDs (volume, brightness, keyboard backlight) as a notch capsule. Default on.
     static let hudKey = "systemHUDsEnabled"
 
     static var hudEnabled: Bool {
         UserDefaults.standard.object(forKey: hudKey) as? Bool ?? true
+    }
+
+    /// Intercept volume and brightness keys so the native macOS HUD stays hidden. Default off (opt-in Accessibility).
+    static let replaceMacOSHUDKey = "replaceMacOSHUDEnabled"
+
+    static var replaceMacOSHUD: Bool {
+        UserDefaults.standard.bool(forKey: replaceMacOSHUDKey)
     }
 
     /// Keep recent text copies in memory in the Clipboard tile. Default on.

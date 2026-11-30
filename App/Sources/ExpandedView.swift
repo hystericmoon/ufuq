@@ -49,6 +49,17 @@ struct EaredNotchShape: Shape {
     }
 }
 
+private struct BentoEditModeKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var bentoEditMode: Bool {
+        get { self[BentoEditModeKey.self] }
+        set { self[BentoEditModeKey.self] = newValue }
+    }
+}
+
 /// The open panel, design canvas option A: the collapsed wings stay in the top strip;
 /// below it Prayer and AI are tall tiles and the small tiles stack in columns of two.
 struct ExpandedView: View {
@@ -65,11 +76,13 @@ struct ExpandedView: View {
     var earRadius: CGFloat = 0
     /// True in standalone previews/snapshots; false inside `NotchRootView` where the unified morphing shell draws the background.
     var drawsBackground = true
+    var maxBodyWidth: CGFloat? = nil
     var isCustomizing: Binding<Bool> = .constant(false)
     var onUpdateWidgetPreferences: ((BentoWidgetPreferences) -> Void)? = nil
     var onEscape: () -> Void = {}
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @AppStorage(AppSettings.glassAmountKey) private var storedGlassAmount = UfuqGlassMix.defaultAmount
     @AppStorage(AppSettings.shapeStyleKey) private var shapeStyleRaw = UfuqShapeStyle.standard.rawValue
@@ -78,6 +91,24 @@ struct ExpandedView: View {
     @AccessibilityFocusState private var voiceOverFocus: BentoTileID?
     @ObservedObject private var tray = TrayController.shared
     @FocusState private var trayFocus: UUID?
+
+    @State private var draggedWidget: BentoWidgetID?
+    @State private var dragStartFrame: CGRect?
+    @State private var dragTranslation: CGSize = .zero
+    @State private var previewPreferences: BentoWidgetPreferences?
+    @State private var resizingWidget: BentoWidgetID?
+    @State private var resizeTargetSpan: BentoWidgetSpan?
+
+    private static let quickCycleSpans: [BentoWidgetSpan] = [
+        BentoWidgetSpan(cols: 1, rows: 1),
+        BentoWidgetSpan(cols: 2, rows: 1),
+        BentoWidgetSpan(cols: 2, rows: 2),
+        BentoWidgetSpan(cols: 3, rows: 2),
+        BentoWidgetSpan(cols: 4, rows: 2),
+        BentoWidgetSpan(cols: 1, rows: 2),
+        BentoWidgetSpan(cols: 3, rows: 1),
+        BentoWidgetSpan(cols: 4, rows: 1),
+    ]
 
     private var resolvedGlassAmount: Double {
         if UserDefaults.standard.object(forKey: AppSettings.glassAmountKey) != nil {
@@ -106,20 +137,23 @@ struct ExpandedView: View {
         VStack(spacing: 0) {
             strip
             VStack(spacing: BentoLayout.gap) {
+                tiles
+                if tray.isRowShown && !isCustomizing.wrappedValue {
+                    TrayRow(tray: tray, focus: $trayFocus, focusable: focusable, accent: resolvedAccent)
+                }
                 if isCustomizing.wrappedValue {
-                    WidgetCustomizerView(
+                    DirectEditTrayBar(
                         preferences: content.widgetPreferences,
                         accent: resolvedAccent,
                         onUpdate: { prefs in
                             onUpdateWidgetPreferences?(prefs)
                         },
-                        onDone: { isCustomizing.wrappedValue = false }
+                        onDone: {
+                            clearEditInteractionState()
+                            isCustomizing.wrappedValue = false
+                        }
                     )
-                } else {
-                    tiles
-                    if tray.isRowShown {
-                        TrayRow(tray: tray, focus: $trayFocus, focusable: focusable, accent: resolvedAccent)
-                    }
+                    .frame(maxWidth: maxBodyWidth)
                 }
             }
             .padding(BentoLayout.padding)
@@ -148,12 +182,18 @@ struct ExpandedView: View {
                 tray.wantsFocus = false
             }
         }
+        .onChange(of: isCustomizing.wrappedValue) { _, customizing in
+            if !customizing {
+                clearEditInteractionState()
+            }
+        }
         .onExitCommand { onEscape() }
     }
 
-    /// The collapsed wings, lined up with the tiles' text below them, plus an optional customize button.
+    /// The collapsed wings, lined up with the hardware notch, plus optional trailing shelf & customize buttons.
     private var strip: some View {
-        ZStack {
+        let hasTrailingAccessories = onUpdateWidgetPreferences != nil
+        return ZStack {
             if resolvedSurface == .glass && centerGap > 24 {
                 // Keep the hardware camera housing pitch black even at 100% Liquid Glass.
                 UnevenRoundedRectangle(
@@ -166,9 +206,14 @@ struct ExpandedView: View {
                 .fill(Tokens.notchBg)
                 .frame(width: centerGap, height: stripHeight)
             }
-            HStack(spacing: 4) {
-                CollapsedView(layout: layout, centerGap: centerGap)
-                if onUpdateWidgetPreferences != nil {
+            CollapsedView(
+                layout: layout,
+                centerGap: centerGap,
+                trailingAccessoryReserve: hasTrailingAccessories ? 52 : 0
+            )
+            if hasTrailingAccessories {
+                HStack(spacing: 4) {
+                    Spacer(minLength: 0)
                     Button {
                         FeedbackEngine.shared.trigger(.widgetToggle)
                         if tray.isRowShown && tray.items.isEmpty {
@@ -213,89 +258,376 @@ struct ExpandedView: View {
                     .help(isCustomizing.wrappedValue ? "Done customizing widgets" : "Customize widgets")
                     .accessibilityLabel(isCustomizing.wrappedValue ? "Done customizing widgets" : "Customize widgets")
                 }
+                .padding(.trailing, 8)
             }
-            .padding(.horizontal, 8)
         }
         .frame(height: stripHeight)
     }
 
+    private var activeEditPreferences: BentoWidgetPreferences {
+        if isCustomizing.wrappedValue, let previewPreferences {
+            return previewPreferences
+        }
+        return content.widgetPreferences.normalized()
+    }
+
+    private var activeGridPlan: BentoGridPlan {
+        let prefs = activeEditPreferences
+        let items = prefs
+            .visibleWidgets(from: content.availableAllWidgets)
+            .map { ($0, prefs.span(for: $0)) }
+        return BentoGridPlanner.pack(items)
+    }
+
     private var tiles: some View {
-        HStack(alignment: .top, spacing: BentoLayout.gap) {
-            if content.showsPrayerTile {
-                tile(.prayer, width: BentoLayout.prayerWidth, height: BentoLayout.bodyHeight) {
-                    PrayerTile(snapshot: content.snapshot, now: content.now, accent: resolvedAccent)
-                }
-            }
-            if content.showsAITile {
-                tile(.ai, width: BentoLayout.aiWidth, height: BentoLayout.bodyHeight) {
-                    AITile(rows: content.ai)
-                }
-            }
-            ForEach(Array(smallColumns.enumerated()), id: \.offset) { _, column in
-                VStack(spacing: BentoLayout.gap) {
-                    ForEach(column) { id in
-                        tile(id, width: BentoLayout.smallWidth,
-                             height: column.count == 1 ? BentoLayout.bodyHeight : BentoLayout.rowHeight) {
-                            smallTile(id)
+        let editing = isCustomizing.wrappedValue
+        let plan = activeGridPlan
+        let gridWidth = max(BentoLayout.spanWidth(plan.totalColumns), editing ? 460 : 0)
+        let shouldScrollHorizontally = maxBodyWidth.map { gridWidth > $0 } ?? false
+        let gridCanvas = ZStack(alignment: .topLeading) {
+            ForEach(plan.placements, id: \.widget) { placement in
+                if let tileID = BentoTileID(placement.widget) {
+                    let rect = frameForPlacement(placement)
+                    let isDragged = editing && draggedWidget == placement.widget
+                    let drawX = isDragged ? (dragStartFrame?.minX ?? rect.minX) + dragTranslation.width : rect.minX
+                    let drawY = isDragged ? (dragStartFrame?.minY ?? rect.minY) + dragTranslation.height : rect.minY
+                    let tileRadius = max(8, CGFloat(resolvedShapeStyle.expandedRadius) - BentoLayout.padding)
+
+                    tile(tileID, width: rect.width, height: rect.height) {
+                        gridTileView(for: placement)
+                            .environment(\.bentoEditMode, editing)
+                            .allowsHitTesting(!editing)
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: tileRadius, style: .continuous))
+                    .gesture(
+                        DragGesture(minimumDistance: 6, coordinateSpace: .named("bentoGrid"))
+                            .onChanged { value in
+                                guard editing else { return }
+                                handleTileDragChanged(widget: placement.widget, startRect: rect, translation: value.translation, plan: plan)
+                            }
+                            .onEnded { _ in
+                                guard editing else { return }
+                                commitTileDrag()
+                            },
+                        including: editing ? .all : .subviews
+                    )
+                    .overlay {
+                        if editing {
+                            editableTileChrome(
+                                placement: placement,
+                                width: rect.width,
+                                height: rect.height,
+                                tileRadius: tileRadius,
+                                isDragged: isDragged
+                            )
                         }
                     }
+                    .scaleEffect(isDragged ? 1.03 : 1)
+                    .shadow(color: Color.black.opacity(isDragged ? 0.55 : 0), radius: 14, y: 6)
+                    .zIndex(isDragged ? 100 : (resizingWidget == placement.widget ? 90 : 1))
+                    .offset(x: drawX, y: drawY)
                 }
             }
-            if !content.showsPrayerTile && !content.showsAITile && smallColumns.isEmpty {
+
+            if editing,
+               let resizingWidget,
+               let targetSpan = resizeTargetSpan,
+               let originPlacement = plan.placements.first(where: { $0.widget == resizingWidget }) {
+                let previewRect = frameForPlacement(originPlacement)
+                let previewW = BentoLayout.spanWidth(targetSpan.cols)
+                let previewH = BentoLayout.spanHeight(targetSpan.rows)
+                let tileRadius = max(8, CGFloat(resolvedShapeStyle.expandedRadius) - BentoLayout.padding)
+                RoundedRectangle(cornerRadius: tileRadius, style: .continuous)
+                    .fill(resolvedAccent.opacity(0.12))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: tileRadius, style: .continuous)
+                            .stroke(resolvedAccent, lineWidth: 2)
+                    )
+                    .overlay(alignment: .bottomTrailing) {
+                        Text(targetSpan.label)
+                            .font(.system(size: 11, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(Tokens.notchBg)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(resolvedAccent))
+                            .padding(8)
+                    }
+                    .frame(width: previewW, height: previewH)
+                    .offset(x: previewRect.minX, y: previewRect.minY)
+                    .allowsHitTesting(false)
+                    .zIndex(120)
+            }
+        }
+        .coordinateSpace(name: "bentoGrid")
+        .frame(
+            width: gridWidth,
+            height: BentoLayout.bodyHeight,
+            alignment: .topLeading
+        )
+        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84), value: plan.placements)
+
+        return Group {
+            if plan.placements.isEmpty {
                 VStack(spacing: 8) {
                     Text("All widgets hidden")
                         .font(Tokens.Typography.value)
                         .foregroundStyle(Tokens.textSecondary)
-                    if onUpdateWidgetPreferences != nil {
+                    if editing {
+                        Text("Tap + below to add widgets back to the HUD")
+                            .font(Tokens.Typography.caption)
+                            .foregroundStyle(Tokens.textSecondary)
+                    } else if onUpdateWidgetPreferences != nil {
                         Button("Customize widgets") {
                             isCustomizing.wrappedValue = true
                         }
                         .buttonStyle(.bordered)
                     }
                 }
-                .frame(width: 296, height: BentoLayout.bodyHeight)
+                .frame(width: max(gridWidth, 296), height: BentoLayout.bodyHeight)
+            } else if shouldScrollHorizontally, let maxBodyWidth {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    gridCanvas
+                }
+                .frame(width: maxBodyWidth, height: BentoLayout.bodyHeight)
+            } else {
+                gridCanvas
             }
         }
     }
 
-    private var smallColumns: [[BentoTileID]] {
-        let small = content.smallTiles
-        return stride(from: 0, to: small.count, by: BentoLayout.smallTilesPerColumn).map {
-            Array(small[$0..<min($0 + BentoLayout.smallTilesPerColumn, small.count)])
+    private func frameForPlacement(_ placement: BentoGridPlacement) -> CGRect {
+        let width = BentoLayout.spanWidth(placement.cols)
+        let height = BentoLayout.spanHeight(placement.rows)
+        let x = CGFloat(placement.col) * (BentoLayout.smallWidth + BentoLayout.gap)
+        let y = CGFloat(placement.row) * (BentoLayout.rowHeight + BentoLayout.gap)
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    private func clearEditInteractionState() {
+        draggedWidget = nil
+        dragStartFrame = nil
+        dragTranslation = .zero
+        previewPreferences = nil
+        resizingWidget = nil
+        resizeTargetSpan = nil
+    }
+
+    private func handleTileDragChanged(
+        widget: BentoWidgetID,
+        startRect: CGRect,
+        translation: CGSize,
+        plan: BentoGridPlan
+    ) {
+        if draggedWidget == nil {
+            draggedWidget = widget
+            dragStartFrame = startRect
+            previewPreferences = content.widgetPreferences.normalized()
+        }
+        dragTranslation = translation
+        guard let origin = dragStartFrame else { return }
+        let center = CGPoint(x: origin.midX + translation.width, y: origin.midY + translation.height)
+        if let hit = plan.placements.first(where: { candidate in
+            candidate.widget != widget && frameForPlacement(candidate).insetBy(dx: -2, dy: -2).contains(center)
+        }) {
+            var next = previewPreferences ?? content.widgetPreferences.normalized()
+            next.move(widget, toPositionOf: hit.widget)
+            if next != previewPreferences {
+                FeedbackEngine.shared.trigger(.widgetToggle)
+                if reduceMotion {
+                    previewPreferences = next
+                } else {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+                        previewPreferences = next
+                    }
+                }
+            }
+        }
+    }
+
+    private func commitTileDrag() {
+        if let finalPrefs = previewPreferences, finalPrefs != content.widgetPreferences.normalized() {
+            onUpdateWidgetPreferences?(finalPrefs)
+        }
+        clearEditInteractionState()
+    }
+
+    private func cycleSpan(for widget: BentoWidgetID) {
+        FeedbackEngine.shared.trigger(.widgetToggle)
+        var next = content.widgetPreferences.normalized()
+        let current = next.span(for: widget)
+        let choices = Self.quickCycleSpans
+        let nextIndex = (choices.firstIndex(of: current).map { ($0 + 1) % choices.count }) ?? 0
+        next.setSpan(widget, to: choices[nextIndex])
+        onUpdateWidgetPreferences?(next)
+    }
+
+    private func hideWidget(_ widget: BentoWidgetID) {
+        FeedbackEngine.shared.trigger(.widgetToggle)
+        var next = content.widgetPreferences.normalized()
+        if next.isVisible(widget) {
+            next.toggle(widget)
+            onUpdateWidgetPreferences?(next)
+        }
+    }
+
+    private func spanForCornerDrag(baseWidth: CGFloat, baseHeight: CGFloat, translation: CGSize) -> BentoWidgetSpan {
+        let stepX = BentoLayout.smallWidth + BentoLayout.gap
+        let stepY = BentoLayout.rowHeight + BentoLayout.gap
+        let cols = min(4, max(1, Int(((baseWidth + translation.width + BentoLayout.gap) / stepX).rounded())))
+        let rows = min(2, max(1, Int(((baseHeight + translation.height + BentoLayout.gap) / stepY).rounded())))
+        return BentoWidgetSpan(cols: cols, rows: rows)
+    }
+
+    @ViewBuilder
+    private func editableTileChrome(
+        placement: BentoGridPlacement,
+        width: CGFloat,
+        height: CGFloat,
+        tileRadius: CGFloat,
+        isDragged: Bool
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: tileRadius, style: .continuous)
+        let currentSpan = BentoWidgetSpan(cols: placement.cols, rows: placement.rows)
+        ZStack {
+            shape
+                .strokeBorder(
+                    isDragged ? resolvedAccent : resolvedAccent.opacity(0.58),
+                    style: isDragged ? StrokeStyle(lineWidth: 1.75) : StrokeStyle(lineWidth: 1.25, dash: [5, 4])
+                )
+                .allowsHitTesting(false)
+
+            VStack {
+                HStack(spacing: 4) {
+                    Spacer(minLength: 0)
+                    Button {
+                        cycleSpan(for: placement.widget)
+                    } label: {
+                        Text(currentSpan.label)
+                            .font(.system(size: 10, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(Tokens.notchBg)
+                            .padding(.horizontal, 6)
+                            .frame(height: 20)
+                            .background(Capsule().fill(resolvedAccent.opacity(0.92)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Click to cycle size, or drag bottom-right corner")
+                    .accessibilityLabel("Resize \(placement.widget.displayName), current size \(currentSpan.label)")
+
+                    Button {
+                        hideWidget(placement.widget)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Tokens.textPrimary)
+                            .frame(width: 20, height: 20)
+                            .background(Circle().fill(Color.black.opacity(0.75)))
+                            .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.75))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Hide \(placement.widget.displayName)")
+                    .accessibilityLabel("Hide \(placement.widget.displayName)")
+                }
+                Spacer(minLength: 0)
+                HStack {
+                    Spacer(minLength: 0)
+                    ResizeCornerHandle(accent: resolvedAccent)
+                        .highPriorityGesture(
+                            DragGesture(minimumDistance: 2, coordinateSpace: .named("bentoGrid"))
+                                .onChanged { value in
+                                    resizingWidget = placement.widget
+                                    resizeTargetSpan = spanForCornerDrag(
+                                        baseWidth: width,
+                                        baseHeight: height,
+                                        translation: value.translation
+                                    )
+                                }
+                                .onEnded { value in
+                                    let chosen = spanForCornerDrag(
+                                        baseWidth: width,
+                                        baseHeight: height,
+                                        translation: value.translation
+                                    )
+                                    resizingWidget = nil
+                                    resizeTargetSpan = nil
+                                    if chosen != currentSpan {
+                                        FeedbackEngine.shared.trigger(.widgetToggle)
+                                        var next = content.widgetPreferences.normalized()
+                                        next.setSpan(placement.widget, to: chosen)
+                                        onUpdateWidgetPreferences?(next)
+                                    }
+                                }
+                        )
+                        .help("Drag corner to resize \(placement.widget.displayName)")
+                        .accessibilityLabel("Drag corner to resize \(placement.widget.displayName)")
+                }
+            }
+            .padding(7)
         }
     }
 
     @ViewBuilder
-    private func smallTile(_ id: BentoTileID) -> some View {
+    private func gridTileView(for placement: BentoGridPlacement) -> some View {
+        switch placement.widget {
+        case .prayer:
+            PrayerTile(
+                snapshot: content.snapshot,
+                now: content.now,
+                accent: resolvedAccent,
+                cols: placement.cols,
+                rows: placement.rows
+            )
+        case .ai:
+            AITile(
+                rows: content.ai,
+                cols: placement.cols,
+                rowsCount: placement.rows
+            )
+        default:
+            if let tileID = BentoTileID(placement.widget) {
+                smallTile(tileID, cols: placement.cols, rows: placement.rows)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func smallTile(_ id: BentoTileID, cols: Int, rows: Int) -> some View {
         switch id {
         case .battery:
-            if let battery = content.battery { BatteryTile(status: battery) }
+            if let battery = content.battery { BatteryTile(status: battery, cols: cols, rows: rows) }
         case .agents:
-            AgentsTile(sessions: content.agents, now: content.now)
+            AgentsTile(sessions: content.agents, now: content.now, cols: cols, rows: rows)
         case .actions:
-            ActionsTile(builds: content.actions, now: content.now)
+            ActionsTile(builds: content.actions, now: content.now, cols: cols, rows: rows)
         case .meetings:
             MeetingsTile(
                 meeting: content.meeting,
                 devices: content.mediaDevices,
                 isDNDActive: content.isDNDActive,
-                now: content.now)
+                now: content.now,
+                cols: cols,
+                rows: rows)
         case .timer:
-            if let timer = content.timer { TimerTile(snapshot: timer) }
+            if let timer = content.timer { TimerTile(snapshot: timer, cols: cols, rows: rows) }
         case .transcribe:
-            TranscribeTile(isRecording: content.transcribeActive, transcript: content.transcript)
+            TranscribeTile(isRecording: content.transcribeActive, transcript: content.transcript, cols: cols, rows: rows)
         case .system:
             if let stats = content.systemStats {
                 SystemTile(
                     stats: stats,
                     stayAwakeActive: content.stayAwakeActive,
                     timerActive: content.timer != nil,
-                    transcribeActive: content.transcribeActive)
+                    transcribeActive: content.transcribeActive,
+                    cols: cols,
+                    rows: rows)
             }
         case .nowPlaying:
-            if let nowPlaying = content.nowPlaying { NowPlayingTile(track: nowPlaying, now: content.now) }
+            if let nowPlaying = content.nowPlaying {
+                NowPlayingTile(track: nowPlaying, now: content.now, cols: cols, rows: rows, accent: resolvedAccent)
+            }
         case .clipboard:
-            ClipboardTile(items: content.clipboard, accent: resolvedAccent)
+            ClipboardTile(items: content.clipboard, accent: resolvedAccent, cols: cols, rows: rows)
         case .prayer, .ai:
             EmptyView()
         }
@@ -453,8 +785,27 @@ struct PanelBody: View {
     }
 }
 
-/// In-notch Bento widget customizer: toggle primary/small tiles and reorder small widget slots live.
-private struct WidgetCustomizerView: View {
+private struct ResizeCornerHandle: View {
+    let accent: Color
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            Color.clear.frame(width: 22, height: 22)
+            Path { path in
+                path.move(to: CGPoint(x: 10, y: 18))
+                path.addLine(to: CGPoint(x: 18, y: 10))
+                path.move(to: CGPoint(x: 14, y: 18))
+                path.addLine(to: CGPoint(x: 18, y: 14))
+            }
+            .stroke(accent, style: StrokeStyle(lineWidth: 1.75, lineCap: .round))
+            .frame(width: 20, height: 20)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+/// Slim bottom tray shown under live Bento tiles in direct-on-HUD customize mode.
+private struct DirectEditTrayBar: View {
     let preferences: BentoWidgetPreferences
     let accent: Color
     let onUpdate: (BentoWidgetPreferences) -> Void
@@ -464,209 +815,106 @@ private struct WidgetCustomizerView: View {
         preferences.normalized()
     }
 
-    private var activeCount: Int {
-        BentoWidgetID.allCases.filter { normalized.isVisible($0) }.count
+    private var hiddenWidgets: [BentoWidgetID] {
+        normalized.order.filter { !normalized.isVisible($0) }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text("CUSTOMIZE NOTCH")
-                            .font(Tokens.Typography.tileLabel)
-                            .tracking(0.4)
-                            .foregroundStyle(Tokens.textSecondary)
-                        Text("\(activeCount) of \(BentoWidgetID.allCases.count) active")
-                            .font(.system(size: 10, weight: .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(accent)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(accent.opacity(0.16)))
-                    }
-                    Text("Add, remove, or reorder Bento tiles")
-                        .font(Tokens.Typography.caption)
-                        .foregroundStyle(Tokens.textMuted)
-                }
-                Spacer()
+        HStack(spacing: 8) {
+            if hiddenWidgets.isEmpty {
                 HStack(spacing: 6) {
-                    primaryChip(.prayer)
-                    primaryChip(.ai)
-                }
-                if !normalized.hidden.isEmpty {
-                    Button("Show All") {
-                        FeedbackEngine.shared.trigger(.widgetToggle)
-                        var next = normalized
-                        next.hidden.removeAll()
-                        onUpdate(next)
-                    }
-                    .buttonStyle(.plain)
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(accent)
-                    .padding(.horizontal, 10)
-                    .frame(height: 28)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(accent.opacity(0.14)))
-                    .accessibilityLabel("Show all hidden widgets")
-                }
-                Button("Reset") {
-                    FeedbackEngine.shared.trigger(.widgetToggle)
-                    onUpdate(.default)
-                }
-                .buttonStyle(.plain)
-                .font(Tokens.Typography.caption)
-                .foregroundStyle(Tokens.textSecondary)
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tokens.Fill.tile))
-                .accessibilityLabel("Reset widget layout to default")
-
-                Button("Done", action: onDone)
-                    .buttonStyle(.plain)
-                    .font(Tokens.Typography.value)
-                    .foregroundStyle(Tokens.notchBg)
-                    .padding(.horizontal, 12)
-                    .frame(height: 28)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(accent))
-                    .accessibilityLabel("Done customizing widgets")
-            }
-
-            LazyVGrid(
-                columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
-                spacing: 8
-            ) {
-                let order = normalized.smallOrder
-                ForEach(Array(order.enumerated()), id: \.element) { index, widget in
-                    smallSlotCard(widget: widget, index: index, total: order.count)
-                }
-            }
-        }
-        .frame(width: BentoLayout.customizerWidth - 2 * BentoLayout.padding, height: BentoLayout.bodyHeight, alignment: .top)
-    }
-
-    private func primaryChip(_ widget: BentoWidgetID) -> some View {
-        let visible = normalized.isVisible(widget)
-        return Button {
-            FeedbackEngine.shared.trigger(.widgetToggle)
-            var next = normalized
-            next.toggle(widget)
-            onUpdate(next)
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: visible ? "checkmark.circle.fill" : "plus.circle")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(visible ? accent : Tokens.textMuted)
-                Image(systemName: widget.symbolName)
-                    .font(.system(size: 10, weight: .semibold))
-                Text(widget.displayName)
-                    .font(Tokens.Typography.caption)
-            }
-            .foregroundStyle(visible ? Tokens.textPrimary : Tokens.textMuted)
-            .padding(.horizontal, 8)
-            .frame(height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(visible ? accent.opacity(0.20) : Tokens.Fill.tile.opacity(0.7))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(
-                        visible ? accent.opacity(0.55) : Tokens.textMuted.opacity(0.35),
-                        style: visible ? StrokeStyle(lineWidth: 1) : StrokeStyle(lineWidth: 1, dash: [3, 3])
-                    )
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(widget.displayName), \(visible ? "visible" : "hidden")")
-    }
-
-    private func smallSlotCard(widget: BentoWidgetID, index: Int, total: Int) -> some View {
-        let visible = normalized.isVisible(widget)
-        return HStack(spacing: 4) {
-            Button {
-                FeedbackEngine.shared.trigger(.widgetToggle)
-                var next = normalized
-                next.toggle(widget)
-                onUpdate(next)
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: visible ? "checkmark.circle.fill" : "plus.circle")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(visible ? accent : Tokens.textMuted)
-                    Image(systemName: widget.symbolName)
+                    Image(systemName: "hand.draw")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(visible ? Tokens.textPrimary : Tokens.textMuted)
-                        .frame(width: 14)
-                    Text(widget.displayName)
-                        .font(Tokens.Typography.value)
-                        .foregroundStyle(visible ? Tokens.textPrimary : Tokens.textMuted)
+                        .foregroundStyle(accent)
+                    Text("Drag tiles to reorder · Tap size badge or drag corner to resize")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(Tokens.textSecondary)
                         .lineLimit(1)
-                    if visible {
-                        let visibleIndex = normalized.smallOrder
-                            .filter { normalized.isVisible($0) }
-                            .firstIndex(of: widget)
-                        if let visibleIndex {
-                            Text("#\(visibleIndex + 1)")
-                                .font(.system(size: 9, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(accent)
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(accent.opacity(0.16)))
+                }
+                Spacer(minLength: 4)
+            } else {
+                Text("HIDDEN")
+                    .font(.system(size: 9, weight: .bold))
+                    .tracking(0.4)
+                    .foregroundStyle(Tokens.textMuted)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(hiddenWidgets) { widget in
+                            Button {
+                                FeedbackEngine.shared.trigger(.widgetToggle)
+                                var next = normalized
+                                next.toggle(widget)
+                                onUpdate(next)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 9, weight: .bold))
+                                    Image(systemName: widget.symbolName)
+                                        .font(.system(size: 10, weight: .semibold))
+                                    Text(widget.displayName)
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(Tokens.textPrimary)
+                                .padding(.horizontal, 8)
+                                .frame(height: 26)
+                                .background(
+                                    Capsule().fill(Tokens.Fill.tile)
+                                )
+                                .overlay(
+                                    Capsule().stroke(accent.opacity(0.36), lineWidth: 0.75)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Show \(widget.displayName)")
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                .contentShape(Rectangle())
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(widget.displayName), \(visible ? "active" : "hidden")")
 
-            Button {
-                FeedbackEngine.shared.trigger(.widgetToggle)
-                var next = normalized
-                next.moveSmall(widget, by: -1)
-                onUpdate(next)
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(index > 0 ? Tokens.textSecondary : Tokens.textMuted.opacity(0.35))
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
+            if !hiddenWidgets.isEmpty {
+                Button("Show All") {
+                    FeedbackEngine.shared.trigger(.widgetToggle)
+                    var next = normalized
+                    next.hidden.removeAll()
+                    onUpdate(next)
+                }
+                .buttonStyle(.plain)
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(accent)
+                .padding(.horizontal, 9)
+                .frame(height: 28)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(accent.opacity(0.14)))
+                .accessibilityLabel("Show all hidden widgets")
             }
-            .buttonStyle(.plain)
-            .disabled(index == 0)
-            .accessibilityLabel("Move \(widget.displayName) earlier")
 
-            Button {
+            Button("Reset") {
                 FeedbackEngine.shared.trigger(.widgetToggle)
-                var next = normalized
-                next.moveSmall(widget, by: 1)
-                onUpdate(next)
-            } label: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(index < total - 1 ? Tokens.textSecondary : Tokens.textMuted.opacity(0.35))
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
+                onUpdate(.default)
             }
             .buttonStyle(.plain)
-            .disabled(index == total - 1)
-            .accessibilityLabel("Move \(widget.displayName) later")
+            .font(Tokens.Typography.caption)
+            .foregroundStyle(Tokens.textSecondary)
+            .padding(.horizontal, 9)
+            .frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tokens.Fill.tile))
+            .accessibilityLabel("Reset widget layout to default")
+
+            Button("Done", action: onDone)
+                .buttonStyle(.plain)
+                .font(Tokens.Typography.value)
+                .foregroundStyle(Tokens.notchBg)
+                .padding(.horizontal, 12)
+                .frame(height: 28)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(accent))
+                .accessibilityLabel("Done customizing widgets")
         }
-        .padding(.horizontal, 8)
-        .frame(height: 46)
+        .padding(.horizontal, 10)
+        .frame(height: BentoLayout.editTrayHeight)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Tokens.Fill.tile)
-                .opacity(visible ? 1 : 0.52)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(
-                    visible ? accent.opacity(0.42) : Tokens.textMuted.opacity(0.28),
-                    style: visible ? StrokeStyle(lineWidth: 1) : StrokeStyle(lineWidth: 1, dash: [3, 3])
-                )
+            RoundedRectangle(cornerRadius: max(8, CGFloat(AppSettings.shapeStyle.expandedRadius) - BentoLayout.padding), style: .continuous)
+                .fill(Tokens.Fill.tile.opacity(0.72))
         )
     }
 }
@@ -675,6 +923,7 @@ private struct WidgetCustomizerView: View {
 private struct TileLabel: View {
     let title: String
     var trailing: String?
+    @Environment(\.bentoEditMode) private var isBentoEditing
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -691,6 +940,7 @@ private struct TileLabel: View {
                     .lineLimit(1)
             }
         }
+        .padding(.trailing, isBentoEditing ? 56 : 0)
         .frame(minHeight: 16)
     }
 }
@@ -701,14 +951,34 @@ struct PrayerTile: View {
     let snapshot: PrayerSnapshot?
     let now: Date
     var accent: Color = Tokens.accentPrayer
+    var cols: Int = 2
+    var rows: Int = 2
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            TileLabel(title: "Prayer", trailing: snapshot?.locationName)
+        VStack(alignment: .leading, spacing: rows == 1 ? 4 : 8) {
+            TileLabel(title: "Prayer", trailing: cols >= 2 ? snapshot?.locationName : nil)
             if let snapshot {
-                countdown(snapshot)
-                Spacer(minLength: 0)
-                times(snapshot)
+                if rows == 1 && cols == 1 {
+                    compactSquareBody(snapshot)
+                } else if rows == 1 {
+                    wideRowBody(snapshot)
+                } else if cols == 1 {
+                    tallColumnBody(snapshot)
+                } else if cols >= 3 {
+                    largeSplitBody(snapshot)
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        countdown(snapshot, size: 42)
+                        if let nextSlot = snapshot.today.first(where: { $0.prayer == snapshot.nextSlot }) {
+                            Text("Next at \(PrayerFormat.clock(nextSlot.time, in: snapshot.timeZone))")
+                                .font(Tokens.Typography.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(Tokens.textSecondary)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    timesGrid(snapshot, columns: 2, rowHeight: 23)
+                }
             } else {
                 Spacer(minLength: 0)
                 Text("Prayer times unavailable")
@@ -719,15 +989,112 @@ struct PrayerTile: View {
         }
     }
 
-    private func countdown(_ snapshot: PrayerSnapshot) -> some View {
+    /// 1×1 (inner 120 × 88)
+    private func compactSquareBody(_ snapshot: PrayerSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(snapshot.next.displayName) in")
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(accent)
+            Text(Self.countdownText(snapshot.next.remaining(from: now)))
+                .font(.system(size: 22, weight: .bold))
+                .monospacedDigit()
+                .foregroundStyle(Tokens.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Spacer(minLength: 0)
+            if let nextSlot = snapshot.today.first(where: { $0.prayer == snapshot.nextSlot }) {
+                timeCell(nextSlot, snapshot: snapshot)
+            }
+        }
+    }
+
+    /// 2×1, 3×1, 4×1 (inner 272..576 × 88)
+    private func wideRowBody(_ snapshot: PrayerSnapshot) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("\(snapshot.next.displayName) in")
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(accent)
+                Text(Self.countdownText(snapshot.next.remaining(from: now)))
+                    .font(.system(size: cols >= 3 ? 28 : 24, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Tokens.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(snapshot.next.displayName) in \(PrayerFormat.spoken(snapshot.next.remaining(from: now))), \(snapshot.locationName)")
+
+            Spacer(minLength: 4)
+
+            if cols >= 3 {
+                timesGrid(snapshot, columns: 3)
+                    .frame(maxWidth: cols >= 4 ? 380 : 296)
+            } else {
+                let slots = upcomingSlots(snapshot, limit: 2)
+                VStack(alignment: .trailing, spacing: 3) {
+                    ForEach(slots, id: \.prayer) { slot in
+                        timeCell(slot, snapshot: snapshot)
+                            .frame(maxWidth: 124)
+                    }
+                }
+            }
+        }
+    }
+
+    /// 1×2 (inner 120 × 208)
+    private func tallColumnBody(_ snapshot: PrayerSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            countdown(snapshot, size: 28)
+            if let nextSlot = snapshot.today.first(where: { $0.prayer == snapshot.nextSlot }) {
+                Text("Next \(PrayerFormat.clock(nextSlot.time, in: snapshot.timeZone))")
+                    .font(Tokens.Typography.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(Tokens.textSecondary)
+            }
+            Spacer(minLength: 0)
+            timesGrid(snapshot, columns: 1, rowHeight: 19)
+        }
+    }
+
+    /// 3×2, 4×2 (inner 424..576 × 208)
+    private func largeSplitBody(_ snapshot: PrayerSnapshot) -> some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                countdown(snapshot, size: 44)
+                if let nextSlot = snapshot.today.first(where: { $0.prayer == snapshot.nextSlot }) {
+                    Text("Next at \(PrayerFormat.clock(nextSlot.time, in: snapshot.timeZone))")
+                        .font(Tokens.Typography.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(Tokens.textSecondary)
+                }
+            }
+            .frame(minWidth: 150, alignment: .leading)
+            Spacer(minLength: 4)
+            timesGrid(snapshot, columns: cols >= 4 ? 3 : 2, rowHeight: 26)
+                .frame(maxWidth: cols >= 4 ? 360 : 250)
+        }
+        .frame(maxHeight: .infinity, alignment: .center)
+    }
+
+    private func upcomingSlots(_ snapshot: PrayerSnapshot, limit: Int) -> [SlotTime] {
+        guard let nextIndex = snapshot.today.firstIndex(where: { $0.prayer == snapshot.nextSlot }) else {
+            return Array(snapshot.today.prefix(limit))
+        }
+        return (0..<min(limit, snapshot.today.count)).map { offset in
+            snapshot.today[(nextIndex + offset) % snapshot.today.count]
+        }
+    }
+
+    private func countdown(_ snapshot: PrayerSnapshot, size: CGFloat) -> some View {
         let next = snapshot.next
         let remaining = next.remaining(from: now)
         return VStack(alignment: .leading, spacing: 0) {
             Text("\(next.displayName) in")
-                .font(Tokens.Typography.collapsed)
+                .font(size >= 36 ? Tokens.Typography.collapsed : Tokens.Typography.caption)
                 .foregroundStyle(accent)
             Text(Self.countdownText(remaining))
-                .font(Tokens.Typography.countdown)
+                .font(.system(size: size, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(Tokens.textPrimary)
                 .lineLimit(1)
@@ -737,16 +1104,15 @@ struct PrayerTile: View {
         .accessibilityLabel("\(next.displayName) in \(PrayerFormat.spoken(remaining)), \(snapshot.locationName)")
     }
 
-    /// Two columns, three rows: Subuh Terbit / Dzuhur Ashar / Maghrib Isya.
-    private func times(_ snapshot: PrayerSnapshot) -> some View {
-        let pairs = stride(from: 0, to: snapshot.today.count, by: 2).map {
-            Array(snapshot.today[$0..<min($0 + 2, snapshot.today.count)])
+    private func timesGrid(_ snapshot: PrayerSnapshot, columns: Int, rowHeight: CGFloat = 20) -> some View {
+        let chunks = stride(from: 0, to: snapshot.today.count, by: columns).map {
+            Array(snapshot.today[$0..<min($0 + columns, snapshot.today.count)])
         }
-        return Grid(horizontalSpacing: 4, verticalSpacing: 4) {
-            ForEach(Array(pairs.enumerated()), id: \.offset) { _, pair in
+        return Grid(horizontalSpacing: 4, verticalSpacing: columns == 1 ? 2 : 4) {
+            ForEach(Array(chunks.enumerated()), id: \.offset) { _, row in
                 GridRow {
-                    ForEach(pair, id: \.prayer) { slot in
-                        timeCell(slot, snapshot: snapshot)
+                    ForEach(row, id: \.prayer) { slot in
+                        timeCell(slot, snapshot: snapshot, height: rowHeight)
                     }
                 }
             }
@@ -755,7 +1121,7 @@ struct PrayerTile: View {
         .accessibilityLabel("Today")
     }
 
-    private func timeCell(_ slot: SlotTime, snapshot: PrayerSnapshot) -> some View {
+    private func timeCell(_ slot: SlotTime, snapshot: PrayerSnapshot, height: CGFloat = 20) -> some View {
         let isNext = snapshot.nextSlot == slot.prayer
         let name = slot.prayer == .dzuhur && snapshot.date.isFriday ? "Jumat" : slot.prayer.displayName
         let time = PrayerFormat.clock(slot.time, in: snapshot.timeZone)
@@ -771,10 +1137,10 @@ struct PrayerTile: View {
                 .monospacedDigit()
                 .foregroundStyle(Tokens.textPrimary)
                 .lineLimit(1)
-                .fixedSize() // a time must never truncate ("17:…"); the 94 pt cell fits name + time
+                .fixedSize() // a time must never truncate ("17:…")
         }
         .padding(.horizontal, 4)
-        .frame(maxWidth: .infinity, minHeight: 20, maxHeight: 20)
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
         .background(
             RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .fill(isNext ? accent.opacity(0.18) : Color.clear))
@@ -797,37 +1163,230 @@ struct PrayerTile: View {
 
 struct AITile: View {
     let rows: [AIUsageRow]
+    var cols: Int = 2
+    var rowsCount: Int = 2
+
+    private var isCompact: Bool { rowsCount == 1 }
+    private var visibleRows: [AIUsageRow] {
+        rows.filter { !($0.provider == .codex && $0.isUnavailable) }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            TileLabel(title: "AI usage")
-            if rows.isEmpty {
+        let shownRows = visibleRows
+        let trailing = (isCompact && cols <= 2 && shownRows.count > 2) ? "+\(shownRows.count - 2) more" : nil
+        VStack(alignment: .leading, spacing: isCompact ? 5 : 8) {
+            TileLabel(title: "AI usage", trailing: trailing)
+            if shownRows.isEmpty {
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("No usage yet")
                         .font(Tokens.Typography.collapsed)
                         .foregroundStyle(Tokens.textPrimary)
-                    Text("Claude, Codex and Antigravity limits show here.")
-                        .font(Tokens.Typography.caption)
-                        .foregroundStyle(Tokens.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if !isCompact && cols >= 2 {
+                        Text("Claude, Codex and Antigravity limits show here.")
+                            .font(Tokens.Typography.caption)
+                            .foregroundStyle(Tokens.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .accessibilityElement(children: .combine)
                 Spacer(minLength: 0)
-            } else {
-                VStack(alignment: .leading, spacing: rows.contains(where: { $0.secondaryDetail != nil }) ? 6 : 8) {
-                    ForEach(rows.prefix(4)) { row in
-                        AIRowView(row: row)
+            } else if isCompact && cols == 1 {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(shownRows.prefix(2)) { row in
+                        AIRowView(row: row, compact: true)
                     }
                 }
                 Spacer(minLength: 0)
+            } else if isCompact && cols == 2 {
+                if shownRows.count >= 2 {
+                    HStack(spacing: 8) {
+                        ForEach(shownRows.prefix(2)) { row in
+                            AIMiniCardView(row: row)
+                        }
+                    }
+                    .frame(maxHeight: .infinity)
+                } else {
+                    ForEach(shownRows.prefix(1)) { row in
+                        AIRowView(row: row, cardSurface: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+            } else if isCompact && cols >= 3 {
+                if shownRows.count <= cols {
+                    HStack(spacing: 8) {
+                        ForEach(shownRows.prefix(cols)) { row in
+                            AIMiniCardView(row: row)
+                        }
+                    }
+                    .frame(maxHeight: .infinity)
+                } else {
+                    LazyVGrid(
+                        columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                        spacing: 4
+                    ) {
+                        ForEach(shownRows.prefix(4)) { row in
+                            AIRowView(row: row, compact: true, cardSurface: false)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+            } else if !isCompact && cols >= 3 {
+                let fillCard = shownRows.count <= 2
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                    spacing: 8
+                ) {
+                    ForEach(shownRows.prefix(4)) { row in
+                        AIRowView(row: row, ringDiameter: 36, cardSurface: true, fillHeight: fillCard)
+                    }
+                }
+                .frame(maxHeight: fillCard ? .infinity : nil, alignment: .top)
+                if !fillCard {
+                    Spacer(minLength: 0)
+                }
+            } else if !isCompact && cols == 1 {
+                let fillCard = shownRows.count <= 2
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(shownRows.prefix(3)) { row in
+                        AIRowView(
+                            row: row,
+                            compact: false,
+                            ringDiameter: 26,
+                            cardSurface: true,
+                            fillHeight: fillCard,
+                            showBetaBadge: false
+                        )
+                    }
+                }
+                .frame(maxHeight: fillCard ? .infinity : nil, alignment: .top)
+                if !fillCard {
+                    Spacer(minLength: 0)
+                }
+            } else {
+                let useCards = shownRows.count <= 3
+                let fillCard = useCards && shownRows.count <= 2
+                VStack(alignment: .leading, spacing: useCards ? 8 : 6) {
+                    ForEach(shownRows.prefix(4)) { row in
+                        AIRowView(row: row, compact: false, ringDiameter: useCards ? 34 : 28, cardSurface: useCards, fillHeight: fillCard)
+                    }
+                }
+                .frame(maxHeight: fillCard ? .infinity : nil, alignment: .top)
+                if !fillCard {
+                    Spacer(minLength: 0)
+                }
             }
         }
     }
 }
 
+private struct AIMiniCardView: View {
+    let row: AIUsageRow
+
+    private var percent: Int { Int((min(max(row.fraction, 0), 1) * 100).rounded(.down)) }
+    private var isTokenRow: Bool { row.tokens != nil }
+    private var showsArc: Bool { !isTokenRow && !row.isUnavailable }
+    private var level: UsageLevel { showsArc ? UsageThresholds.default.level(for: row.fraction) : .normal }
+
+    private var ringText: String {
+        if let tokens = row.tokens { return TokenFormat.compact(tokens) }
+        return row.isUnavailable ? "—" : "\(percent)"
+    }
+
+    private var ringColor: Color {
+        switch level {
+        case .critical: return Tokens.stateCritical
+        case .warning: return Tokens.stateWarning
+        default:
+            switch row.provider {
+            case .claude: return Tokens.providerClaude
+            case .codex: return Tokens.providerCodex
+            case .antigravity: return Tokens.providerAntigravity
+            }
+        }
+    }
+
+    private var summaryLine: String {
+        if row.isUnavailable { return row.detail }
+        let shortPrimary = row.detail
+            .replacingOccurrences(of: "5-hour ", with: "5h ")
+            .replacingOccurrences(of: "5h local tokens", with: "5h local")
+            .replacingOccurrences(of: " est.", with: "")
+        if let secondary = row.secondaryDetail, !secondary.isEmpty {
+            let shortSec = secondary
+                .replacingOccurrences(of: "Week ", with: "Wk ")
+                .replacingOccurrences(of: " est.", with: "")
+            return "\(shortPrimary) · \(shortSec)"
+        }
+        return shortPrimary
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 7) {
+                ZStack {
+                    Circle().stroke(Tokens.Fill.track, lineWidth: 2.8)
+                    if showsArc {
+                        Circle()
+                            .trim(from: 0, to: min(max(row.fraction, 0), 1))
+                            .stroke(ringColor, style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }
+                    Text(ringText)
+                        .font(.system(size: 8.5, weight: .bold))
+                        .monospacedDigit()
+                        .minimumScaleFactor(0.6)
+                        .lineLimit(1)
+                        .foregroundStyle(row.isUnavailable ? Tokens.textMuted : Tokens.textPrimary)
+                        .padding(.horizontal, 2)
+                }
+                .frame(width: 26, height: 26)
+
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(row.name)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Tokens.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                    if row.isBetaSource {
+                        Text("Beta source")
+                            .font(.system(size: 9))
+                            .foregroundStyle(Tokens.textMuted)
+                            .lineLimit(1)
+                    } else if level >= .warning {
+                        Text(level == .critical ? "Near limit" : "High usage")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(ringColor)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            Spacer(minLength: 0)
+            Text(summaryLine)
+                .font(.system(size: 10.5))
+                .monospacedDigit()
+                .foregroundStyle(level >= .warning ? ringColor : (row.isUnavailable ? Tokens.textMuted : Tokens.textSecondary))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.045)))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(row.name + (row.isBetaSource ? ", beta source" : ""))
+        .accessibilityValue(row.accessibilityValue.isEmpty ? "\(percent) percent. \(row.detail)" : row.accessibilityValue)
+    }
+}
+
 private struct AIRowView: View {
     let row: AIUsageRow
+    var compact: Bool = false
+    var ringDiameter: CGFloat = 32
+    var cardSurface: Bool = false
+    var fillHeight: Bool = false
+    var showBetaBadge: Bool = true
 
     private var percent: Int { Int((min(max(row.fraction, 0), 1) * 100).rounded(.down)) }
     /// Token and unavailable rows never use the amber or red levels.
@@ -860,32 +1419,34 @@ private struct AIRowView: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
+        let effectiveRing: CGFloat = compact ? 24 : ringDiameter
+        let stroke: CGFloat = compact ? 2.8 : 3.5
+        HStack(spacing: compact ? 6 : 8) {
             ZStack {
-                Circle().stroke(Tokens.Fill.track, lineWidth: 3.5)
+                Circle().stroke(Tokens.Fill.track, lineWidth: stroke)
                 if showsArc {
                     Circle()
                         .trim(from: 0, to: min(max(row.fraction, 0), 1))
-                        .stroke(ringColor, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                        .stroke(ringColor, style: StrokeStyle(lineWidth: stroke, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                 }
                 Text(ringText)
-                    .font(Tokens.Typography.ring)
+                    .font(compact ? .system(size: 8.5, weight: .semibold) : Tokens.Typography.ring)
                     .monospacedDigit()
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
                     .foregroundStyle(row.isUnavailable ? Tokens.textMuted : Tokens.textPrimary)
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, 3)
             }
-            .frame(width: 32, height: 32)
+            .frame(width: effectiveRing, height: effectiveRing)
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 4) {
                     Text(row.name)
-                        .font(Tokens.Typography.collapsed)
+                        .font(compact ? Tokens.Typography.value : Tokens.Typography.collapsed)
                         .foregroundStyle(Tokens.textPrimary)
                         .lineLimit(1)
-                    if row.isBetaSource {
+                    if row.isBetaSource && !compact && showBetaBadge {
                         Text("Beta source")
                             .font(Tokens.Typography.caption)
                             .foregroundStyle(Tokens.textSecondary)
@@ -899,7 +1460,7 @@ private struct AIRowView: View {
                     .monospacedDigit()
                     .foregroundStyle(level >= .warning ? ringColor : (row.isUnavailable ? Tokens.textMuted : Tokens.textSecondary))
                     .lineLimit(1)
-                if let secondary = row.secondaryDetail, !secondary.isEmpty {
+                if !compact, let secondary = row.secondaryDetail, !secondary.isEmpty {
                     Text(secondary)
                         .font(Tokens.Typography.caption)
                         .monospacedDigit()
@@ -909,7 +1470,19 @@ private struct AIRowView: View {
             }
             Spacer(minLength: 0)
         }
-        .frame(minHeight: 36)
+        .padding(cardSurface ? 8 : 0)
+        .frame(
+            minHeight: compact ? 28 : (cardSurface ? 56 : 36),
+            maxHeight: fillHeight ? .infinity : nil,
+            alignment: .center
+        )
+        .background(
+            Group {
+                if cardSurface {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.04))
+                }
+            }
+        )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.name + (row.isBetaSource ? ", beta source" : ""))
         .accessibilityValue(accessibilityValueText)
@@ -920,8 +1493,33 @@ private struct AIRowView: View {
 
 struct BatteryTile: View {
     let status: BatteryStatus
+    var cols: Int = 1
+    var rows: Int = 1
+
+    private var fillColor: Color {
+        if status.percent <= 10 && !status.isPluggedIn { return Tokens.stateCritical }
+        if status.isCharging { return Tokens.accent }
+        return Tokens.textPrimary
+    }
 
     var body: some View {
+        Group {
+            if rows >= 2 && cols >= 2 {
+                largeBody
+            } else if rows >= 2 {
+                tallColumnBody
+            } else if cols >= 2 {
+                wideRowBody
+            } else {
+                compactBody
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Battery")
+        .accessibilityValue("\(status.percent) percent, \(status.stateText)")
+    }
+
+    private var compactBody: some View {
         VStack(alignment: .leading, spacing: 8) {
             TileLabel(title: "Battery")
             Spacer(minLength: 0)
@@ -929,22 +1527,114 @@ struct BatteryTile: View {
                 .font(Tokens.Typography.title)
                 .monospacedDigit()
                 .foregroundStyle(Tokens.textPrimary)
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Tokens.Fill.track)
-                    Capsule()
-                        .fill(status.percent <= 10 && !status.isPluggedIn ? Tokens.stateCritical : Tokens.textPrimary)
-                        .frame(width: proxy.size.width * CGFloat(status.percent) / 100)
-                }
-            }
-            .frame(height: 4)
+            progressBar(height: 4)
             Text(status.stateText)
                 .font(Tokens.Typography.caption)
                 .foregroundStyle(Tokens.textSecondary)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Battery")
-        .accessibilityValue("\(status.percent) percent, \(status.stateText)")
+    }
+
+    private var wideRowBody: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TileLabel(title: "Battery", trailing: status.stateText)
+            Spacer(minLength: 0)
+            HStack(alignment: .center, spacing: 14) {
+                Text("\(status.percent)%")
+                    .font(.system(size: 30, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Tokens.textPrimary)
+                    .fixedSize()
+                VStack(alignment: .leading, spacing: 4) {
+                    progressBar(height: 6)
+                    HStack(spacing: 4) {
+                        Image(systemName: status.isCharging ? "bolt.fill" : (status.isPluggedIn ? "powerplug.fill" : "battery.75"))
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(fillColor)
+                        Text(status.isPluggedIn ? "Power Adapter" : "Internal Battery")
+                            .font(Tokens.Typography.caption)
+                            .foregroundStyle(Tokens.textSecondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private var tallColumnBody: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TileLabel(title: "Battery")
+            Spacer(minLength: 0)
+            HStack {
+                Spacer(minLength: 0)
+                ringGauge(diameter: 76, labelFont: .system(size: 18, weight: .bold))
+                Spacer(minLength: 0)
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 4) {
+                Image(systemName: status.isCharging ? "bolt.fill" : "battery.75")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(fillColor)
+                Text(status.stateText)
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(Tokens.textSecondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+    }
+
+    private var largeBody: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TileLabel(title: "Battery", trailing: status.isPluggedIn ? "AC Power" : "Internal")
+            Spacer(minLength: 0)
+            HStack(alignment: .center, spacing: 16) {
+                ringGauge(diameter: 80, labelFont: .system(size: 14, weight: .bold), iconOnly: true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(status.percent)%")
+                        .font(.system(size: 36, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(Tokens.textPrimary)
+                    Text(status.stateText)
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(Tokens.textSecondary)
+                }
+                Spacer(minLength: 0)
+            }
+            Spacer(minLength: 0)
+            progressBar(height: 6)
+        }
+    }
+
+    private func ringGauge(diameter: CGFloat, labelFont: Font, iconOnly: Bool = false) -> some View {
+        ZStack {
+            Circle().stroke(Tokens.Fill.track, lineWidth: 6)
+            Circle()
+                .trim(from: 0, to: CGFloat(min(max(status.percent, 0), 100)) / 100)
+                .stroke(fillColor, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            if iconOnly {
+                Image(systemName: status.isCharging ? "bolt.fill" : (status.isPluggedIn ? "powerplug.fill" : "battery.75"))
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(fillColor)
+            } else {
+                Text("\(status.percent)%")
+                    .font(labelFont)
+                    .monospacedDigit()
+                    .foregroundStyle(Tokens.textPrimary)
+            }
+        }
+        .frame(width: diameter, height: diameter)
+    }
+
+    private func progressBar(height: CGFloat) -> some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Tokens.Fill.track)
+                Capsule()
+                    .fill(fillColor)
+                    .frame(width: max(height, proxy.size.width * CGFloat(status.percent) / 100))
+            }
+        }
+        .frame(height: height)
     }
 }
 
@@ -953,51 +1643,84 @@ struct BatteryTile: View {
 struct ClipboardTile: View {
     let items: [ClipboardItem]
     var accent: Color = Tokens.accentPrayer
+    var cols: Int = 1
+    var rows: Int = 1
     @ObservedObject private var monitor = ClipboardMonitor.shared
 
+    private var maxItems: Int {
+        if rows >= 2 && cols >= 3 { return 12 }
+        if rows >= 2 { return 7 }
+        return cols >= 3 ? 6 : 3
+    }
+
+    private var usesTwoColumns: Bool {
+        cols >= 3 && items.count > (rows >= 2 ? 4 : 3)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             TileLabel(title: "Clipboard", trailing: items.isEmpty ? nil : "\(items.count)")
-            ForEach(items.prefix(3)) { item in
-                Button {
-                    monitor.copy(item)
-                } label: {
-                    HStack(spacing: 4) {
-                        if item.isPinned {
-                            Image(systemName: "pin.fill")
-                                .font(.system(size: 8))
-                                .foregroundStyle(accent)
-                                .accessibilityHidden(true)
-                        }
-                        Text(item.preview)
-                            .font(Tokens.Typography.caption)
-                            .foregroundStyle(Tokens.textPrimary)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        if monitor.copiedItemID == item.id {
-                            Text("Copied")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(accent)
-                        }
+            let shown = Array(items.prefix(maxItems))
+            if usesTwoColumns {
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                    spacing: 2
+                ) {
+                    ForEach(shown) { item in
+                        clipboardRow(item)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .contextMenu {
-                    Button("Beam to Phone") { SyncService.shared.beamClipboard(item.text) }
-                    Button(item.isPinned ? "Unpin" : "Pin") { monitor.togglePin(item.id) }
-                    Button("Delete", role: .destructive) { monitor.remove(item.id) }
-                    Divider()
-                    Button("Clear unpinned") { monitor.clearUnpinned() }
+            } else {
+                ForEach(shown) { item in
+                    clipboardRow(item)
                 }
-                .accessibilityLabel(item.preview)
-                .accessibilityHint(item.isPinned ? "Pinned, press to copy" : "Press to copy")
             }
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Clipboard")
+    }
+
+    private func clipboardRow(_ item: ClipboardItem) -> some View {
+        Button {
+            monitor.copy(item)
+        } label: {
+            HStack(spacing: 4) {
+                if item.isPinned {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 8))
+                        .foregroundStyle(accent)
+                        .accessibilityHidden(true)
+                }
+                Text(item.preview)
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(Tokens.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if monitor.copiedItemID == item.id {
+                    Text("Copied")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(accent)
+                } else if cols >= 2 && !usesTwoColumns, let source = item.sourceApp, !source.isEmpty {
+                    Text(source)
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(Tokens.textMuted)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Beam to Phone") { SyncService.shared.beamClipboard(item.text) }
+            Button(item.isPinned ? "Unpin" : "Pin") { monitor.togglePin(item.id) }
+            Button("Delete", role: .destructive) { monitor.remove(item.id) }
+            Divider()
+            Button("Clear unpinned") { monitor.clearUnpinned() }
+        }
+        .accessibilityLabel(item.preview)
+        .accessibilityHint(item.isPinned ? "Pinned, press to copy" : "Press to copy")
     }
 }
 
@@ -1041,16 +1764,38 @@ enum AgentTileFormat {
 struct AgentsTile: View {
     let sessions: [AgentSession]
     let now: Date
+    var cols: Int = 1
+    var rows: Int = 1
 
-    private static let maxRows = 2
+    private var maxRows: Int {
+        if rows >= 2 && cols >= 3 { return 8 }
+        if rows >= 2 { return 5 }
+        return cols >= 3 ? 4 : 2
+    }
+
+    private var usesTwoColumns: Bool {
+        cols >= 3 && sessions.count > 2
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             TileLabel(
                 title: "Agents",
-                trailing: sessions.count > Self.maxRows ? "+\(sessions.count - Self.maxRows) more" : nil)
-            ForEach(sessions.prefix(Self.maxRows)) { session in
-                AgentRow(session: session, now: now)
+                trailing: sessions.count > maxRows ? "+\(sessions.count - maxRows) more" : nil)
+            let shown = Array(sessions.prefix(maxRows))
+            if usesTwoColumns {
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                    spacing: 4
+                ) {
+                    ForEach(shown) { session in
+                        AgentRow(session: session, now: now, showAppName: true)
+                    }
+                }
+            } else {
+                ForEach(shown) { session in
+                    AgentRow(session: session, now: now, showAppName: cols >= 2)
+                }
             }
             Spacer(minLength: 0)
         }
@@ -1062,6 +1807,7 @@ struct AgentsTile: View {
 private struct AgentRow: View {
     let session: AgentSession
     let now: Date
+    var showAppName: Bool = false
 
     private var word: String { AgentTileFormat.stateWord(session, now: now) }
 
@@ -1076,10 +1822,20 @@ private struct AgentRow: View {
             AgentTileFormat.open(session.appBundleID)
         } label: {
             HStack(spacing: 4) {
+                Circle()
+                    .fill(session.state == .waiting ? Tokens.stateWarning : (session.state == .running ? Tokens.accent : Tokens.textMuted))
+                    .frame(width: 5, height: 5)
+                    .accessibilityHidden(true)
                 Text(session.title)
                     .font(Tokens.Typography.value)
                     .foregroundStyle(Tokens.textPrimary)
                     .lineLimit(1)
+                if showAppName, let app = AgentTileFormat.appName(session.appBundleID) {
+                    Text(app)
+                        .font(.system(size: 10))
+                        .foregroundStyle(Tokens.textMuted)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 4)
                 Text(word)
                     .font(Tokens.Typography.caption)
@@ -1149,16 +1905,38 @@ enum ActionsTileFormat {
 struct ActionsTile: View {
     let builds: [GitHubBuild]
     let now: Date
+    var cols: Int = 1
+    var rows: Int = 1
 
-    private static let maxRows = 2
+    private var maxRows: Int {
+        if rows >= 2 && cols >= 3 { return 6 }
+        if rows >= 2 { return 4 }
+        return cols >= 3 ? 4 : 2
+    }
+
+    private var usesTwoColumns: Bool {
+        cols >= 3 && builds.count > 2
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             TileLabel(
                 title: "Actions",
-                trailing: builds.count > Self.maxRows ? "+\(builds.count - Self.maxRows) more" : nil)
-            ForEach(builds.prefix(Self.maxRows)) { build in
-                ActionsRow(build: build, now: now)
+                trailing: builds.count > maxRows ? "+\(builds.count - maxRows) more" : nil)
+            let shown = Array(builds.prefix(maxRows))
+            if usesTwoColumns {
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                    spacing: 4
+                ) {
+                    ForEach(shown) { build in
+                        ActionsRow(build: build, now: now, showDetail: true)
+                    }
+                }
+            } else {
+                ForEach(shown) { build in
+                    ActionsRow(build: build, now: now, showDetail: cols >= 2)
+                }
             }
             Spacer(minLength: 0)
         }
@@ -1170,6 +1948,15 @@ struct ActionsTile: View {
 private struct ActionsRow: View {
     let build: GitHubBuild
     let now: Date
+    var showDetail: Bool = false
+
+    private var contextLine: String? {
+        let base = ActionsTileFormat.context(build)
+        if showDetail, let failed = build.failedWorkflows.first {
+            return [base, failed].compactMap { $0 }.joined(separator: " · ")
+        }
+        return base
+    }
 
     var body: some View {
         Button {
@@ -1194,8 +1981,7 @@ private struct ActionsRow: View {
                     .foregroundStyle(build.state == .failed ? Tokens.stateCritical : Tokens.textSecondary)
                     .fixedSize()
                 }
-                // Two builds of one repo must be told apart: PR number, else branch.
-                if let context = ActionsTileFormat.context(build) {
+                if let context = contextLine {
                     Text(context)
                         .font(Tokens.Typography.caption)
                         .foregroundStyle(Tokens.textSecondary)

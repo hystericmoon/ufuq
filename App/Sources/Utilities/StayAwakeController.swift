@@ -7,6 +7,7 @@ final class StayAwakeController: ObservableObject {
 
     @Published private(set) var isActive = false
     @Published private(set) var expiresAt: Date?
+    var onChanged: (() -> Void)?
 
     private var assertionID: IOPMAssertionID = 0
     private var hasAssertion = false
@@ -44,6 +45,7 @@ final class StayAwakeController: ObservableObject {
         hasAssertion = true
         isActive = true
         expiresAt = duration.map { now.addingTimeInterval($0) }
+        onChanged?()
     }
 
     func stop() {
@@ -52,8 +54,10 @@ final class StayAwakeController: ObservableObject {
             hasAssertion = false
             assertionID = 0
         }
+        let changed = isActive || expiresAt != nil
         isActive = false
         expiresAt = nil
+        if changed { onChanged?() }
     }
 
     func tick(at now: Date) {

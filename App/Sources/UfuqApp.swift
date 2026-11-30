@@ -119,10 +119,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         ))
         SyncService.shared.contentProvider = {
             let now = Date()
+            if aiModule.lines(at: now).isEmpty {
+                try? await aiModule.refresh()
+            }
+            let mac = await Self.buildMacStatus(nowPlayingModule: nowPlayingModule)
             return SyncSnapshotContent(
                 readings: aiModule.syncReadings(at: now),
-                agents: agentModule.syncAgents(at: now)
+                agents: agentModule.syncAgents(at: now),
+                mac: mac
             )
+        }
+        SyncService.shared.onCommand = { command in
+            await Self.handleRemoteCommand(command, nowPlayingModule: nowPlayingModule)
+        }
+        Task.detached(priority: .utility) {
+            await MacShortcutsCache.shared.refreshIfNeeded(force: true)
         }
         let controller = NotchController(registry: registry)
         SyncService.shared.onBeamReceived = { [weak controller] payload in
@@ -139,6 +150,192 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 }
             }
         }
+    }
+
+    @MainActor
+    private static func buildMacStatus(nowPlayingModule: NowPlayingModule) async -> SyncMacStatus {
+        let now = Date()
+        let audio = SystemAudioControl.readVolumeAndMute()
+        let dndActive = AutoDNDBridge.shared.isDNDActive
+        let hasShortcut = AutoDNDBridge.hasShortcutConfigured
+        let track = nowPlayingModule.nowPlaying
+        let syncedTrack: SyncNowPlaying? = track.map { t in
+            let thumbBase64 = t.artwork.flatMap { Self.thumbnailBase64(from: $0, maxSide: 160) }
+            return SyncNowPlaying(
+                title: t.title,
+                artist: t.artist,
+                album: t.album,
+                durationSeconds: t.duration,
+                elapsedSeconds: t.elapsed,
+                timestamp: t.timestamp,
+                isPlaying: t.isPlaying,
+                playbackRate: t.playbackRate,
+                appName: t.appName,
+                artworkBase64: thumbBase64,
+                artworkUrl: t.artworkURL
+            )
+        }
+        let timerStatus: SyncTimerStatus? = TimerControl.module?.snapshot(at: now).map { snap in
+            SyncTimerStatus(
+                mode: snap.mode.rawValue,
+                status: snap.status.rawValue,
+                totalSeconds: snap.totalDuration,
+                remainingSeconds: snap.remaining,
+                targetDate: snap.targetDate,
+                cycleCount: snap.cycleCount
+            )
+        }
+        let shortcuts = await MacShortcutsCache.shared.cachedShortcuts()
+        return SyncMacStatus(
+            volume: audio?.volume,
+            isMuted: audio?.isMuted,
+            isDndActive: dndActive,
+            hasDndShortcut: hasShortcut,
+            nowPlaying: syncedTrack,
+            timer: timerStatus,
+            shortcuts: shortcuts
+        )
+    }
+
+    private static func handleRemoteCommand(
+        _ command: SyncCommand,
+        nowPlayingModule: NowPlayingModule
+    ) async -> SyncCommandResult {
+        var ok = true
+        var message: String? = nil
+
+        switch command.kind {
+        case .setVolume:
+            let level = command.value ?? 0.5
+            ok = SystemAudioControl.setVolume(level)
+            if !ok { message = "Could not set Mac volume" }
+        case .toggleMute:
+            if let muted = SystemAudioControl.toggleMute() {
+                message = muted ? "Mac muted" : "Mac unmuted"
+            } else {
+                ok = false
+                message = "Could not toggle Mac mute"
+            }
+        case .toggleDnd:
+            let res = await MainActor.run {
+                AutoDNDBridge.shared.setManualDND(!AutoDNDBridge.shared.isDNDActive)
+            }
+            ok = res.ok
+            message = res.message
+        case .mediaPlayPause:
+            await nowPlayingModule.send(.playPause)
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            try? await nowPlayingModule.refresh()
+        case .mediaNext:
+            await nowPlayingModule.send(.next)
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            try? await nowPlayingModule.refresh()
+        case .mediaPrevious:
+            await nowPlayingModule.send(.previous)
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            try? await nowPlayingModule.refresh()
+        case .mediaSeek:
+            let pos = max(0, command.value ?? 0)
+            await nowPlayingModule.send(.seek(to: pos))
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            try? await nowPlayingModule.refresh()
+        case .timerToggle:
+            if let timer = TimerControl.module {
+                let now = Date()
+                if let snap = timer.snapshot(at: now), snap.status == .running || snap.status == .paused {
+                    timer.togglePause(at: now)
+                    message = snap.status == .running ? "Focus paused on Mac" : "Focus resumed on Mac"
+                } else {
+                    timer.startPomodoroFocus(at: now)
+                    message = "Focus started on Mac"
+                }
+            } else {
+                ok = false
+                message = "Mac timer unavailable"
+            }
+        case .timerReset:
+            TimerControl.module?.stop()
+            message = "Focus timer reset"
+        case .lockScreen:
+            ok = Self.lockMacScreen()
+            message = ok ? "Mac screen locked" : "Could not lock Mac screen"
+        case .sleepDisplay:
+            ok = await Task.detached(priority: .userInitiated) {
+                Self.runProcess("/usr/bin/pmset", args: ["displaysleepnow"])
+            }.value
+            message = ok ? "Mac display sleeping" : "Could not sleep Mac display"
+        case .runShortcut:
+            let name = (command.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.isEmpty {
+                ok = false
+                message = "No shortcut name provided"
+            } else {
+                ok = await Task.detached(priority: .userInitiated) {
+                    Self.runProcess("/usr/bin/shortcuts", args: ["run", name])
+                }.value
+                message = ok ? "Ran \"\(name)\"" : "Shortcut \"\(name)\" failed"
+            }
+        }
+
+        let status = await buildMacStatus(nowPlayingModule: nowPlayingModule)
+        return SyncCommandResult(ok: ok, message: message, mac: status)
+    }
+
+    private static func lockMacScreen() -> Bool {
+        if let handle = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/A/login", RTLD_LAZY),
+           let sym = dlsym(handle, "SACLockScreenImmediate") {
+            typealias LockFn = @convention(c) () -> Void
+            let lock = unsafeBitCast(sym, to: LockFn.self)
+            lock()
+            return true
+        }
+        return runProcess("/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession", args: ["-suspend"])
+    }
+
+    nonisolated private static func runProcess(_ path: String, args: [String]) -> Bool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = args
+        p.standardOutput = Pipe()
+        p.standardError = Pipe()
+        do {
+            try p.run()
+            p.waitUntilExit()
+            return p.terminationStatus == 0
+        } catch {
+            return false
+        }
+    }
+
+    private static func thumbnailBase64(from data: Data, maxSide: CGFloat) -> String? {
+        guard let image = NSImage(data: data),
+              image.size.width > 0, image.size.height > 0 else { return nil }
+        let scale = min(1, maxSide / max(image.size.width, image.size.height))
+        let targetSize = NSSize(
+            width: max(1, (image.size.width * scale).rounded()),
+            height: max(1, (image.size.height * scale).rounded())
+        )
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(targetSize.width),
+            pixelsHigh: Int(targetSize.height),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )
+        guard let rep else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(origin: .zero, size: targetSize), from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        guard let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else {
+            return nil
+        }
+        return jpeg.base64EncodedString()
     }
 
     @MainActor
@@ -170,8 +367,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             }
         case .clipboard, .link, .note:
             let content = payload.text ?? payload.title
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(content, forType: .string)
+            if payload.kind == .clipboard {
+                ClipboardMonitor.shared.acceptRemoteClipboard(content)
+            } else {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(content, forType: .string)
+            }
             FeedbackEngine.shared.trigger(.peekAlert)
             let preview = String(content.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
             controller?.showLocalPeek(PeekEvent(
@@ -196,5 +397,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             if !fm.fileExists(atPath: candidate.path) { return candidate }
         }
         return directory.appendingPathComponent("\(UUID().uuidString.prefix(8))-\(filename)")
+    }
+}
+
+private actor MacShortcutsCache {
+    static let shared = MacShortcutsCache()
+
+    private var shortcuts: [String] = []
+    private var lastFetched: Date = .distantPast
+    private var isFetching = false
+
+    func cachedShortcuts() -> [String] {
+        if !isFetching && Date().timeIntervalSince(lastFetched) > 60 {
+            Task.detached(priority: .utility) {
+                await self.refreshIfNeeded(force: false)
+            }
+        }
+        return shortcuts
+    }
+
+    func refreshIfNeeded(force: Bool) {
+        guard !isFetching else { return }
+        if !force && Date().timeIntervalSince(lastFetched) <= 60 { return }
+        isFetching = true
+        defer { isFetching = false }
+
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/shortcuts")
+        p.arguments = ["list"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = Pipe()
+        do {
+            try p.run()
+            p.waitUntilExit()
+            if p.terminationStatus == 0 {
+                let raw = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                let list = raw
+                    .components(separatedBy: .newlines)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                shortcuts = Array(list.prefix(12))
+            }
+            lastFetched = Date()
+        } catch {
+            lastFetched = Date()
+        }
     }
 }

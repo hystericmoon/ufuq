@@ -16,16 +16,15 @@ class PrayerExtrasSettingsTest {
     @Test fun allExtrasAreOffByDefaultAndSilenceIsFifteenMinutes() = runTest {
         val s = repo().current()
         assertFalse(s.silenceEnabled)
-        assertFalse(s.ramadanManual)
         assertFalse(s.followLocation)
         assertEquals(15, s.silenceMinutes)
     }
 
     @Test fun extrasPersistAndSilenceMinutesStayInFiveToFortyFive() = runTest {
         val r = repo()
-        r.update { it.copy(silenceEnabled = true, ramadanManual = true, followLocation = true, silenceMinutes = 90) }
+        r.update { it.copy(silenceEnabled = true, followLocation = true, silenceMinutes = 90) }
         val s = r.current()
-        assertTrue(s.silenceEnabled && s.ramadanManual && s.followLocation)
+        assertTrue(s.silenceEnabled && s.followLocation)
         assertEquals(45, s.silenceMinutes)
         r.update { it.copy(silenceMinutes = 1) }
         assertEquals(5, r.current().silenceMinutes)

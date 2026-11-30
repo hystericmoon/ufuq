@@ -19,10 +19,11 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -63,26 +64,34 @@ internal fun SettingsGroup(title: String, rows: List<@Composable () -> Unit>) {
 internal fun GroupHeading(title: String) {
     Text(
         title,
-        color = Tokens.Secondary,
-        fontSize = 14.sp,
-        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.titleSmall,
         modifier = Modifier.padding(horizontal = 4.dp).semantics { heading() },
     )
 }
 
 @Composable
 internal fun SettingsCard(rows: List<@Composable () -> Unit>) {
-    Column(Modifier.fillMaxWidth().clip(CardShape).background(Tokens.Card)) {
-        rows.forEachIndexed { i, row ->
-            if (i > 0) RowDivider()
-            row()
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = CardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            rows.forEachIndexed { i, row ->
+                if (i > 0) RowDivider()
+                row()
+            }
         }
     }
 }
 
 @Composable
 private fun RowDivider() {
-    Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(1.dp).background(Tokens.Track))
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 16.dp),
+        color = MaterialTheme.colorScheme.outlineVariant,
+    )
 }
 
 private fun minHeight(subtitle: String?): Dp = if (subtitle.isNullOrEmpty()) 56.dp else 64.dp
@@ -90,7 +99,7 @@ private fun minHeight(subtitle: String?): Dp = if (subtitle.isNullOrEmpty()) 56.
 @Composable
 private fun RowTexts(title: String, subtitle: String?, subtitleColor: Color, modifier: Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(title, color = Tokens.Primary, fontSize = 17.sp, lineHeight = 22.sp)
+        Text(title, color = MaterialTheme.colorScheme.onSurface, fontSize = 17.sp, lineHeight = 22.sp)
         if (!subtitle.isNullOrEmpty()) Text(subtitle, color = subtitleColor, fontSize = 14.sp, lineHeight = 19.sp)
     }
 }
@@ -99,7 +108,12 @@ private fun RowTexts(title: String, subtitle: String?, subtitleColor: Color, mod
  * A row that opens a page. TalkBack reads "Title, value, button"; the chevron is decorative.
  */
 @Composable
-internal fun NavRow(title: String, value: String?, onClick: () -> Unit, valueColor: Color = Tokens.Secondary) {
+internal fun NavRow(
+    title: String,
+    value: String?,
+    onClick: () -> Unit,
+    valueColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
     val description = if (value.isNullOrEmpty()) title else "$title, $value"
     Row(
         Modifier
@@ -118,7 +132,7 @@ internal fun NavRow(title: String, value: String?, onClick: () -> Unit, valueCol
 
 @Composable
 private fun Chevron() {
-    Text("›", color = Tokens.Secondary, fontSize = 24.sp, modifier = Modifier.clearAndSetSemantics { })
+    Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 24.sp, modifier = Modifier.clearAndSetSemantics { })
 }
 
 /** A switch row inside a card: the whole row toggles, and TalkBack hears one switch. */
@@ -133,18 +147,8 @@ internal fun ToggleRow(title: String, subtitle: String?, checked: Boolean, onCha
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        RowTexts(title, subtitle, Tokens.Secondary, Modifier.weight(1f))
-        Switch(
-            checked = checked,
-            onCheckedChange = null,
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = Tokens.AccentPrayer,
-                checkedThumbColor = Color.Black,
-                uncheckedTrackColor = Tokens.Track,
-                uncheckedThumbColor = Tokens.Secondary,
-                uncheckedBorderColor = Tokens.Muted,
-            ),
-        )
+        RowTexts(title, subtitle, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -159,11 +163,10 @@ internal fun RadioRow(title: String, selected: Boolean, onClick: () -> Unit) {
             .padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, color = Tokens.Primary, fontSize = 17.sp, lineHeight = 22.sp, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
+        Text(title, color = MaterialTheme.colorScheme.onSurface, fontSize = 17.sp, lineHeight = 22.sp, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
         RadioButton(
             selected = selected,
             onClick = null,
-            colors = RadioButtonDefaults.colors(selectedColor = Tokens.AccentPrayer, unselectedColor = Tokens.Secondary),
             modifier = Modifier.padding(12.dp),
         )
     }
@@ -181,7 +184,7 @@ internal fun SubScreen(
     Column(
         modifier
             .fillMaxSize()
-            .background(Tokens.Bg)
+            .background(MaterialTheme.colorScheme.surface)
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
@@ -189,11 +192,11 @@ internal fun SubScreen(
     ) {
         Column {
             TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.back), color = Tokens.AccentPrayer, fontSize = 16.sp)
+                Text(stringResource(R.string.back), fontSize = 16.sp)
             }
             Text(
                 title,
-                color = Tokens.Primary,
+                color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 4.dp).semantics { heading() },
@@ -205,24 +208,19 @@ internal fun SubScreen(
 
 /** A footnote under a card, aligned with the card's text. */
 @Composable
-internal fun Footnote(text: String, color: Color = Tokens.Secondary) {
+internal fun Footnote(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     Text(text, color = color, fontSize = 14.sp, lineHeight = 19.sp, modifier = Modifier.padding(horizontal = 16.dp))
 }
 
 @Composable
-internal fun chipColors() = FilterChipDefaults.filterChipColors(
-    selectedContainerColor = Tokens.Track,
-    selectedLabelColor = Tokens.AccentPrayer,
-    labelColor = Tokens.Primary,
-    containerColor = Tokens.Card,
-)
+internal fun chipColors() = FilterChipDefaults.filterChipColors()
 
 /** A small heading inside a sub-page (used by the silence, mosque and other-apps sections). */
 @Composable
 internal fun Section(title: String) {
     Text(
         title,
-        color = Tokens.Secondary,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         fontSize = 14.sp,
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(top = 12.dp).semantics { heading() },
@@ -232,5 +230,11 @@ internal fun Section(title: String) {
 /** A stand-alone switch card (one switch on its own, e.g. on the Updates page). */
 @Composable
 internal fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    ToggleRow(title, subtitle, checked, onChange, Modifier.clip(CardShape).background(Tokens.Card))
+    ToggleRow(
+        title,
+        subtitle,
+        checked,
+        onChange,
+        Modifier.clip(CardShape).background(MaterialTheme.colorScheme.surfaceContainerLow),
+    )
 }

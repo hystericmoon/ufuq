@@ -33,7 +33,6 @@ data class SettingsActions(
     val onPairMac: () -> Unit = {},
     val onForgetMac: () -> Unit = {},
     val onUpdates: () -> Unit = {},
-    val onRamadan: (Boolean) -> Unit = {},
     val onFollowLocation: (Boolean) -> Unit = {},
 )
 

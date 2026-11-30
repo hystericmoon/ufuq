@@ -66,4 +66,35 @@ final class DroppyUpgradeCoreTests: XCTestCase {
         XCTAssertEqual(clamped.longitude, -180)
         XCTAssertEqual(clamped.elevation, 0)
     }
+
+    func testBentoGridPlannerSupportsCustomSpansUpTo4x2AndReordering() throws {
+        var prefs = BentoWidgetPreferences.default
+        // Clamp out-of-range span to max width 4, max height 2.
+        prefs.setSpan(.system, to: BentoWidgetSpan(cols: 6, rows: 5))
+        XCTAssertEqual(prefs.span(for: .system), BentoWidgetSpan(cols: 4, rows: 2))
+
+        // Resize AI to 2x1 and System to 3x1, and move System before AI.
+        prefs.setSpan(.ai, to: BentoWidgetSpan(cols: 2, rows: 1))
+        prefs.setSpan(.system, to: BentoWidgetSpan(cols: 3, rows: 1))
+        prefs.move(.system, by: -6)
+
+        let plan = BentoGridPlanner.pack([
+            (.system, prefs.span(for: .system)),
+            (.ai, prefs.span(for: .ai)),
+            (.battery, prefs.span(for: .battery)),
+            (.timer, prefs.span(for: .timer)),
+        ])
+        // System (3x1) takes col 0..2 row 0.
+        XCTAssertEqual(plan.placements[0], BentoGridPlacement(widget: .system, col: 0, row: 0, cols: 3, rows: 1))
+        // AI (2x1) fits at col 0..1 row 1 directly underneath System.
+        XCTAssertEqual(plan.placements[1], BentoGridPlacement(widget: .ai, col: 0, row: 1, cols: 2, rows: 1))
+        // Battery (1x1) fits at col 2 row 1 right next to AI under System!
+        XCTAssertEqual(plan.placements[2], BentoGridPlacement(widget: .battery, col: 2, row: 1, cols: 1, rows: 1))
+        // Timer (1x1) starts col 3 row 0.
+        XCTAssertEqual(plan.placements[3], BentoGridPlacement(widget: .timer, col: 3, row: 0, cols: 1, rows: 1))
+        XCTAssertEqual(plan.totalColumns, 4)
+
+        let roundTripped = BentoWidgetPreferences.decodeJSON(try XCTUnwrap(prefs.encodeJSON()))
+        XCTAssertEqual(roundTripped, prefs.normalized())
+    }
 }

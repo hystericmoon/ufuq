@@ -11,6 +11,8 @@ import app.ufuq.core.sync.SyncBeamItem
 import app.ufuq.core.sync.SyncBeamList
 import app.ufuq.core.sync.SyncBeamPayload
 import app.ufuq.core.sync.SyncClient
+import app.ufuq.core.sync.SyncCommand
+import app.ufuq.core.sync.SyncCommandAck
 import app.ufuq.core.sync.SyncEvent
 import java.time.Clock
 import java.time.Duration
@@ -138,6 +140,25 @@ class SyncController(
         return client.beamFile(id)
     }
 
+    suspend fun sendCommand(command: SyncCommand): UsageResult<SyncCommandAck> {
+        if (!online()) return UsageResult.Unavailable("Mac not reachable")
+        val client = ensureClient() ?: return UsageResult.Unavailable("Pair a Mac first")
+        val stamped = command.copy(createdAt = clock.instant())
+        val res = client.sendCommand(stamped)
+        if (res is UsageResult.Available && res.value.mac != null) {
+            val current = _state.value
+            if (current is SyncState.Live) {
+                _state.value = SyncState.Live(
+                    current.data.copy(
+                        snapshot = current.data.snapshot.copy(mac = res.value.mac),
+                        fetchedAt = clock.instant(),
+                    ),
+                )
+            }
+        }
+        return res
+    }
+
     private suspend fun link(pairing: PairingPayload) = coroutineScope {
         var client = clientFactory(locate(pairing)).also { activeClient = it }
         var previousAgents: List<app.ufuq.core.sync.SyncAgent>? = null
@@ -178,7 +199,12 @@ class SyncController(
                             beamSynced = true
                             syncBeamList(client)
                         }
-                        withTimeoutOrNull(snapshotInterval.toMillis()) { nudge.first() }
+                        val nextWaitMs = if (snapshot.mac?.nowPlaying?.isPlaying == true || snapshot.mac?.timer?.status == "running") {
+                            minOf(snapshotInterval.toMillis(), 5_000L)
+                        } else {
+                            snapshotInterval.toMillis()
+                        }
+                        withTimeoutOrNull(nextWaitMs) { nudge.first() }
                     }
                     is UsageResult.Unavailable -> {
                         if (fail(result.reason)) {

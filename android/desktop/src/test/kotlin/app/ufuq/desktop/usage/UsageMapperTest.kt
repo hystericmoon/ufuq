@@ -65,13 +65,13 @@ class UsageMapperTest {
 
     @Test fun twoClaudeAccountsGetTheirOwnLabels() = runBlocking {
         val settings = DesktopSettings(claudeDirs = listOf("/u/.claude", "/u/.claude-work"))
-        val samples = UsageRepository(files, "/u/.codex/sessions").load(settings, now)
+        val samples = UsageRepository(files, "/u/.codex/sessions", "/u/.antigravity").load(settings, now)
         assertEquals(listOf("Claude", "Claude work", "Codex"), samples.map { it.provider })
     }
 
     @Test fun aMissingFolderIsLeftOutNotFatal() = runBlocking {
         val settings = DesktopSettings(claudeDirs = listOf("/nowhere/.claude"))
-        val samples = UsageRepository(InMemoryFileSource(), "/nowhere/.codex").load(settings, now)
+        val samples = UsageRepository(InMemoryFileSource(), "/nowhere/.codex", "/nowhere/.antigravity").load(settings, now)
         assertTrue(samples.isEmpty())
     }
 
@@ -80,7 +80,10 @@ class UsageMapperTest {
         try {
             val log = dir.resolve("projects/p").also { Files.createDirectories(it) }.resolve("a.jsonl")
             Files.writeString(log, claudeLine("2026-11-26T10:20:00.000Z", "1", 15_000_000))
-            val samples = UsageRepository(codexSessionsDir = dir.resolve("no-codex").toString()).load(DesktopSettings(claudeDirs = listOf(dir.toString())), now)
+            val samples = UsageRepository(
+                codexSessionsDir = dir.resolve("no-codex").toString(),
+                antigravityConfigDir = dir.resolve("no-ag").toString(),
+            ).load(DesktopSettings(claudeDirs = listOf(dir.toString())), now)
             assertEquals(15_000_000L, samples.first { it.isTokenCount }.tokens)
         } finally {
             dir.toFile().deleteRecursively()
@@ -146,5 +149,41 @@ class UsageMapperTest {
         assertEquals("1.1B", TokenFormat.compact(1_100_000_000))
         assertEquals("4.2 million tokens", TokenFormat.spoken(4_213_000))
         assertEquals("1 token", TokenFormat.spoken(1))
+    }
+
+    @Test fun antigravitySqliteDatabasesAreReadOnDisk() = runBlocking {
+        val dir = Files.createTempDirectory("ufuq-ag")
+        try {
+            val convDir = dir.resolve("conversations").also { Files.createDirectories(it) }
+            val summaryDb = dir.resolve("conversation_summaries.db").toFile()
+            val convDb = convDir.resolve("c1.db").toFile()
+            java.sql.DriverManager.getConnection("jdbc:sqlite:${summaryDb.absolutePath}").use { c ->
+                c.createStatement().use { st ->
+                    st.execute("PRAGMA journal_mode=WAL;")
+                    st.execute("CREATE TABLE conversation_summaries (conversation_id TEXT, status TEXT, last_modified_time TEXT, killed INTEGER)")
+                    st.execute("INSERT INTO conversation_summaries VALUES ('c1', 'CASCADE_RUN_STATUS_RUNNING', '2026-11-26 11:00:00.000000+00:00', 0)")
+                }
+            }
+            java.sql.DriverManager.getConnection("jdbc:sqlite:${convDb.absolutePath}").use { c ->
+                c.createStatement().use { st ->
+                    st.execute("CREATE TABLE gen_metadata (data BLOB)")
+                    c.prepareStatement("INSERT INTO gen_metadata VALUES (?)").use { ps ->
+                        // f1 -> f4 -> (f1=1500, f2=500) = 2000 tokens
+                        ps.setBytes(1, byteArrayOf(0x0A, 0x08, 0x22, 0x06, 0x08, 0xDC.toByte(), 0x0B, 0x10, 0xF4.toByte(), 0x03))
+                        ps.executeUpdate()
+                    }
+                }
+            }
+            val samples = UsageRepository(
+                fileSource = InMemoryFileSource(),
+                codexSessionsDir = dir.resolve("no-codex").toString(),
+                antigravityConfigDir = dir.toString(),
+            ).load(DesktopSettings(claudeDirs = listOf(dir.resolve("no-claude").toString())), now)
+            val ag = samples.single()
+            assertEquals("Antigravity", ag.provider)
+            assertEquals(2000L, ag.tokens)
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
     }
 }

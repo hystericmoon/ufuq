@@ -14,15 +14,14 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -49,6 +48,7 @@ fun OtherAppsSection(
     onLearnMore: () -> Unit,
     onGrantAccess: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SwitchRow(
             title = stringResource(R.string.other_switch),
@@ -57,22 +57,21 @@ fun OtherAppsSection(
             onChange = onToggle,
         )
         TextButton(onClick = onLearnMore, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(stringResource(R.string.other_learn_more), color = Tokens.AccentPrayer, fontSize = 15.sp)
+            Text(stringResource(R.string.other_learn_more), fontSize = 15.sp)
         }
         if (enabled) {
             if (!accessGranted) {
-                Text(stringResource(R.string.other_needs_access), color = Tokens.Warning, fontSize = 14.sp)
+                Text(stringResource(R.string.other_needs_access), color = scheme.error, fontSize = 14.sp)
                 Button(
                     onClick = onGrantAccess,
                     modifier = Modifier.heightIn(min = 48.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Tokens.AccentPrayer, contentColor = Color.Black),
                 ) { Text(stringResource(R.string.other_grant)) }
             }
-            Text(stringResource(R.string.other_apps_heading), color = Tokens.Secondary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.other_apps_heading), color = scheme.onSurfaceVariant, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             if (apps.isEmpty()) {
-                Text(stringResource(R.string.other_apps_empty), color = Tokens.Muted, fontSize = 14.sp)
+                Text(stringResource(R.string.other_apps_empty), color = scheme.onSurfaceVariant, fontSize = 14.sp)
             } else {
-                Column(Modifier.clip(RoundedCornerShape(16.dp)).background(Tokens.Card)) {
+                Column(Modifier.clip(RoundedCornerShape(16.dp)).background(scheme.surfaceContainerLow)) {
                     apps.forEach { app ->
                         val on = app.packageName in allowed
                         Row(
@@ -83,7 +82,7 @@ fun OtherAppsSection(
                                 .padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(app.label, color = Tokens.Primary, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                            Text(app.label, color = scheme.onSurface, fontSize = 17.sp, modifier = Modifier.weight(1f))
                             Checkbox(checked = on, onCheckedChange = null)
                         }
                     }
@@ -96,10 +95,11 @@ fun OtherAppsSection(
 /** What is read and what is not, before the notification-access screen. */
 @Composable
 fun OtherAppsExplainScreen(accessGranted: Boolean, onContinue: () -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
     Column(
         modifier
             .fillMaxSize()
-            .background(Tokens.Bg)
+            .background(scheme.surface)
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
@@ -107,23 +107,22 @@ fun OtherAppsExplainScreen(accessGranted: Boolean, onContinue: () -> Unit, onCan
     ) {
         Text(
             stringResource(R.string.other_title),
-            color = Tokens.Primary,
+            color = scheme.onSurface,
             fontSize = 26.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.semantics { heading() },
         )
-        Text(stringResource(R.string.other_beta), color = Tokens.Warning, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Text(stringResource(R.string.other_read), color = Tokens.Primary, fontSize = 17.sp)
-        Text(stringResource(R.string.other_not_read), color = Tokens.Secondary, fontSize = 16.sp)
-        Text(stringResource(R.string.other_stored), color = Tokens.Secondary, fontSize = 16.sp)
-        Text(stringResource(R.string.other_choose), color = Tokens.Secondary, fontSize = 16.sp)
+        Text(stringResource(R.string.other_beta), color = scheme.tertiary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(stringResource(R.string.other_read), color = scheme.onSurface, fontSize = 17.sp)
+        Text(stringResource(R.string.other_not_read), color = scheme.onSurfaceVariant, fontSize = 16.sp)
+        Text(stringResource(R.string.other_stored), color = scheme.onSurfaceVariant, fontSize = 16.sp)
+        Text(stringResource(R.string.other_choose), color = scheme.onSurfaceVariant, fontSize = 16.sp)
         Button(
             onClick = onContinue,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Tokens.AccentPrayer, contentColor = Color.Black),
         ) { Text(stringResource(if (accessGranted) R.string.other_turn_on else R.string.other_continue)) }
         TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text(stringResource(R.string.overlay_cancel), color = Tokens.AccentPrayer)
+            Text(stringResource(R.string.overlay_cancel))
         }
     }
 }

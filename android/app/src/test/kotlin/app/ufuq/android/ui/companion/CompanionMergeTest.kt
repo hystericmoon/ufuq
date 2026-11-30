@@ -235,7 +235,6 @@ class CompanionMergeTest {
                     lyricsState = LyricsState.Idle,
                     telemetry = DeviceTelemetry(batteryPercent = 88, isWifiConnected = true),
                     focusTimer = FocusTimerState(),
-                    ramadanMode = false,
                     onOpenPairing = {},
                     onRefreshSync = {},
                     onClearEvents = {},
@@ -250,7 +249,6 @@ class CompanionMergeTest {
                     onToggleFocusTimer = {},
                     onResetFocusTimer = {},
                     onCaptureClipboard = {},
-                    onToggleRamadan = {},
                     onNavigateTab = {},
                 )
             }

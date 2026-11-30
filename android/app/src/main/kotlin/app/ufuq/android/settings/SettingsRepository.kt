@@ -47,8 +47,9 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             otherAppsAllowed = p[OTHER_ALLOWED] ?: d.otherAppsAllowed,
             silenceEnabled = p[SILENCE] ?: d.silenceEnabled,
             silenceMinutes = (p[SILENCE_MIN] ?: d.silenceMinutes).coerceIn(AppSettings.SILENCE_RANGE),
-            ramadanManual = p[RAMADAN] ?: d.ramadanManual,
             followLocation = p[FOLLOW] ?: d.followLocation,
+            prayerEnabled = p[PRAYER_ENABLED] ?: d.prayerEnabled,
+            onboardingCompleted = p[ONBOARDING_COMPLETED] ?: d.onboardingCompleted,
             themeMode = p[THEME_MODE]?.let { name -> ThemeMode.entries.firstOrNull { it.name == name } } ?: d.themeMode,
             colorTheme = p[COLOR_THEME]?.let { name -> ColorThemeOption.entries.firstOrNull { it.name == name } } ?: d.colorTheme,
             prayerAlertsEnabled = p[PRAYER_ALERTS] ?: d.prayerAlertsEnabled,
@@ -73,8 +74,9 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         p[OTHER_ALLOWED] = s.otherAppsAllowed
         p[SILENCE] = s.silenceEnabled
         p[SILENCE_MIN] = s.silenceMinutes.coerceIn(AppSettings.SILENCE_RANGE)
-        p[RAMADAN] = s.ramadanManual
         p[FOLLOW] = s.followLocation
+        p[PRAYER_ENABLED] = s.prayerEnabled
+        p[ONBOARDING_COMPLETED] = s.onboardingCompleted
         p[THEME_MODE] = s.themeMode.name
         p[COLOR_THEME] = s.colorTheme.name
         p[PRAYER_ALERTS] = s.prayerAlertsEnabled
@@ -98,8 +100,9 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val OTHER_ALLOWED = androidx.datastore.preferences.core.stringSetPreferencesKey("other_apps_allowed")
         val SILENCE = booleanPreferencesKey("silence")
         val SILENCE_MIN = intPreferencesKey("silence_minutes")
-        val RAMADAN = booleanPreferencesKey("ramadan_manual")
         val FOLLOW = booleanPreferencesKey("follow_location")
+        val PRAYER_ENABLED = booleanPreferencesKey("prayer_enabled")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val COLOR_THEME = stringPreferencesKey("color_theme")
         val PRAYER_ALERTS = booleanPreferencesKey("prayer_alerts")

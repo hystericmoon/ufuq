@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -23,10 +25,13 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Pause
@@ -61,10 +66,11 @@ import app.ufuq.android.data.SyncEventEntity
 import app.ufuq.android.media.LyricsState
 import app.ufuq.android.system.DeviceTelemetry
 import app.ufuq.android.ui.components.AudioWaveformIndicator
-import app.ufuq.android.ui.components.DroppyCapsuleButton
-import app.ufuq.android.ui.components.DroppySegmentedPill
+import app.ufuq.android.ui.components.UfuqCapsuleButton
+import app.ufuq.android.ui.components.UfuqSegmentedPill
 import app.ufuq.android.ui.components.EmptyGlassState
 import app.ufuq.android.ui.components.GlassCard
+import app.ufuq.android.ui.components.LiquidGlassSlider
 import app.ufuq.android.ui.components.RollingText
 import app.ufuq.android.ui.components.SectionHeader
 import app.ufuq.android.ui.components.UsageArcRing
@@ -84,7 +90,6 @@ fun PulseScreen(
     lyricsState: LyricsState,
     telemetry: DeviceTelemetry,
     focusTimer: FocusTimerState,
-    ramadanMode: Boolean,
     onOpenPairing: () -> Unit,
     onRefreshSync: () -> Unit,
     onClearEvents: () -> Unit,
@@ -99,15 +104,24 @@ fun PulseScreen(
     onToggleFocusTimer: () -> Unit,
     onResetFocusTimer: () -> Unit,
     onCaptureClipboard: () -> Unit,
-    onToggleRamadan: (Boolean) -> Unit,
     onNavigateTab: (CompanionTab) -> Unit,
     modifier: Modifier = Modifier,
+    isMacRemote: Boolean = false,
+    effectiveDndActive: Boolean = telemetry.isDndEnabled,
+    effectiveDndReady: Boolean = telemetry.hasDndPermission,
+    effectiveMuted: Boolean = telemetry.isMediaMuted,
+    effectiveVolumeFraction: Float = telemetry.mediaVolumeFraction,
+    onVolumeChange: (Float) -> Unit = {},
+    macShortcuts: List<String> = emptyList(),
+    onLockMac: () -> Unit = {},
+    onSleepMac: () -> Unit = {},
+    onRunShortcut: (String) -> Unit = {},
 ) {
     val safeIndex = activeSegmentIndex.coerceIn(0, 2)
-    val pulseSegments = remember { listOf("AI & Agents", "Now Playing", "Droplets") }
+    val pulseSegments = remember { listOf("AI & Agents", "Now Playing", "Controls") }
 
     Column(modifier = modifier.fillMaxSize()) {
-        DroppySegmentedPill(
+        UfuqSegmentedPill(
             options = pulseSegments,
             selectedIndex = safeIndex,
             onSelect = onSelectSegment,
@@ -128,6 +142,7 @@ fun PulseScreen(
 
                 1 -> MediaLyricsDeck(
                     nowPlaying = nowPlaying,
+                    isMacRemote = isMacRemote,
                     positionMs = mediaPositionMs,
                     lyricsState = lyricsState,
                     onOpenMediaAccess = onOpenMediaAccess,
@@ -139,20 +154,28 @@ fun PulseScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                else -> StatusAndDropletsDeck(
+                else -> StatusAndControlsDeck(
                     syncState = syncState,
                     telemetry = telemetry,
                     focusTimer = focusTimer,
-                    ramadanMode = ramadanMode,
+                    isMacRemote = isMacRemote,
+                    effectiveDndActive = effectiveDndActive,
+                    effectiveDndReady = effectiveDndReady,
+                    effectiveMuted = effectiveMuted,
+                    effectiveVolumeFraction = effectiveVolumeFraction,
+                    macShortcuts = macShortcuts,
                     onToggleDnd = onToggleDnd,
                     onToggleMuteMedia = onToggleMuteMedia,
+                    onVolumeChange = onVolumeChange,
                     onToggleFocusTimer = onToggleFocusTimer,
                     onResetFocusTimer = onResetFocusTimer,
                     onCaptureClipboard = onCaptureClipboard,
                     onRefreshSync = onRefreshSync,
-                    onToggleRamadan = onToggleRamadan,
                     onOpenPairing = onOpenPairing,
                     onNavigateTab = onNavigateTab,
+                    onLockMac = onLockMac,
+                    onSleepMac = onSleepMac,
+                    onRunShortcut = onRunShortcut,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -163,6 +186,7 @@ fun PulseScreen(
 @Composable
 private fun MediaLyricsDeck(
     nowPlaying: CompanionNowPlayingState,
+    isMacRemote: Boolean,
     positionMs: Long,
     lyricsState: LyricsState,
     onOpenMediaAccess: () -> Unit,
@@ -182,7 +206,7 @@ private fun MediaLyricsDeck(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (!nowPlaying.hasMediaAccess) {
+        if (!nowPlaying.isActive && !nowPlaying.hasMediaAccess && !isMacRemote) {
             item(key = "enable_media_access") {
                 EmptyGlassState(
                     icon = Icons.Rounded.MusicNote,
@@ -199,8 +223,14 @@ private fun MediaLyricsDeck(
                 EmptyGlassState(
                     icon = Icons.Rounded.MusicNote,
                     title = "Nothing Playing Right Now",
-                    description = "Play music in Spotify, YouTube Music, Apple Music, or your browser. Album-art lighting and live synced lyrics will appear automatically.",
+                    description = if (isMacRemote) {
+                        "Play music on your Mac (Spotify, Apple Music, YouTube, etc.) to see live controls and synced lyrics here."
+                    } else {
+                        "Play music in Spotify, YouTube Music, Apple Music, or your browser. Album-art lighting and live synced lyrics will appear automatically."
+                    },
                     accent = ufuq.prayerAccent,
+                    actionLabel = if (!nowPlaying.hasMediaAccess) "Allow Phone Media Access" else null,
+                    onAction = if (!nowPlaying.hasMediaAccess) onOpenMediaAccess else null,
                 )
             }
         } else {
@@ -259,7 +289,11 @@ private fun MediaLyricsDeck(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = nowPlaying.artist,
+                                    text = if (nowPlaying.sourceLabel.isNotBlank()) {
+                                        "${nowPlaying.artist} · ${nowPlaying.sourceLabel}".trimStart(' ', '·')
+                                    } else {
+                                        nowPlaying.artist
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = accent,
                                     maxLines = 1,
@@ -328,20 +362,28 @@ private fun MediaLyricsDeck(
 }
 
 @Composable
-private fun StatusAndDropletsDeck(
+private fun StatusAndControlsDeck(
     syncState: CompanionSyncUiState,
     telemetry: DeviceTelemetry,
     focusTimer: FocusTimerState,
-    ramadanMode: Boolean,
+    isMacRemote: Boolean,
+    effectiveDndActive: Boolean,
+    effectiveDndReady: Boolean,
+    effectiveMuted: Boolean,
+    effectiveVolumeFraction: Float,
+    macShortcuts: List<String>,
     onToggleDnd: () -> Unit,
     onToggleMuteMedia: () -> Unit,
+    onVolumeChange: (Float) -> Unit,
     onToggleFocusTimer: () -> Unit,
     onResetFocusTimer: () -> Unit,
     onCaptureClipboard: () -> Unit,
     onRefreshSync: () -> Unit,
-    onToggleRamadan: (Boolean) -> Unit,
     onOpenPairing: () -> Unit,
     onNavigateTab: (CompanionTab) -> Unit,
+    onLockMac: () -> Unit,
+    onSleepMac: () -> Unit,
+    onRunShortcut: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val ufuq = LocalUfuqColors.current
@@ -352,44 +394,84 @@ private fun StatusAndDropletsDeck(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item(key = "droplets_grid") {
-            SectionHeader(title = "Companion Droplets")
+            SectionHeader(title = if (isMacRemote) "Mac Remote & Controls" else "Quick Controls")
             Spacer(Modifier.height(10.dp))
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    DropletBentoTile(
+                    ControlBentoTile(
                         icon = Icons.Rounded.DoNotDisturbOn,
-                        title = "Silence / DND",
+                        title = if (isMacRemote) "Silence Mac" else "Silence / DND",
                         subtitle = when {
-                            !telemetry.hasDndPermission -> "Grant access"
-                            telemetry.isDndEnabled -> "Active"
+                            !effectiveDndReady -> if (isMacRemote) "Set Shortcut on Mac" else "Grant access"
+                            effectiveDndActive -> "Active"
                             else -> "Off"
                         },
-                        accent = if (telemetry.isDndEnabled) ufuq.warning else ufuq.antigravityAccent,
-                        isActive = telemetry.isDndEnabled,
+                        accent = if (effectiveDndActive) ufuq.warning else ufuq.antigravityAccent,
+                        isActive = effectiveDndActive,
                         testTag = "droplet_dnd",
                         onClick = onToggleDnd,
                         modifier = Modifier.weight(1f),
                     )
-                    DropletBentoTile(
-                        icon = if (telemetry.isMediaMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                        title = "Mute Media",
-                        subtitle = if (telemetry.isMediaMuted) "Muted" else "${(telemetry.mediaVolumeFraction * 100).toInt()}% vol",
-                        accent = if (telemetry.isMediaMuted) ufuq.critical else ufuq.horizonCyan,
-                        isActive = telemetry.isMediaMuted,
+                    ControlBentoTile(
+                        icon = if (effectiveMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                        title = if (isMacRemote) "Mute Mac" else "Mute Media",
+                        subtitle = if (effectiveMuted) "Muted" else "${(effectiveVolumeFraction * 100).toInt()}% vol",
+                        accent = if (effectiveMuted) ufuq.critical else ufuq.horizonCyan,
+                        isActive = effectiveMuted,
                         testTag = "droplet_mute_media",
                         onClick = onToggleMuteMedia,
                         modifier = Modifier.weight(1f),
                     )
                 }
 
+                GlassCard(accentGlow = ufuq.horizonCyan) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (effectiveMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                            contentDescription = if (isMacRemote) "Mac volume" else "Media volume",
+                            tint = ufuq.horizonCyan,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = if (isMacRemote) "Mac Volume" else "Phone Volume",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = if (effectiveMuted) "Muted" else "${(effectiveVolumeFraction * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            LiquidGlassSlider(
+                                value = if (effectiveMuted) 0f else effectiveVolumeFraction,
+                                onValueChange = onVolumeChange,
+                                activeColor = ufuq.horizonCyan,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("droplet_volume_slider"),
+                            )
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    DropletBentoTile(
+                    ControlBentoTile(
                         icon = Icons.Rounded.Timer,
                         title = "Focus Timer",
                         subtitle = if (focusTimer.isRunning) "${focusTimer.formatted} live" else "${focusTimer.formatted} ready",
@@ -399,7 +481,7 @@ private fun StatusAndDropletsDeck(
                         onClick = onToggleFocusTimer,
                         modifier = Modifier.weight(1f),
                     )
-                    DropletBentoTile(
+                    ControlBentoTile(
                         icon = Icons.Rounded.ContentPaste,
                         title = "Clip Capture",
                         subtitle = "Snapshot phone",
@@ -411,30 +493,74 @@ private fun StatusAndDropletsDeck(
                     )
                 }
 
-                Row(
+                ControlBentoTile(
+                    icon = Icons.Rounded.FileUpload,
+                    title = "Quick Share",
+                    subtitle = "Stage files",
+                    accent = ufuq.prayerAccent,
+                    isActive = false,
+                    testTag = "droplet_beam",
+                    onClick = { onNavigateTab(CompanionTab.TRAY) },
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    DropletBentoTile(
-                        icon = Icons.Rounded.NightsStay,
-                        title = "Ramadan Mode",
-                        subtitle = if (ramadanMode) "Imsak & Iftar on" else "Off",
-                        accent = ufuq.warning,
-                        isActive = ramadanMode,
-                        testTag = "droplet_ramadan",
-                        onClick = { onToggleRamadan(!ramadanMode) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    DropletBentoTile(
-                        icon = Icons.Rounded.FileUpload,
-                        title = "Beam Tray",
-                        subtitle = "Stage files",
-                        accent = ufuq.prayerAccent,
-                        isActive = false,
-                        testTag = "droplet_beam",
-                        onClick = { onNavigateTab(CompanionTab.TRAY) },
-                        modifier = Modifier.weight(1f),
-                    )
+                )
+
+                if (isMacRemote) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ControlBentoTile(
+                            icon = Icons.Rounded.Lock,
+                            title = "Lock Mac",
+                            subtitle = "Instant screen lock",
+                            accent = ufuq.critical,
+                            isActive = false,
+                            testTag = "droplet_lock_mac",
+                            onClick = onLockMac,
+                            modifier = Modifier.weight(1f),
+                        )
+                        ControlBentoTile(
+                            icon = Icons.Rounded.Bedtime,
+                            title = "Sleep Screen",
+                            subtitle = "Turn off display",
+                            accent = ufuq.antigravityAccent,
+                            isActive = false,
+                            testTag = "droplet_sleep_mac",
+                            onClick = onSleepMac,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    if (macShortcuts.isNotEmpty()) {
+                        GlassCard(accentGlow = ufuq.antigravityAccent) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Bolt,
+                                        contentDescription = null,
+                                        tint = ufuq.antigravityAccent,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = "Mac Shortcuts",
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                }
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(macShortcuts, key = { it }) { shortcut ->
+                                        UfuqCapsuleButton(
+                                            label = shortcut,
+                                            primary = false,
+                                            onClick = { onRunShortcut(shortcut) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -455,12 +581,12 @@ private fun StatusAndDropletsDeck(
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            DroppyCapsuleButton(
+                            UfuqCapsuleButton(
                                 label = "Reset",
                                 primary = false,
                                 onClick = onResetFocusTimer,
                             )
-                            DroppyCapsuleButton(
+                            UfuqCapsuleButton(
                                 label = if (focusTimer.isRunning) "Pause" else "Resume",
                                 primary = true,
                                 onClick = onToggleFocusTimer,
@@ -636,7 +762,7 @@ private fun StatusAndDropletsDeck(
 }
 
 @Composable
-private fun DropletBentoTile(
+private fun ControlBentoTile(
     icon: ImageVector,
     title: String,
     subtitle: String,

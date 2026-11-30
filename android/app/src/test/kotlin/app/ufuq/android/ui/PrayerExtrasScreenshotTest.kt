@@ -35,7 +35,7 @@ import kotlin.test.assertEquals
 @Config(qualifiers = "w360dp-h800dp-xhdpi")
 class PrayerExtrasScreenshotTest {
     private val actions = ExtrasActions()
-    private val on = AppSettings(silenceEnabled = true, silenceMinutes = 20, ramadanManual = true, followLocation = true)
+    private val on = AppSettings(silenceEnabled = true, silenceMinutes = 20, followLocation = true)
 
     @Test fun silenceNeedsAccess() = capture("settings-a4-silence-needs-access") {
         Column(Modifier.width(360.dp).background(Tokens.Bg).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

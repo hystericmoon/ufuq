@@ -304,11 +304,26 @@ fun IslandContent(
     onPeekDismiss: () -> Unit,
     onPeekHold: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    onHoverChanged: (Boolean) -> Unit = {},
     reduceMotion: Boolean = LocalReduceMotion.current,
 ) {
+    val hoverChangedNow by rememberUpdatedState(onHoverChanged)
     AnimatedContent(
         targetState = mode,
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val e = awaitPointerEvent()
+                        when (e.type) {
+                            PointerEventType.Enter -> hoverChangedNow(true)
+                            PointerEventType.Exit -> hoverChangedNow(false)
+                            else -> Unit
+                        }
+                    }
+                }
+            },
         contentKey = { it.kind },
         transitionSpec = {
             val enter = if (reduceMotion) {

@@ -31,6 +31,7 @@ data class IslandViewState(
     val mode: NotchState = NotchState.Collapsed,
     val pill: PillModel? = null,
     val pages: List<IslandPageModel> = emptyList(),
+    val expandOrigin: ExpandOrigin? = null,
 )
 
 /**
@@ -82,6 +83,28 @@ class IslandController(
 
     fun pillClicked() = synchronized(lock) {
         if (!machine.isExpanded) open(ExpandOrigin.CLICK)
+        publish(clock())
+    }
+
+    /** Pointer lingered on the collapsed pill; expands only when [DesktopSettings.hoverToOpen] is on. */
+    fun hoverEntered() = synchronized(lock) {
+        if (!settings.hoverToOpen || machine.isExpanded) return@synchronized
+        beforeOpen()
+        machine.mouseEntered(hoverEnabled = true)
+        publish(clock())
+    }
+
+    /** Pointer left the island; collapses only when opened by hover. */
+    fun hoverExited() = synchronized(lock) {
+        if (!machine.isExpanded || machine.origin != ExpandOrigin.HOVER) return@synchronized
+        machine.mouseExited()
+        publish(clock())
+    }
+
+    /** Window lost focus after the user clicked outside; collapses without stealing focus back. */
+    fun clickedOutside() = synchronized(lock) {
+        if (!machine.isExpanded) return@synchronized
+        machine.collapse()
         publish(clock())
     }
 
@@ -137,7 +160,7 @@ class IslandController(
         val pill = PillMapper.from(arbiter.layout(activities, now), now)
         val progress = runCatching { PrayerProgress.at(now, prayer) }.getOrNull()
         val pages = IslandPages.all(progress, usage, strings)
-        _state.value = IslandViewState(machine.state, pill, pages)
+        _state.value = IslandViewState(machine.state, pill, pages, machine.origin)
     }
 
     /** Reads the usage logs and queues peeks for new alerts. */

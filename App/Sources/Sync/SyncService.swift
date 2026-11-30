@@ -25,6 +25,8 @@ final class SyncService: ObservableObject {
     var contentProvider: @Sendable () async -> SyncSnapshotContent = { SyncSnapshotContent() }
     /// Called on the main actor when the paired phone beams an item to the Mac.
     var onBeamReceived: (@MainActor (SyncBeamPayload) -> Void)?
+    /// Called when the paired phone sends a remote command (volume, mute, DND, media).
+    var onCommand: (@Sendable (SyncCommand) async -> SyncCommandResult)?
 
     /// True once a phone has connected with the current key.
     var hasPairedPhone: Bool { lastSeen != nil }
@@ -44,6 +46,13 @@ final class SyncService: ObservableObject {
         let defaults = UserDefaults.standard
         connectedPhone = defaults.string(forKey: Self.phoneNameKey)
         if let seen = defaults.object(forKey: Self.lastSeenKey) as? Date { lastSeen = seen }
+    }
+
+    init(previewConnectedPhone: String?, lastSeen: Date?, isRunning: Bool = true, keyStore: SyncKeyStore) {
+        self.keyStore = keyStore
+        self.connectedPhone = previewConnectedPhone
+        self.lastSeen = lastSeen
+        self.isRunning = isRunning
     }
 
     private var deviceID: String {
@@ -69,6 +78,7 @@ final class SyncService: ObservableObject {
         let revision = pairingRevision
         // Strong on purpose: the router lives in `server`, which `stop()` releases.
         let service = self
+        let commandHandler = onCommand
         let router = SyncRouter(
             sealer: sealer, log: log, content: { await provider() },
             onAuthenticated: { name, at in
@@ -77,6 +87,12 @@ final class SyncService: ObservableObject {
             beamStore: beamStore,
             onBeamReceived: { payload in
                 await MainActor.run { service.onBeamReceived?(payload) }
+            },
+            onCommand: { command in
+                guard let commandHandler else {
+                    return SyncCommandResult(ok: false, message: "Remote command handler unavailable")
+                }
+                return await commandHandler(command)
             })
         let savedPort = UserDefaults.standard.integer(forKey: Self.preferredPortKey)
         let preferredPort = (1...65535).contains(savedPort) ? UInt16(savedPort) : nil
@@ -155,10 +171,11 @@ final class SyncService: ObservableObject {
         return true
     }
 
-    func beamClipboard(_ text: String) {
+    func beamClipboard(_ text: String, autoSynced: Bool = false) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let id = UUID().uuidString.lowercased()
+        let uuid = UUID().uuidString.lowercased()
+        let id = autoSynced ? "auto-clip-\(uuid)" : uuid
         let preview = String(trimmed.prefix(80))
         let item = SyncBeamItem(
             id: id, kind: .clipboard, title: preview, mimeType: "text/plain",
@@ -166,7 +183,13 @@ final class SyncService: ObservableObject {
         )
         let store = beamStore
         Task { await store.add(item) }
-        publish(PeekEvent(id: "beam-\(id)", moduleID: "beam", title: "Beamed from Mac", message: preview, priority: .normal))
+        publish(PeekEvent(
+            id: "beam-\(id)",
+            moduleID: "beam",
+            title: autoSynced ? "Clipboard synced" : "Beamed from Mac",
+            message: preview,
+            priority: .normal
+        ))
     }
 
     func beamLink(_ urlString: String) {

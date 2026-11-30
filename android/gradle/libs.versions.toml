@@ -18,6 +18,7 @@ composeMultiplatform = "1.12.2"
 composeMaterial3Desktop = "1.9.0"
 jnativehook = "2.2.2"
 jna = "5.19.1"
+sqliteJdbc = "3.41.2.2"
 camerax = "1.4.2"
 zxing = "3.5.3"
 ksp = "2.3.5"
@@ -75,6 +76,7 @@ compose-mp-ui-test = { module = "org.jetbrains.compose.ui:ui-test", version.ref 
 jnativehook = { module = "com.github.kwhat:jnativehook", version.ref = "jnativehook" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
+sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqliteJdbc" }
 
 [plugins]
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
