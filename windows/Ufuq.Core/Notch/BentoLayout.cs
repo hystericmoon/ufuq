@@ -144,8 +144,64 @@ public sealed record BentoWidgetPreferences
     public HashSet<BentoWidgetId> Hidden { get; init; } = [];
     public Dictionary<BentoWidgetId, BentoWidgetSpan> Spans { get; init; } = [];
 
+    private static readonly BentoWidgetSpan[] CycleOrder =
+    [
+        new(1, 1), new(2, 1), new(2, 2), new(3, 2), new(4, 2), new(1, 2), new(3, 1), new(4, 1),
+    ];
+
     public BentoWidgetSpan SpanOf(BentoWidgetId id) =>
         Spans.TryGetValue(id, out var s) ? s : id.DefaultSpan();
+
+    public BentoWidgetPreferences ToggleHidden(BentoWidgetId id)
+    {
+        var next = new HashSet<BentoWidgetId>(Hidden);
+        if (!next.Add(id)) next.Remove(id);
+        return this with { Hidden = next };
+    }
+
+    public BentoWidgetPreferences ShowAll() => this with { Hidden = [] };
+
+    public BentoWidgetPreferences SetSpan(BentoWidgetId id, BentoWidgetSpan span)
+    {
+        var next = new Dictionary<BentoWidgetId, BentoWidgetSpan>(Spans) { [id] = span };
+        return this with { Spans = next };
+    }
+
+    public BentoWidgetPreferences CycleSpan(BentoWidgetId id)
+    {
+        var cur = SpanOf(id);
+        var idx = Array.FindIndex(CycleOrder, s => s.Cols == cur.Cols && s.Rows == cur.Rows);
+        var nextSpan = CycleOrder[(idx + 1) % CycleOrder.Length];
+        return SetSpan(id, nextSpan);
+    }
+
+    public BentoWidgetPreferences MoveBy(BentoWidgetId id, int delta, IReadOnlyList<BentoWidgetId> visibleOrder)
+    {
+        var visIdx = -1;
+        for (var i = 0; i < visibleOrder.Count; i++)
+        {
+            if (visibleOrder[i] == id) { visIdx = i; break; }
+        }
+        var targetVisIdx = visIdx + delta;
+        if (visIdx < 0 || targetVisIdx < 0 || targetVisIdx >= visibleOrder.Count) return this;
+        return MoveTo(id, visibleOrder[targetVisIdx]);
+    }
+
+    public BentoWidgetPreferences MoveTo(BentoWidgetId source, BentoWidgetId target)
+    {
+        if (source == target) return this;
+        var list = new List<BentoWidgetId>(Order);
+        foreach (var id in BentoWidgetIdExtensions.DefaultOrder)
+        {
+            if (!list.Contains(id)) list.Add(id);
+        }
+        var srcIdx = list.IndexOf(source);
+        var dstIdx = list.IndexOf(target);
+        if (srcIdx < 0 || dstIdx < 0) return this;
+        list.RemoveAt(srcIdx);
+        list.Insert(dstIdx, source);
+        return this with { Order = list };
+    }
 }
 
 /// <summary>Exact Mac Bento 5x2 dimensions and Jelly tokens.</summary>
@@ -157,6 +213,7 @@ public static class BentoLayout
     public const double RowHeight = 112;
     public const double SmallWidth = 144;
     public const double EditTrayHeight = 44;
+    public const double TrayRowHeight = 88;
     public static double BodyHeight => (2 * RowHeight) + Gap; // 232
 
     public static double SpanWidth(int cols)
@@ -177,8 +234,10 @@ public static class BentoLayout
         return (2 * Padding) + Math.Max(SpanWidth(gridColumns), minWidth);
     }
 
-    public static double PanelHeight(double stripHeight, bool customizing = false) =>
-        stripHeight + (2 * Padding) + BodyHeight + (customizing ? Gap + EditTrayHeight : 0);
+    public static double PanelHeight(double stripHeight, bool customizing = false, bool trayRow = false) =>
+        stripHeight + (2 * Padding) + BodyHeight
+        + (trayRow ? Gap + TrayRowHeight : 0)
+        + (customizing ? Gap + EditTrayHeight : 0);
 }
 
 public static class NotchGeometry

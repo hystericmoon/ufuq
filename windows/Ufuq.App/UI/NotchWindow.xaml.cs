@@ -1,20 +1,34 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
+using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.UI;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Ufuq.App.Platform;
 using Ufuq.App.Services;
+using Ufuq.Core.Agents;
+using Ufuq.Core.GitHub;
+using Ufuq.Core.Meetings;
 using Ufuq.Core.Notch;
 using Ufuq.Core.Prayer;
 using Ufuq.Core.Settings;
+using Ufuq.Core.Tray;
 using Ufuq.Core.Usage;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using Windows.Graphics;
+using Windows.Storage.Pickers;
+using Windows.Storage.Streams;
 using Windows.System;
 using Windows.UI;
 using WinRT.Interop;
@@ -26,13 +40,16 @@ internal sealed partial class NotchWindow : Window
 {
     private const uint TrayIconId = 1001;
     private const uint CmdOpen = 2001;
-    private const uint CmdSettings = 2002;
-    private const uint CmdUpdates = 2003;
-    private const uint CmdLaunchAtLogin = 2004;
-    private const uint CmdQuit = 2005;
+    private const uint CmdPairPhone = 2002;
+    private const uint CmdSetupGuide = 2003;
+    private const uint CmdSettings = 2004;
+    private const uint CmdUpdates = 2005;
+    private const uint CmdLaunchAtLogin = 2006;
+    private const uint CmdQuit = 2007;
 
     private readonly IslandController _controller;
     private readonly Action _onOpenUpdates;
+    private readonly Action _onOpenOnboarding;
     private readonly Action _onQuit;
     private readonly IntPtr _hwnd;
     private readonly NativeWin32.WndProcDelegate _wndProcDelegate;
@@ -40,9 +57,15 @@ internal sealed partial class NotchWindow : Window
 
     private IntPtr _prevForeground;
     private IntPtr _trayIconHandle;
+    private Compositor? _compositor;
+    private SpriteVisual? _glassVisual;
+    private CanvasGeometry? _glassGeometry;
     private bool _pointerInside;
     private bool _pointerPressed;
     private double _pointerRelX;
+
+    private string? _cachedArtKey;
+    private BitmapImage? _cachedArtImage;
 
     private CancellationTokenSource? _hoverOpenCts;
     private CancellationTokenSource? _hoverCloseCts;
@@ -63,10 +86,15 @@ internal sealed partial class NotchWindow : Window
 
     private IslandViewSnapshot _latest;
 
-    public NotchWindow(IslandController controller, Action onOpenUpdates, Action onQuit)
+    public NotchWindow(
+        IslandController controller,
+        Action onOpenUpdates,
+        Action onOpenOnboarding,
+        Action onQuit)
     {
         _controller = controller;
         _onOpenUpdates = onOpenUpdates;
+        _onOpenOnboarding = onOpenOnboarding;
         _onQuit = onQuit;
         _latest = controller.Current;
 
@@ -82,8 +110,11 @@ internal sealed partial class NotchWindow : Window
         AppWindow.IsShownInSwitchers = false;
 
         _hwnd = WindowNative.GetWindowHandle(this);
+        NativeWin32.ConfigureBorderlessDwm(_hwnd);
         NativeWin32.ConfigureNotchToolWindow(_hwnd, focusable: false);
         NativeWin32.AddClipboardFormatListener(_hwnd);
+
+        SetupGlassVisual();
 
         _wndProcDelegate = WndProc;
         _prevWndProc = NativeWin32.SetWindowLongPtr(
@@ -128,8 +159,7 @@ internal sealed partial class NotchWindow : Window
         _latest = snap;
 
         var expanded = snap.Mode == NotchStateKind.Expanded;
-        var focusable = expanded;
-        NativeWin32.ConfigureNotchToolWindow(_hwnd, focusable);
+        NativeWin32.ConfigureNotchToolWindow(_hwnd, focusable: expanded);
         if (expanded && snap.ExpandOrigin != ExpandOrigin.Hover)
         {
             NativeWin32.SetForegroundWindow(_hwnd);
@@ -140,9 +170,9 @@ internal sealed partial class NotchWindow : Window
 
         CollapsedPanel.Visibility = snap.Mode == NotchStateKind.Collapsed ? Visibility.Visible : Visibility.Collapsed;
         PeekPanel.Visibility = snap.Mode == NotchStateKind.Peek ? Visibility.Visible : Visibility.Collapsed;
+        HudPanel.Visibility = snap.Mode == NotchStateKind.Hud ? Visibility.Visible : Visibility.Collapsed;
         ExpandedPanel.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
 
-        // Compute target dimensions (matching Mac NotchGeometry + BentoLayout 1:1)
         var (w, h, r) = ComputeTargetSize(snap);
         var growing = w > _targetW || h > _targetH;
         _targetW = w;
@@ -178,6 +208,9 @@ internal sealed partial class NotchWindow : Window
             case NotchStateKind.Peek:
                 RenderPeek(snap);
                 break;
+            case NotchStateKind.Hud:
+                RenderHud(snap);
+                break;
             case NotchStateKind.Expanded:
                 RenderExpanded(snap, w);
                 break;
@@ -190,10 +223,12 @@ internal sealed partial class NotchWindow : Window
         {
             case NotchStateKind.Peek:
                 return (NotchGeometry.PeekWidth, NotchGeometry.PeekHeight, NotchGeometry.PeekRadius);
+            case NotchStateKind.Hud:
+                return (NotchGeometry.HudWidth, NotchGeometry.HudHeight, NotchGeometry.PeekRadius);
             case NotchStateKind.Expanded:
                 var cols = Math.Max(4, snap.BentoPlan.TotalColumns);
                 var w = BentoLayout.PanelWidth(cols, snap.IsEditMode);
-                var h = BentoLayout.PanelHeight(NotchGeometry.CollapsedHeight, snap.IsEditMode);
+                var h = BentoLayout.PanelHeight(NotchGeometry.CollapsedHeight, snap.IsEditMode, snap.IsTrayRowShown);
                 return (w, h, snap.Settings.ShapeStyle.ExpandedRadius());
             default:
                 var baseW = NotchGeometry.CollapsedWidth;
@@ -204,19 +239,40 @@ internal sealed partial class NotchWindow : Window
         }
     }
 
+    private void SetupGlassVisual()
+    {
+        try
+        {
+            var hostVisual = ElementCompositionPreview.GetElementVisual(GlassBackdropHost);
+            _compositor = hostVisual.Compositor;
+            _glassVisual = _compositor.CreateSpriteVisual();
+            _glassVisual.Brush = _compositor.CreateHostBackdropBrush();
+            _glassVisual.IsVisible = false;
+            ElementCompositionPreview.SetElementChildVisual(GlassBackdropHost, _glassVisual);
+        }
+        catch
+        {
+            _glassVisual = null;
+        }
+    }
+
     private void UpdateSurfaceStyle(IslandViewSnapshot snap)
     {
         var glass = snap.Settings.GlassAmount;
-        if (glass <= 0.02)
+        var showGlass = snap.Mode == NotchStateKind.Expanded && glass > 0.02;
+        JellyPath.Stroke = null;
+        JellyPath.StrokeThickness = 0;
+
+        if (!showGlass)
         {
             JellyPath.Fill = new SolidColorBrush(Color.FromArgb(255, 0, 0, 0));
-            JellyPath.Stroke = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255));
+            if (_glassVisual is not null) _glassVisual.IsVisible = false;
         }
         else
         {
-            var alpha = (byte)Math.Clamp(242 - (glass * 34), 200, 248);
+            var alpha = (byte)Math.Clamp(225 - (glass * 85), 130, 230);
             JellyPath.Fill = new SolidColorBrush(Color.FromArgb(alpha, 10, 10, 13));
-            JellyPath.Stroke = new SolidColorBrush(Color.FromArgb((byte)(28 + glass * 24), 255, 255, 255));
+            if (_glassVisual is not null) _glassVisual.IsVisible = true;
         }
     }
 
@@ -229,7 +285,7 @@ internal sealed partial class NotchWindow : Window
         var pxW = (int)Math.Ceiling(dipW * scale);
         var pxH = (int)Math.Ceiling(dipH * scale);
         var pxX = mon.Left + ((monW - pxW) / 2);
-        var pxY = mon.Top; // Flush with top screen edge (exact Mac parity)
+        var pxY = mon.Top;
         AppWindow.MoveAndResize(new RectInt32(pxX, pxY, pxW, pxH));
         RootGrid.Width = dipW;
         RootGrid.Height = dipH;
@@ -269,6 +325,7 @@ internal sealed partial class NotchWindow : Window
     private void RenderJelly()
     {
         var canvasW = RootGrid.Width > 0 ? RootGrid.Width : _targetW + 28;
+        var canvasH = RootGrid.Height > 0 ? RootGrid.Height : _targetH + 16;
         JellyPath.Data = JellyPathBuilder.Create(
             canvasW,
             _animW.Value,
@@ -276,6 +333,27 @@ internal sealed partial class NotchWindow : Window
             _animR.Value,
             NotchGeometry.EarRadius,
             _animLean.Value);
+
+        if (_glassVisual is { IsVisible: true } && _compositor is not null)
+        {
+            _glassVisual.Size = new Vector2((float)canvasW, (float)canvasH);
+            var nextGeom = JellyPathBuilder.CreateWin2D(
+                canvasW,
+                _animW.Value,
+                _animH.Value,
+                _animR.Value,
+                NotchGeometry.EarRadius,
+                _animLean.Value);
+            if (nextGeom is not null)
+            {
+                var compPath = new CompositionPath(nextGeom);
+                var pathGeom = _compositor.CreatePathGeometry(compPath);
+                _glassVisual.Clip = _compositor.CreateGeometricClip(pathGeom);
+                _glassGeometry?.Dispose();
+                _glassGeometry = nextGeom;
+            }
+        }
+
         ContentHost.Width = Math.Max(100, _animW.Value);
         ContentHost.Height = Math.Max(24, _animH.Value);
     }
@@ -285,9 +363,7 @@ internal sealed partial class NotchWindow : Window
         CollapsedLeftText.Text = snap.Wings.Left?.Text ?? "Ufuq";
         var right = snap.Wings.RightWingShown;
         CollapsedRightText.Text = right?.Text ?? string.Empty;
-        CollapsedDot.Visibility = right is { Source: ActivitySource.Agent, IsAlert: true }
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        CollapsedDot.Visibility = right?.IsAlert == true ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RenderPeek(IslandViewSnapshot snap)
@@ -299,6 +375,26 @@ internal sealed partial class NotchWindow : Window
         PeekTitleText.Text = peek.Title;
         PeekAlertBadge.Visibility = critical ? Visibility.Visible : Visibility.Collapsed;
         PeekMessageText.Text = peek.Message;
+
+        if (!string.IsNullOrWhiteSpace(peek.ActionTitle) && !string.IsNullOrWhiteSpace(peek.ActionUrl))
+        {
+            PeekActionButton.Content = peek.ActionTitle;
+            PeekActionButton.Background = BrushFromHex(snap.Settings.Accent.ToHex());
+            PeekActionButton.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            PeekActionButton.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void RenderHud(IslandViewSnapshot snap)
+    {
+        if (snap.Hud is not { } hud) return;
+        HudIcon.Glyph = hud.Symbol;
+        HudValueText.Text = hud.Label;
+        HudBarHost.Children.Clear();
+        HudBarHost.Children.Add(MakeProgressBar((float)hud.Fraction, snap.Settings.Accent.ToHex()));
     }
 
     private void RenderExpanded(IslandViewSnapshot snap, double targetWidth)
@@ -306,6 +402,19 @@ internal sealed partial class NotchWindow : Window
         ExpandedPanel.Width = targetWidth;
         ExpandedLeftWing.Text = snap.Wings.Left?.Text ?? "Ufuq";
         ExpandedRightWing.Text = snap.Wings.RightWingShown?.Text ?? string.Empty;
+
+        var accentHex = snap.Settings.Accent.ToHex();
+        PairIcon.Foreground = BrushFromHex(snap.IsPhoneSyncRunning ? accentHex : 0xA1A1A6u);
+        if (snap.TrayItems.Count > 0)
+        {
+            TrayCountBadge.Text = snap.TrayItems.Count.ToString();
+            TrayCountBadge.Foreground = BrushFromHex(accentHex);
+            TrayCountBadge.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            TrayCountBadge.Visibility = Visibility.Collapsed;
+        }
 
         BentoGridContainer.Children.Clear();
         BentoGridContainer.ColumnDefinitions.Clear();
@@ -319,12 +428,11 @@ internal sealed partial class NotchWindow : Window
         BentoGridContainer.RowDefinitions.Add(new RowDefinition { Height = new GridLength(BentoLayout.RowHeight) });
         BentoGridContainer.RowDefinitions.Add(new RowDefinition { Height = new GridLength(BentoLayout.RowHeight) });
 
-        var accentHex = snap.Settings.Accent.ToHex();
         var tileRadius = Math.Max(8, snap.Settings.ShapeStyle.ExpandedRadius() - BentoLayout.Padding);
 
         foreach (var p in snap.BentoPlan.Placements)
         {
-            var card = BuildTileCard(p.Widget, snap, accentHex, tileRadius);
+            var card = BuildTileCard(p, snap, accentHex, tileRadius);
             Grid.SetColumn(card, p.Col);
             Grid.SetRow(card, p.Row);
             Grid.SetColumnSpan(card, p.Cols);
@@ -332,12 +440,16 @@ internal sealed partial class NotchWindow : Window
             BentoGridContainer.Children.Add(card);
         }
 
+        TrayBar.Visibility = snap.IsTrayRowShown ? Visibility.Visible : Visibility.Collapsed;
+        if (snap.IsTrayRowShown) RenderTrayRow(snap, accentHex);
+
         EditTrayBar.Visibility = snap.IsEditMode ? Visibility.Visible : Visibility.Collapsed;
         if (snap.IsEditMode) RenderEditBar(snap);
     }
 
-    private Border BuildTileCard(BentoWidgetId id, IslandViewSnapshot snap, uint accentHex, double radius)
+    private Border BuildTileCard(BentoGridPlacement placement, IslandViewSnapshot snap, uint accentHex, double radius)
     {
+        var id = placement.Widget;
         var border = new Border
         {
             Background = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255)),
@@ -349,18 +461,78 @@ internal sealed partial class NotchWindow : Window
             Padding = new Thickness(12),
         };
 
-        border.Child = id switch
+        var body = id switch
         {
             BentoWidgetId.Prayer => BuildPrayerTile(snap, accentHex),
             BentoWidgetId.Ai => BuildAiTile(snap, accentHex),
+            BentoWidgetId.Agents => BuildAgentsTile(snap, accentHex),
+            BentoWidgetId.Actions => BuildActionsTile(snap, accentHex),
+            BentoWidgetId.Meetings => BuildMeetingsTile(snap, accentHex),
+            BentoWidgetId.Transcribe => BuildTranscribeTile(snap, accentHex),
             BentoWidgetId.Timer => BuildTimerTile(snap, accentHex),
-            BentoWidgetId.NowPlaying => BuildNowPlayingTile(snap, accentHex),
+            BentoWidgetId.NowPlaying => BuildNowPlayingTile(snap, placement, accentHex),
             BentoWidgetId.System => BuildSystemTile(snap, accentHex),
             BentoWidgetId.Battery => BuildBatteryTile(snap, accentHex),
             BentoWidgetId.Clipboard => BuildClipboardTile(snap, accentHex),
             _ => BuildLabelTile(id.DisplayName(), "Ready"),
         };
+
+        if (!snap.IsEditMode)
+        {
+            border.Child = body;
+            return border;
+        }
+
+        var overlay = new Grid();
+        overlay.Children.Add(body);
+
+        var span = snap.Settings.Widgets.SpanOf(id);
+        var controls = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 3,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+
+        var leftBtn = MakeMiniEditButton("\uE76B", () => _controller.MoveWidgetBy(id, -1));
+        var rightBtn = MakeMiniEditButton("\uE76C", () => _controller.MoveWidgetBy(id, 1));
+        var spanBtn = new Button
+        {
+            Content = span.Label,
+            FontSize = 10,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Padding = new Thickness(6, 2, 6, 2),
+            CornerRadius = new CornerRadius(6),
+            Background = BrushFromHex(accentHex),
+            Foreground = BrushFromHex(0x000000),
+            BorderThickness = new Thickness(0),
+        };
+        spanBtn.Click += (_, _) => _controller.CycleWidgetSpan(id);
+
+        var hideBtn = MakeMiniEditButton("\uE711", () => _controller.ToggleWidgetHidden(id), 0xFF6B5Eu);
+        controls.Children.Add(leftBtn);
+        controls.Children.Add(rightBtn);
+        controls.Children.Add(spanBtn);
+        controls.Children.Add(hideBtn);
+
+        overlay.Children.Add(controls);
+        border.Child = overlay;
         return border;
+    }
+
+    private static Button MakeMiniEditButton(string glyph, Action onClick, uint fgHex = 0xFFFFFFu)
+    {
+        var btn = new Button
+        {
+            Content = new FontIcon { Glyph = glyph, FontSize = 9, Foreground = BrushFromHex(fgHex) },
+            Padding = new Thickness(5, 3, 5, 3),
+            CornerRadius = new CornerRadius(6),
+            Background = new SolidColorBrush(Color.FromArgb(180, 18, 18, 22)),
+            BorderThickness = new Thickness(0),
+        };
+        btn.Click += (_, _) => onClick();
+        return btn;
     }
 
     private static UIElement BuildPrayerTile(IslandViewSnapshot snap, uint accentHex)
@@ -528,6 +700,176 @@ internal sealed partial class NotchWindow : Window
         return panel;
     }
 
+    private static UIElement BuildAgentsTile(IslandViewSnapshot snap, uint accentHex)
+    {
+        var panel = new StackPanel { Spacing = 5 };
+        panel.Children.Add(MakeTileTitle("AGENTS"));
+        if (snap.Agents.Count == 0)
+        {
+            panel.Children.Add(new TextBlock { Text = "No active sessions", Foreground = BrushFromHex(0x8E8E93), FontSize = 11 });
+            return panel;
+        }
+        var now = DateTimeOffset.Now;
+        foreach (var a in snap.Agents.Take(3))
+        {
+            var dot = a.State switch
+            {
+                AgentSessionState.Waiting => 0xFFB340u,
+                AgentSessionState.Running => accentHex,
+                _ => 0x8E8E93u,
+            };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+            row.Children.Add(new Ellipse { Width = 6, Height = 6, Fill = BrushFromHex(dot), VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock
+            {
+                Text = $"{a.Title} · {AgentStateMachine.FormatStateWord(a, now)}",
+                Foreground = BrushFromHex(0xFFFFFF),
+                FontSize = 11,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            panel.Children.Add(row);
+        }
+        return panel;
+    }
+
+    private static UIElement BuildActionsTile(IslandViewSnapshot snap, uint accentHex)
+    {
+        var panel = new StackPanel { Spacing = 5 };
+        panel.Children.Add(MakeTileTitle("GITHUB ACTIONS"));
+        if (snap.Builds.Count == 0)
+        {
+            panel.Children.Add(new TextBlock { Text = "No recent workflows", Foreground = BrushFromHex(0x8E8E93), FontSize = 11 });
+            return panel;
+        }
+        foreach (var b in snap.Builds.Take(3))
+        {
+            var color = b.State switch
+            {
+                GitHubBuildState.Failed => 0xFF6B5Eu,
+                GitHubBuildState.Passed => accentHex,
+                _ => 0xFFB340u,
+            };
+            var btn = new Button
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(4, 2, 4, 2),
+                Background = new SolidColorBrush(Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                Content = new TextBlock
+                {
+                    Text = $"{b.RepoName} · {b.State} ({b.Branch})",
+                    Foreground = BrushFromHex(color),
+                    FontSize = 11,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                },
+            };
+            btn.Click += (_, _) => TrayHookHelpers.OpenPath(b.Url);
+            panel.Children.Add(btn);
+        }
+        return panel;
+    }
+
+    private UIElement BuildMeetingsTile(IslandViewSnapshot snap, uint accentHex)
+    {
+        var panel = new StackPanel { Spacing = 5 };
+        panel.Children.Add(MakeTileTitle("MEETINGS"));
+        var now = DateTimeOffset.Now;
+        var m = snap.NextMeeting;
+        if (m is not null)
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = m.Title,
+                Foreground = BrushFromHex(0xFFFFFF),
+                FontSize = 12,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            var sub = m.StartDate <= now ? "In progress" : $"at {m.StartDate:HH:mm}";
+            panel.Children.Add(new TextBlock { Text = sub, Foreground = BrushFromHex(0x8E8E93), FontSize = 10 });
+        }
+        else
+        {
+            var devText = snap.MediaDevices.IsCameraInUse ? "Camera active" :
+                snap.MediaDevices.IsMicInUse ? "Mic active" : "No upcoming calls";
+            panel.Children.Add(new TextBlock { Text = devText, Foreground = BrushFromHex(0xA1A1A6), FontSize = 11 });
+        }
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var micMuted = snap.MediaDevices.IsMicMuted;
+        var micBtn = MakeGlyphButton(
+            micMuted ? "\uF781" : "\uE720",
+            () => _controller.ToggleMicMute(),
+            micMuted ? 0xFF6B5Eu : null);
+        micBtn.IsEnabled = snap.MediaDevices.CanMuteMic;
+        row.Children.Add(micBtn);
+
+        if (m is not null && m.CanJoin(now) && !string.IsNullOrWhiteSpace(m.JoinUrl))
+        {
+            var join = new Button
+            {
+                Content = "Join",
+                FontSize = 11,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Padding = new Thickness(10, 3, 10, 3),
+                Background = BrushFromHex(accentHex),
+                Foreground = BrushFromHex(0x000000),
+                CornerRadius = new CornerRadius(6),
+            };
+            join.Click += (_, _) => TrayHookHelpers.OpenPath(m.JoinUrl);
+            row.Children.Add(join);
+        }
+        panel.Children.Add(row);
+        return panel;
+    }
+
+    private UIElement BuildTranscribeTile(IslandViewSnapshot snap, uint accentHex)
+    {
+        var panel = new StackPanel { Spacing = 5 };
+        var header = new Grid();
+        header.Children.Add(MakeTileTitle("VOICE"));
+        header.Children.Add(new TextBlock
+        {
+            Text = snap.TranscribeRecording ? "REC" : "READY",
+            Foreground = BrushFromHex(snap.TranscribeRecording ? 0xFF6B5Eu : accentHex),
+            FontSize = 10,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        });
+        panel.Children.Add(header);
+
+        panel.Children.Add(new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(snap.Transcript)
+                ? (snap.TranscribeStatus ?? "Press Record to transcribe")
+                : snap.Transcript,
+            Foreground = BrushFromHex(0xFFFFFF),
+            FontSize = 11,
+            MaxLines = 2,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+
+        var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        var rec = new Button
+        {
+            Content = snap.TranscribeRecording ? "Stop" : "Record",
+            FontSize = 10,
+            Padding = new Thickness(7, 3, 7, 3),
+            Background = BrushFromHex(snap.TranscribeRecording ? 0xFF6B5Eu : accentHex),
+            Foreground = BrushFromHex(0x000000),
+            CornerRadius = new CornerRadius(6),
+        };
+        rec.Click += (_, _) => _ = _controller.ToggleTranscribeAsync();
+        var copy = MakeGlyphButton("\uE8C8", () => _controller.CopyTranscript());
+        var clr = MakeGlyphButton("\uE711", () => _controller.ClearTranscribe());
+        btns.Children.Add(rec);
+        btns.Children.Add(copy);
+        btns.Children.Add(clr);
+        panel.Children.Add(btns);
+        return panel;
+    }
+
     private UIElement BuildTimerTile(IslandViewSnapshot snap, uint accentHex)
     {
         var panel = new StackPanel { Spacing = 6 };
@@ -566,34 +908,99 @@ internal sealed partial class NotchWindow : Window
         return panel;
     }
 
-    private UIElement BuildNowPlayingTile(IslandViewSnapshot snap, uint accentHex)
+    private UIElement BuildNowPlayingTile(IslandViewSnapshot snap, BentoGridPlacement placement, uint accentHex)
     {
-        var panel = new StackPanel { Spacing = 6 };
-        panel.Children.Add(MakeTileTitle("NOW PLAYING"));
-        panel.Children.Add(new TextBlock
+        var panel = new StackPanel { Spacing = 4 };
+        var header = new Grid();
+        header.Children.Add(MakeTileTitle("NOW PLAYING"));
+        var floatBtn = new Button
         {
-            Text = snap.NowPlaying?.Title ?? "Nothing playing",
+            Content = new FontIcon { Glyph = "\uEE49", FontSize = 10, Foreground = BrushFromHex(0xA1A1A6) },
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(3),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            ToolTipService.ToolTip = "Float mini player",
+        };
+        floatBtn.Click += (_, _) => _controller.RequestToggleFloatingPlayer();
+        header.Children.Add(floatBtn);
+        panel.Children.Add(header);
+
+        var np = snap.NowPlaying;
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var artSize = placement.Cols >= 2 ? 44.0 : 30.0;
+        var artBox = new Border
+        {
+            Width = artSize,
+            Height = artSize,
+            CornerRadius = new CornerRadius(7),
+            Background = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)),
+        };
+        var artImg = GetCachedArtwork(np);
+        if (artImg is not null)
+        {
+            artBox.Child = new Image { Source = artImg, Stretch = Stretch.UniformToFill };
+        }
+        else
+        {
+            artBox.Child = new FontIcon { Glyph = "\uEC4F", FontSize = 13, Foreground = BrushFromHex(0x8E8E93) };
+        }
+        row.Children.Add(artBox);
+
+        var meta = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
+        meta.Children.Add(new TextBlock
+        {
+            Text = np?.Title ?? "Nothing playing",
             Foreground = BrushFromHex(0xFFFFFF),
-            FontSize = 12,
+            FontSize = 11,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
-        panel.Children.Add(new TextBlock
+        meta.Children.Add(new TextBlock
         {
-            Text = snap.NowPlaying?.Artist ?? "Windows Media",
+            Text = np?.Artist ?? "Windows Media",
             Foreground = BrushFromHex(0x8E8E93),
-            FontSize = 11,
+            FontSize = 10,
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
-        var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        var prev = MakeGlyphButton("\uE892", () => _ = _controller.PrevMediaAsync());
-        var play = MakeGlyphButton(snap.NowPlaying?.IsPlaying == true ? "\uE769" : "\uE768", () => _ = _controller.ToggleMediaPlayPauseAsync(), accentHex);
-        var next = MakeGlyphButton("\uE893", () => _ = _controller.NextMediaAsync());
-        controls.Children.Add(prev);
-        controls.Children.Add(play);
-        controls.Children.Add(next);
+        Grid.SetColumn(meta, 1);
+        row.Children.Add(meta);
+        panel.Children.Add(row);
+
+        var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        controls.Children.Add(MakeGlyphButton("\uE892", () => _ = _controller.PrevMediaAsync()));
+        controls.Children.Add(MakeGlyphButton(np?.IsPlaying == true ? "\uE769" : "\uE768", () => _ = _controller.ToggleMediaPlayPauseAsync(), accentHex));
+        controls.Children.Add(MakeGlyphButton("\uE893", () => _ = _controller.NextMediaAsync()));
         panel.Children.Add(controls);
         return panel;
+    }
+
+    private BitmapImage? GetCachedArtwork(NowPlayingInfo? np)
+    {
+        if (np?.ArtworkBytes is not { Length: > 0 } bytes) return null;
+        var key = $"{np.Title}|{np.Artist}|{bytes.Length}";
+        if (key == _cachedArtKey && _cachedArtImage is not null) return _cachedArtImage;
+
+        _cachedArtKey = key;
+        var bmp = new BitmapImage();
+        _cachedArtImage = bmp;
+        _ = LoadBitmapAsync(bmp, bytes);
+        return bmp;
+    }
+
+    private static async Task LoadBitmapAsync(BitmapImage bmp, byte[] bytes)
+    {
+        try
+        {
+            using var ms = new InMemoryRandomAccessStream();
+            await ms.WriteAsync(bytes.AsBuffer());
+            ms.Seek(0);
+            await bmp.SetSourceAsync(ms);
+        }
+        catch { }
     }
 
     private UIElement BuildSystemTile(IslandViewSnapshot snap, uint accentHex)
@@ -608,18 +1015,21 @@ internal sealed partial class NotchWindow : Window
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
         });
         panel.Children.Add(MakeProgressBar((float)(snap.CpuPercent / 100.0), accentHex));
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(0, 2, 0, 0) };
         var awake = new Button
         {
-            Content = snap.StayAwake ? "Awake: ON" : "Stay Awake",
+            Content = snap.StayAwake ? "Awake" : "Keep Awake",
             FontSize = 10,
-            Padding = new Thickness(8, 3, 8, 3),
+            Padding = new Thickness(6, 3, 6, 3),
             Background = snap.StayAwake ? BrushFromHex(accentHex) : new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)),
             Foreground = BrushFromHex(snap.StayAwake ? 0x000000u : 0xFFFFFFu),
             CornerRadius = new CornerRadius(6),
-            Margin = new Thickness(0, 2, 0, 0),
         };
         awake.Click += (_, _) => _controller.ToggleStayAwake();
-        panel.Children.Add(awake);
+        var voice = MakeGlyphButton("\uE720", () => _ = _controller.ToggleTranscribeAsync(), snap.TranscribeRecording ? 0xFF6B5Eu : null);
+        row.Children.Add(awake);
+        row.Children.Add(voice);
+        panel.Children.Add(row);
         return panel;
     }
 
@@ -679,18 +1089,106 @@ internal sealed partial class NotchWindow : Window
         return p;
     }
 
+    private void RenderTrayRow(IslandViewSnapshot snap, uint accentHex)
+    {
+        TrayItemsPanel.Children.Clear();
+        TrayZipButton.IsEnabled = snap.TrayItems.Count > 0;
+        TrayClearButton.IsEnabled = snap.TrayItems.Count > 0;
+
+        if (snap.TrayItems.Count == 0)
+        {
+            TrayItemsPanel.Children.Add(new TextBlock
+            {
+                Text = "Drop files here or click Add to keep them handy",
+                Foreground = BrushFromHex(0x8E8E93),
+                FontSize = 11,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            return;
+        }
+
+        foreach (var item in snap.TrayItems)
+        {
+            var card = new Button
+            {
+                Width = 92,
+                Height = 68,
+                Padding = new Thickness(6),
+                CornerRadius = new CornerRadius(10),
+                Background = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)),
+                BorderThickness = new Thickness(0),
+            };
+            var sp = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center };
+            sp.Children.Add(new FontIcon
+            {
+                Glyph = item.Kind == TrayItemKind.Folder ? "\uE8B7" : "\uE8A5",
+                FontSize = 18,
+                Foreground = BrushFromHex(accentHex),
+            });
+            sp.Children.Add(new TextBlock
+            {
+                Text = item.Name,
+                Foreground = BrushFromHex(0xFFFFFF),
+                FontSize = 10,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            });
+            card.Content = sp;
+            card.Click += (_, _) => _controller.OpenTrayItem(item.Id);
+
+            var menu = new MenuFlyout();
+            var mOpen = new MenuFlyoutItem { Text = "Open" };
+            mOpen.Click += (_, _) => _controller.OpenTrayItem(item.Id);
+            var mRev = new MenuFlyoutItem { Text = "Reveal in Explorer" };
+            mRev.Click += (_, _) => _controller.RevealTrayItem(item.Id);
+            var mBeam = new MenuFlyoutItem { Text = "Beam to phone" };
+            mBeam.Click += (_, _) => _controller.BeamTrayItemToPhone(item.Id);
+            var mPng = new MenuFlyoutItem { Text = "Convert to PNG" };
+            mPng.Click += (_, _) => _ = _controller.ConvertTrayImageAsync(item.Id, toPng: true);
+            var mJpg = new MenuFlyoutItem { Text = "Convert to JPEG" };
+            mJpg.Click += (_, _) => _ = _controller.ConvertTrayImageAsync(item.Id, toPng: false);
+            var mRem = new MenuFlyoutItem { Text = "Remove" };
+            mRem.Click += (_, _) => _controller.RemoveTrayItem(item.Id);
+
+            menu.Items.Add(mOpen);
+            menu.Items.Add(mRev);
+            if (item.Kind == TrayItemKind.File)
+            {
+                menu.Items.Add(mBeam);
+                if (IsImageExt(item.Path))
+                {
+                    menu.Items.Add(mPng);
+                    menu.Items.Add(mJpg);
+                }
+            }
+            menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(mRem);
+            card.ContextFlyout = menu;
+
+            TrayItemsPanel.Children.Add(card);
+        }
+    }
+
+    private static bool IsImageExt(string path)
+    {
+        var ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
+        return ext is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp";
+    }
+
     private void RenderEditBar(IslandViewSnapshot snap)
     {
+        EditDoneButton.Background = BrushFromHex(snap.Settings.Accent.ToHex());
+
         AccentDotsPanel.Children.Clear();
         foreach (var accent in Enum.GetValues<UfuqAccent>())
         {
             var active = snap.Settings.Accent == accent;
             var btn = new Button
             {
-                Width = 20,
-                Height = 20,
+                Width = 18,
+                Height = 18,
                 Padding = new Thickness(0),
-                CornerRadius = new CornerRadius(10),
+                CornerRadius = new CornerRadius(9),
                 Background = BrushFromHex(accent.ToHex()),
                 BorderBrush = new SolidColorBrush(active ? Colors.White : Colors.Transparent),
                 BorderThickness = new Thickness(active ? 2 : 0),
@@ -707,7 +1205,7 @@ internal sealed partial class NotchWindow : Window
             {
                 Content = shape.ToString(),
                 FontSize = 10,
-                Padding = new Thickness(8, 3, 8, 3),
+                Padding = new Thickness(7, 3, 7, 3),
                 CornerRadius = new CornerRadius(6),
                 Background = active ? BrushFromHex(snap.Settings.Accent.ToHex()) : new SolidColorBrush(Color.FromArgb(25, 255, 255, 255)),
                 Foreground = BrushFromHex(active ? 0x000000u : 0xFFFFFFu),
@@ -715,9 +1213,41 @@ internal sealed partial class NotchWindow : Window
             btn.Click += (_, _) => _controller.UpdateSettings(snap.Settings with { ShapeStyle = shape });
             ShapeChipsPanel.Children.Add(btn);
         }
+
+        HiddenWidgetsPanel.Children.Clear();
+        foreach (var hiddenId in snap.Settings.Widgets.Hidden)
+        {
+            var restore = new Button
+            {
+                Content = $"+ {hiddenId.DisplayName()}",
+                FontSize = 10,
+                Padding = new Thickness(7, 3, 7, 3),
+                CornerRadius = new CornerRadius(6),
+                Background = new SolidColorBrush(Color.FromArgb(25, 255, 255, 255)),
+                Foreground = BrushFromHex(0xFFFFFF),
+            };
+            restore.Click += (_, _) => _controller.ToggleWidgetHidden(hiddenId);
+            HiddenWidgetsPanel.Children.Add(restore);
+        }
     }
 
-    // Pointer, Hover & Click-outside handling (matches Mac + Windows bounds guard)
+    // Pointer, Drag & Drop, Hover & Click-outside handling
+
+    private void OnRootDragOver(object sender, DragEventArgs e)
+    {
+        if (e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            if (_latest.Mode == NotchStateKind.Collapsed) _controller.PillClicked();
+        }
+    }
+
+    private async void OnRootDrop(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        var items = await e.DataView.GetStorageItemsAsync();
+        _controller.AddTrayPaths(items.Select(i => i.Path));
+    }
 
     private void OnPointerEntered(object sender, PointerRoutedEventArgs e)
     {
@@ -770,7 +1300,7 @@ internal sealed partial class NotchWindow : Window
             _controller.PeekHold(false);
             return;
         }
-        if (_latest.Mode == NotchStateKind.Expanded && _latest.ExpandOrigin == ExpandOrigin.Hover)
+        if (_latest.Mode == NotchStateKind.Expanded && _latest.ExpandOrigin == ExpandOrigin.Hover && !_latest.IsEditMode)
         {
             _hoverCloseCts?.Cancel();
             var cts = new CancellationTokenSource();
@@ -819,9 +1349,37 @@ internal sealed partial class NotchWindow : Window
         }
     }
 
+    private void OnPeekActionClicked(object sender, RoutedEventArgs e)
+    {
+        if (_latest.Peek?.ActionUrl is { } url) TrayHookHelpers.OpenPath(url);
+        _controller.PeekDismiss();
+    }
+
+    private void OnTrayToggleClicked(object sender, RoutedEventArgs e) => _controller.ToggleTrayRow();
+    private void OnPairClicked(object sender, RoutedEventArgs e) => _controller.RequestOpenPairing();
     private void OnEditClicked(object sender, RoutedEventArgs e) => _controller.ToggleEditMode();
     private void OnEditDoneClicked(object sender, RoutedEventArgs e) => _controller.ToggleEditMode();
+    private void OnEditShowAllClicked(object sender, RoutedEventArgs e) => _controller.ShowAllWidgets();
+    private void OnEditResetClicked(object sender, RoutedEventArgs e) => _controller.ResetWidgets();
     private void OnSettingsClicked(object sender, RoutedEventArgs e) => _controller.RequestOpenSettings();
+    private void OnTrayZipClicked(object sender, RoutedEventArgs e) => _controller.ZipTray();
+    private void OnTrayClearClicked(object sender, RoutedEventArgs e) => _controller.ClearTray();
+
+    private async void OnTrayAddClicked(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new FileOpenPicker();
+            InitializeWithWindow.Initialize(picker, _hwnd);
+            picker.FileTypeFilter.Add("*");
+            var files = await picker.PickMultipleFilesAsync();
+            if (files is not null && files.Count > 0)
+            {
+                _controller.AddTrayPaths(files.Select(f => f.Path));
+            }
+        }
+        catch { }
+    }
 
     private void UpdateHoverGuard(IslandViewSnapshot snap)
     {
@@ -905,6 +1463,8 @@ internal sealed partial class NotchWindow : Window
                 switch (cmd)
                 {
                     case CmdOpen: DispatcherQueue.TryEnqueue(() => _controller.PillClicked()); break;
+                    case CmdPairPhone: DispatcherQueue.TryEnqueue(() => _controller.RequestOpenPairing()); break;
+                    case CmdSetupGuide: DispatcherQueue.TryEnqueue(() => _onOpenOnboarding()); break;
                     case CmdSettings: DispatcherQueue.TryEnqueue(() => _controller.RequestOpenSettings()); break;
                     case CmdUpdates: DispatcherQueue.TryEnqueue(() => _onOpenUpdates()); break;
                     case CmdLaunchAtLogin:
@@ -920,8 +1480,7 @@ internal sealed partial class NotchWindow : Window
 
     private void SetupTrayIcon()
     {
-        // System default app icon fallback guaranteed non-null on every Windows edition.
-        _trayIconHandle = LoadIconW(IntPtr.Zero, new IntPtr(32512));
+        _trayIconHandle = NativeWin32.LoadAppIcon(16);
         var nid = new NativeWin32.NOTIFYICONDATA
         {
             cbSize = (uint)Marshal.SizeOf<NativeWin32.NOTIFYICONDATA>(),
@@ -932,7 +1491,7 @@ internal sealed partial class NotchWindow : Window
             hIcon = _trayIconHandle,
             szTip = "Ufuq",
         };
-        NativeWin32.Shell_NotifyIconW(0, ref nid); // NIM_ADD
+        NativeWin32.Shell_NotifyIconW(0, ref nid);
     }
 
     private void ShowTrayMenu()
@@ -943,6 +1502,8 @@ internal sealed partial class NotchWindow : Window
         const uint MF_CHECKED = 0x0008;
         const uint MF_SEPARATOR = 0x0800;
         NativeWin32.AppendMenuW(menu, MF_STRING, new UIntPtr(CmdOpen), "Open (Win+Alt+Space)");
+        NativeWin32.AppendMenuW(menu, MF_STRING, new UIntPtr(CmdPairPhone), "Pair phone...");
+        NativeWin32.AppendMenuW(menu, MF_STRING, new UIntPtr(CmdSetupGuide), "Setup Guide...");
         NativeWin32.AppendMenuW(menu, MF_STRING, new UIntPtr(CmdSettings), "Settings");
         NativeWin32.AppendMenuW(menu, MF_STRING, new UIntPtr(CmdUpdates), "Check for updates...");
         NativeWin32.AppendMenuW(menu, MF_STRING | (_latest.Settings.LaunchAtLogin ? MF_CHECKED : 0u), new UIntPtr(CmdLaunchAtLogin), "Launch at login");
@@ -967,11 +1528,10 @@ internal sealed partial class NotchWindow : Window
             hWnd = _hwnd,
             uID = TrayIconId,
         };
-        NativeWin32.Shell_NotifyIconW(2, ref nid); // NIM_DELETE
+        NativeWin32.Shell_NotifyIconW(2, ref nid);
+        _glassGeometry?.Dispose();
+        _glassGeometry = null;
     }
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr LoadIconW(IntPtr hInstance, IntPtr lpIconName);
 
     private static TextBlock MakeTileTitle(string text) => new()
     {

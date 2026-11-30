@@ -1,0 +1,245 @@
+using System.Text;
+using System.Text.Json;
+using Ufuq.Core.Agents;
+using Ufuq.Core.GitHub;
+using Ufuq.Core.HUD;
+using Ufuq.Core.Meetings;
+using Ufuq.Core.Notch;
+using Ufuq.Core.Sync;
+using Ufuq.Core.Tray;
+using Xunit;
+
+namespace Ufuq.Tests;
+
+public sealed class SyncParityTests
+{
+    private static readonly byte[] GoldenKey = Convert.FromHexString("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+    private static readonly byte[] GoldenNonce = Convert.FromHexString("a0a1a2a3a4a5a6a7a8a9aaab");
+    private static readonly byte[] GoldenSealed = Convert.FromHexString("a0a1a2a3a4a5a6a7a8a9aaab937e095c65b87bd10145ecbd680daefe11c22a67f7c5886e3a61175eaec0816c3e087a453091");
+
+    [Fact]
+    public void SealMatchesSwiftAndAndroidGoldenVector()
+    {
+        var plain = Encoding.UTF8.GetBytes("ufuq sync known answer");
+        var sealedBox = SyncSealer.Seal(GoldenKey, plain, GoldenNonce);
+        Assert.Equal(GoldenSealed, sealedBox);
+
+        var opened = SyncSealer.Open(GoldenKey, GoldenSealed);
+        Assert.Equal(plain, opened);
+
+        var tampered = (byte[])GoldenSealed.Clone();
+        tampered[^1] ^= 0xFF;
+        Assert.Null(SyncSealer.Open(GoldenKey, tampered));
+
+        var wrongKey = new byte[32];
+        Assert.Null(SyncSealer.Open(wrongKey, GoldenSealed));
+    }
+
+    [Fact]
+    public void PairingPayloadRoundTripsLinkAndJson()
+    {
+        var rawJson = """{"deviceId":"6f1d2c3a-0b4e-4f5a-9c7d-1a2b3c4d5e6f","host":"Mac-mini.local","key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8","name":"Mac mini","port":49152,"v":1}""";
+        Assert.True(PairingPayload.TryParse(rawJson, out var parsed));
+        Assert.NotNull(parsed);
+        Assert.Equal(rawJson, parsed!.ToJson());
+
+        var link = parsed.ToLink();
+        Assert.StartsWith("ufuq://pair#", link);
+        Assert.True(PairingPayload.TryParse(link, out var fromLink));
+        Assert.Equal(parsed, fromLink);
+
+        Assert.False(PairingPayload.TryParse("""{"deviceId":"x","host":"h","key":"bad","port":1,"v":2}""", out _));
+    }
+
+    [Fact]
+    public void HttpRequestParserEnforcesLimitsAndMethods()
+    {
+        var okHead = Encoding.ASCII.GetBytes("GET /v1/events?since=4 HTTP/1.1\r\nHost: localhost\r\nX-Ufuq-Auth: abc");
+        var (req, err) = HttpRequestParser.ParseHead(okHead, out var cl);
+        Assert.Equal(0, err);
+        Assert.Equal(0, cl);
+        Assert.Equal("/v1/events", req!.Path);
+        Assert.Equal("4", req.Query["since"]);
+
+        var putHead = Encoding.ASCII.GetBytes("PUT /v1/beam HTTP/1.1\r\nHost: localhost");
+        Assert.Equal(405, HttpRequestParser.ParseHead(putHead, out _).ErrorStatus);
+
+        var teHead = Encoding.ASCII.GetBytes("POST /v1/beam HTTP/1.1\r\nTransfer-Encoding: chunked");
+        Assert.Equal(413, HttpRequestParser.ParseHead(teHead, out _).ErrorStatus);
+
+        var bigHead = new byte[SyncProtocol.MaxRequestHeadBytes + 10];
+        Assert.Equal(431, HttpRequestParser.ParseHead(bigHead, out _).ErrorStatus);
+    }
+
+    [Fact]
+    public async Task SyncRouterAuthenticatesAndHandlesRoutes()
+    {
+        var now = new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+        var log = new SyncEventLog();
+        var beamStore = new SyncBeamStore();
+        string? seenClient = null;
+        string? lastCommand = null;
+
+        var router = new SyncRouter(
+            GoldenKey,
+            log,
+            beamStore,
+            () => Task.FromResult(new SyncSnapshot
+            {
+                GeneratedAt = now,
+                Readings = [],
+                Agents = [],
+            }),
+            onCommand: cmd =>
+            {
+                lastCommand = cmd.Kind;
+                return Task.FromResult(new SyncCommandAck { GeneratedAt = now, Ok = true, Message = "ok" });
+            },
+            onClientAuthenticated: c => seenClient = c,
+            clock: () => now);
+
+        // Missing auth -> 401
+        var unauth = await router.HandleAsync(new SyncHttpRequest("GET", "/v1/snapshot", new Dictionary<string, string>(), new Dictionary<string, string>(), []));
+        Assert.Equal(401, unauth.StatusCode);
+
+        string MakeAuth(DateTimeOffset ts)
+        {
+            var tokenBytes = SyncSealer.Seal(GoldenKey, Encoding.UTF8.GetBytes($"ufuq-sync-auth:{ts.ToUnixTimeSeconds()}"));
+            return SyncProtocol.Base64UrlEncode(tokenBytes);
+        }
+
+        var token = MakeAuth(now);
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["X-Ufuq-Auth"] = token,
+            ["X-Ufuq-Client"] = "Pixel 9",
+        };
+        var ok = await router.HandleAsync(new SyncHttpRequest("GET", "/v1/snapshot", new Dictionary<string, string>(), headers, []));
+        Assert.Equal(200, ok.StatusCode);
+        Assert.Equal("Pixel 9", seenClient);
+
+        var snapJson = Encoding.UTF8.GetString(SyncSealer.Open(GoldenKey, ok.Body)!);
+        Assert.Contains("\"version\":1", snapJson);
+
+        // Replay of same auth token -> 401
+        var replay = await router.HandleAsync(new SyncHttpRequest("GET", "/v1/snapshot", new Dictionary<string, string>(), headers, []));
+        Assert.Equal(401, replay.StatusCode);
+
+        // Command endpoint
+        var cmdHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["X-Ufuq-Auth"] = MakeAuth(now) };
+        var sealedCmd = SyncSealer.Seal(GoldenKey, JsonSerializer.SerializeToUtf8Bytes(new SyncCommand { CreatedAt = now, Kind = "toggleMute" }, SyncProtocol.JsonOptions));
+        var cmdResp = await router.HandleAsync(new SyncHttpRequest("POST", "/v1/command", new Dictionary<string, string>(), cmdHeaders, sealedCmd));
+        Assert.Equal(200, cmdResp.StatusCode);
+        Assert.Equal("toggleMute", lastCommand);
+    }
+}
+
+public sealed class AgentAndGitHubTests
+{
+    [Fact]
+    public void AgentStateMachineAndStoreTrackLifecycle()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"ufuq-agents-{Guid.NewGuid():N}");
+        try
+        {
+            var store = new AgentStateStore(tmp);
+            var t0 = DateTimeOffset.UtcNow;
+            store.ProcessHookJson("""{"session_id":"s1","hook_event_name":"SessionStart","cwd":"C:\\dev\\ufuq"}""", t0);
+            Assert.Empty(store.LoadActive(t0)); // Idle hidden
+
+            store.ProcessHookJson("""{"session_id":"s1","hook_event_name":"UserPromptSubmit","session_title":"Fix MSI"}""", t0.AddSeconds(1));
+            var active = store.LoadActive(t0.AddSeconds(2));
+            Assert.Single(active);
+            Assert.Equal(AgentSessionState.Running, active[0].State);
+            Assert.Equal("Fix MSI", active[0].Title);
+
+            store.ProcessHookJson("""{"session_id":"s1","hook_event_name":"PermissionRequest"}""", t0.AddSeconds(5));
+            Assert.Equal(AgentSessionState.Waiting, store.LoadActive(t0.AddSeconds(6))[0].State);
+
+            store.ProcessHookJson("""{"session_id":"s1","hook_event_name":"SessionEnd"}""", t0.AddSeconds(10));
+            Assert.Empty(store.LoadActive(t0.AddSeconds(11)));
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void GitHubBuildGroupingAndRemoteParsingWork()
+    {
+        Assert.Equal("hystericmoon/ufuq", GitHubBuildGrouping.ParseOwnerRepoFromRemote("git@github.com:hystericmoon/ufuq.git"));
+        Assert.Equal("hystericmoon/ufuq", GitHubBuildGrouping.ParseOwnerRepoFromRemote("https://github.com/hystericmoon/ufuq.git"));
+
+        var now = DateTimeOffset.UtcNow;
+        var runs = new[]
+        {
+            new GitHubRun { Id = 1, Name = "Windows", HeadSha = "abc", HeadBranch = "main", Event = "push", Status = "completed", Conclusion = "failure", UpdatedAt = now, Actor = new("hosni") },
+            new GitHubRun { Id = 2, Name = "Mac", HeadSha = "abc", HeadBranch = "main", Event = "push", Status = "completed", Conclusion = "success", UpdatedAt = now, Actor = new("hosni") },
+            new GitHubRun { Id = 3, Name = "Cancelled", HeadSha = "def", HeadBranch = "feat", Event = "pull_request", Status = "completed", Conclusion = "cancelled", UpdatedAt = now },
+        };
+        var builds = GitHubBuildGrouping.Group("hystericmoon/ufuq", runs, "hosni", now);
+        Assert.Single(builds);
+        Assert.Equal(GitHubBuildState.Failed, builds[0].State);
+        Assert.True(builds[0].IsMine);
+    }
+}
+
+public sealed class MeetingsTrayHudBentoTests
+{
+    [Fact]
+    public void IcsParserExtractsMeetingAndJoinUrl()
+    {
+        var now = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+        var ics = """
+            BEGIN:VCALENDAR
+            BEGIN:VEVENT
+            UID:m-1
+            SUMMARY:Design Review
+            DTSTART:20261201T100300Z
+            DTEND:20261201T103000Z
+            LOCATION:https://meet.google.com/abc-defg-hij
+            END:VEVENT
+            END:VCALENDAR
+            """;
+        var events = IcsCalendarParser.Parse(ics, now.AddHours(-1), now.AddHours(2));
+        Assert.Single(events);
+        Assert.Equal(MeetingProvider.GoogleMeet, events[0].Provider);
+        Assert.True(events[0].CanJoin(now));
+    }
+
+    [Fact]
+    public void HudTrackerSuppressesBaselineAndEmitsOnDelta()
+    {
+        var tracker = new HudStateTracker();
+        var t = DateTimeOffset.UtcNow;
+        Assert.Null(tracker.Process(new HudSample(HudKind.Volume, 0.50, false, t)));
+        Assert.Null(tracker.Process(new HudSample(HudKind.Volume, 0.501, false, t.AddMilliseconds(100))));
+        var reading = tracker.Process(new HudSample(HudKind.Volume, 0.62, false, t.AddMilliseconds(200)));
+        Assert.NotNull(reading);
+        Assert.Equal("62%", reading!.Label);
+
+        var muted = tracker.Process(new HudSample(HudKind.Volume, 0.62, true, t.AddMilliseconds(300)));
+        Assert.Equal("Muted", muted!.Label);
+    }
+
+    [Fact]
+    public void ShakeDetectorAndBentoEditOpsWork()
+    {
+        var shake = new ShakeDetector();
+        var t = DateTimeOffset.UtcNow;
+        Assert.False(shake.Update(100, t));
+        Assert.False(shake.Update(140, t.AddMilliseconds(50)));
+        Assert.False(shake.Update(100, t.AddMilliseconds(100))); // rev 1
+        Assert.False(shake.Update(140, t.AddMilliseconds(150))); // rev 2
+        Assert.True(shake.Update(100, t.AddMilliseconds(200)));  // rev 3
+
+        var prefs = new BentoWidgetPreferences();
+        var cycled = prefs.CycleSpan(BentoWidgetId.Timer);
+        Assert.Equal(new BentoWidgetSpan(2, 1), cycled.SpanOf(BentoWidgetId.Timer));
+
+        var hidden = cycled.ToggleHidden(BentoWidgetId.Timer);
+        Assert.Contains(BentoWidgetId.Timer, hidden.Hidden);
+        Assert.Empty(hidden.ShowAll().Hidden);
+    }
+}

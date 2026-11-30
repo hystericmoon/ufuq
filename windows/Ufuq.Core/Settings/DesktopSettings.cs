@@ -63,6 +63,17 @@ public sealed record DesktopSettings
     public bool AutoCheckUpdates { get; init; } = true;
     public bool BetaUpdates { get; init; }
     public long LastUpdateCheckUnixMs { get; init; }
+    public bool HasCompletedOnboarding { get; init; }
+    public bool SyncEnabled { get; init; }
+    public string? SyncDeviceId { get; init; }
+    public int SyncPreferredPort { get; init; }
+    public string? SyncConnectedPhone { get; init; }
+    public long SyncLastSeenUnixSec { get; init; }
+    public List<string> GithubManualRepos { get; init; } = [];
+    public bool HudEnabled { get; init; } = true;
+    public bool CalendarMeetingsEnabled { get; init; } = true;
+    public string? CalendarIcsUrl { get; init; }
+    public bool AutoDndEnabled { get; init; }
 
     [JsonIgnore]
     public PrayerLocation Location => Cities.ByName(CityName) ?? Cities.Default;

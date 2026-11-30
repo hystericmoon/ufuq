@@ -1,10 +1,38 @@
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Ufuq.App.Platform;
 using Ufuq.App.Services;
 using Ufuq.App.UI;
+using Ufuq.Core.Agents;
 using Ufuq.Core.Settings;
 
 namespace Ufuq.App;
+
+internal static class Program
+{
+    [STAThread]
+    private static void Main(string[] args)
+    {
+        if (args.Length > 0 && args[0] == "--hook")
+        {
+            try
+            {
+                var stdin = Console.In.ReadToEnd();
+                AgentStateStore.Default().ProcessHookJson(stdin, DateTimeOffset.Now);
+            }
+            catch { }
+            return;
+        }
+
+        WinRT.ComWrappersSupport.InitializeComWrappers();
+        Application.Start(_ =>
+        {
+            var context = new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread());
+            SynchronizationContext.SetSynchronizationContext(context);
+            _ = new App();
+        });
+    }
+}
 
 public partial class App : Application
 {
@@ -14,6 +42,10 @@ public partial class App : Application
     private NotchWindow? _notchWindow;
     private SettingsWindow? _settingsWindow;
     private UpdateWindow? _updateWindow;
+    private PairingWindow? _pairingWindow;
+    private OnboardingWindow? _onboardingWindow;
+    private FloatingNowPlayingWindow? _floatingPlayer;
+    private FloatingTrayWindow? _floatingTray;
 
     public App()
     {
@@ -27,8 +59,12 @@ public partial class App : Application
         _updater = new UpdateService();
 
         _controller.OpenSettingsRequested += OpenSettings;
+        _controller.OpenPairingRequested += OpenPairing;
+        _controller.ToggleFloatingPlayerRequested += ToggleFloatingPlayer;
+        _controller.ShakeTrayRequested += (x, y) =>
+            _notchWindow?.DispatcherQueue.TryEnqueue(() => OpenFloatingTray(x, y));
 
-        _notchWindow = new NotchWindow(_controller, OpenUpdatesManual, QuitApp);
+        _notchWindow = new NotchWindow(_controller, OpenUpdatesManual, OpenOnboarding, QuitApp);
         _notchWindow.Activate();
 
         _hotkey = new GlobalHotkey(() =>
@@ -36,6 +72,11 @@ public partial class App : Application
         _hotkey.Start();
 
         _controller.StartLoop();
+
+        if (!_controller.Settings.HasCompletedOnboarding)
+        {
+            OpenOnboarding();
+        }
 
         if (_controller.Settings.AutoCheckUpdates && _updater.Enabled)
         {
@@ -62,10 +103,59 @@ public partial class App : Application
         if (_controller is null) return;
         if (_settingsWindow is null)
         {
-            _settingsWindow = new SettingsWindow(_controller, OpenUpdatesManual);
+            _settingsWindow = new SettingsWindow(_controller, OpenUpdatesManual, OpenOnboarding);
             _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         }
         _settingsWindow.Activate();
+    }
+
+    private void OpenPairing()
+    {
+        if (_controller is null) return;
+        if (_pairingWindow is null)
+        {
+            _pairingWindow = new PairingWindow(_controller, _controller.Sync);
+            _pairingWindow.Closed += (_, _) => _pairingWindow = null;
+        }
+        _pairingWindow.Activate();
+    }
+
+    private void OpenOnboarding()
+    {
+        if (_controller is null) return;
+        if (_onboardingWindow is null)
+        {
+            _onboardingWindow = new OnboardingWindow(_controller);
+            _onboardingWindow.Closed += (_, _) => _onboardingWindow = null;
+        }
+        _onboardingWindow.Activate();
+    }
+
+    private void ToggleFloatingPlayer()
+    {
+        if (_controller is null) return;
+        if (_floatingPlayer is not null)
+        {
+            _floatingPlayer.Close();
+            _floatingPlayer = null;
+            return;
+        }
+        _floatingPlayer = new FloatingNowPlayingWindow(_controller);
+        _floatingPlayer.Closed += (_, _) => _floatingPlayer = null;
+        _floatingPlayer.Activate();
+    }
+
+    private void OpenFloatingTray(int x, int y)
+    {
+        if (_controller is null) return;
+        if (_floatingTray is not null)
+        {
+            _floatingTray.Activate();
+            return;
+        }
+        _floatingTray = new FloatingTrayWindow(_controller, x, y);
+        _floatingTray.Closed += (_, _) => _floatingTray = null;
+        _floatingTray.Activate();
     }
 
     private void OpenUpdatesManual()
@@ -92,6 +182,10 @@ public partial class App : Application
     {
         _hotkey?.Dispose();
         _controller?.Dispose();
+        _floatingPlayer?.Close();
+        _floatingTray?.Close();
+        _pairingWindow?.Close();
+        _onboardingWindow?.Close();
         _settingsWindow?.Close();
         _updateWindow?.Close();
         _notchWindow?.Close();

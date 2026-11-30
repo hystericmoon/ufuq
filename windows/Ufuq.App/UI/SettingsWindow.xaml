@@ -13,7 +13,12 @@
             <ComboBox x:Name="MethodBox" Header="Calculation method" HorizontalAlignment="Stretch" SelectionChanged="OnMethodChanged" />
 
             <MenuFlyoutSeparator />
-            <TextBlock Text="AI usage accounts" Style="{ThemeResource SubtitleTextBlockStyle}" />
+            <TextBlock Text="Phone pairing (LAN sync)" Style="{ThemeResource SubtitleTextBlockStyle}" />
+            <ToggleSwitch x:Name="SyncSwitch" Header="Share with phone on this network" Toggled="OnSyncToggled" />
+            <Button Content="Pair phone (QR code)..." Click="OnPairPhoneClicked" />
+
+            <MenuFlyoutSeparator />
+            <TextBlock Text="AI usage &amp; agents" Style="{ThemeResource SubtitleTextBlockStyle}" />
             <TextBlock Text="Codex (.codex) and Antigravity (.gemini\antigravity) are read automatically. Add custom Claude Code folders below if needed:"
                        Style="{ThemeResource CaptionTextBlockStyle}"
                        TextWrapping="Wrap" />
@@ -26,6 +31,33 @@
                 <TextBox x:Name="NewClaudeDirBox" Grid.Column="0" PlaceholderText="C:\Users\you\.claude" />
                 <Button Grid.Column="1" Content="Add" Click="OnAddClaudeDirClicked" />
             </Grid>
+            <Button x:Name="HookButton" Content="Enable Claude Code live agent hook" Click="OnInstallHookClicked" />
+
+            <MenuFlyoutSeparator />
+            <TextBlock Text="GitHub Actions" Style="{ThemeResource SubtitleTextBlockStyle}" />
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <PasswordBox x:Name="GithubTokenBox" Grid.Column="0" PlaceholderText="GitHub personal access token (optional if gh logged in)" />
+                <Button Grid.Column="1" Content="Save" Click="OnSaveGithubTokenClicked" />
+            </Grid>
+            <StackPanel x:Name="RepoListPanel" Spacing="6" />
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="NewRepoBox" Grid.Column="0" PlaceholderText="owner/repo" />
+                <Button Grid.Column="1" Content="Watch" Click="OnAddRepoClicked" />
+            </Grid>
+
+            <MenuFlyoutSeparator />
+            <TextBlock Text="Meetings &amp; HUD" Style="{ThemeResource SubtitleTextBlockStyle}" />
+            <ToggleSwitch x:Name="MeetingsSwitch" Header="Show meetings &amp; mic/camera status" Toggled="OnMeetingsToggled" />
+            <TextBox x:Name="IcsUrlBox" Header="Calendar ICS URL or local .ics file" PlaceholderText="https://calendar.google.com/calendar/ical/.../basic.ics" LostFocus="OnIcsUrlLostFocus" />
+            <ToggleSwitch x:Name="HudSwitch" Header="Show volume HUD capsule" Toggled="OnHudToggled" />
 
             <MenuFlyoutSeparator />
             <TextBlock Text="Make It Yours" Style="{ThemeResource SubtitleTextBlockStyle}" />
@@ -43,7 +75,10 @@
             <TextBlock Text="Updates" Style="{ThemeResource SubtitleTextBlockStyle}" />
             <ToggleSwitch x:Name="AutoUpdateSwitch" Header="Check for updates automatically" Toggled="OnAutoUpdateToggled" />
             <ToggleSwitch x:Name="BetaSwitch" Header="Include beta versions" Toggled="OnBetaToggled" />
-            <Button Content="Check for updates now" Click="OnCheckUpdatesClicked" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Content="Check for updates now" Click="OnCheckUpdatesClicked" />
+                <Button Content="Open Setup Guide" Click="OnOpenOnboardingClicked" />
+            </StackPanel>
             <TextBlock Text="Toggle the island anytime with Win+Alt+Space. Press Esc to close."
                        Style="{ThemeResource CaptionTextBlockStyle}" />
         </StackPanel>

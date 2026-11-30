@@ -1,3 +1,5 @@
+using System.Numerics;
+using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 
@@ -9,16 +11,18 @@ namespace Ufuq.App.UI;
 /// </summary>
 internal static class JellyPathBuilder
 {
-    public static PathGeometry Create(
+    private static bool EmitOutline(
         double canvasWidth,
         double bodyWidth,
         double bodyHeight,
         double bottomRadius,
         double earRadius,
-        double lean = 0)
+        double lean,
+        Action<double, double> beginFigure,
+        Action<double, double> addLine,
+        Action<double, double, double, bool> addArc)
     {
-        var geometry = new PathGeometry();
-        if (bodyWidth <= 1 || bodyHeight <= 1) return geometry;
+        if (bodyWidth <= 1 || bodyHeight <= 1) return false;
 
         var r = Math.Min(Math.Max(0, bottomRadius), Math.Min(bodyHeight / 2.0, bodyWidth / 2.0));
         var ear = earRadius > 0
@@ -32,69 +36,87 @@ internal static class JellyPathBuilder
         const double top = 0.0;
         var bottom = bodyHeight;
 
+        if (ear > 0.5)
+        {
+            beginFigure(x0 - ear, top);
+            addLine(x0, top);
+            addLine(x1, top);
+            addLine(x1 + ear, top);
+            addArc(x1 + (dx * (ear / bodyHeight)), ear, ear, false);
+        }
+        else
+        {
+            beginFigure(x0, top);
+            addLine(x1, top);
+        }
+
+        addLine(x1 + dx, bottom - r);
+        if (r > 0.5) addArc(x1 + dx - r, bottom, r, true);
+
+        addLine(x0 + dx + r, bottom);
+        if (r > 0.5) addArc(x0 + dx, bottom - r, r, true);
+
+        if (ear > 0.5)
+        {
+            addLine(x0 + (dx * (ear / bodyHeight)), ear);
+            addArc(x0 - ear, top, ear, false);
+        }
+        else
+        {
+            addLine(x0, top);
+        }
+
+        return true;
+    }
+
+    public static PathGeometry Create(
+        double canvasWidth,
+        double bodyWidth,
+        double bodyHeight,
+        double bottomRadius,
+        double earRadius,
+        double lean = 0)
+    {
+        var geometry = new PathGeometry();
         var fig = new PathFigure { IsClosed = true, IsFilled = true };
-        if (ear > 0.5)
-        {
-            fig.StartPoint = new Point(x0 - ear, top);
-            fig.Segments.Add(new LineSegment { Point = new Point(x0, top) });
-            fig.Segments.Add(new LineSegment { Point = new Point(x1, top) });
-            fig.Segments.Add(new LineSegment { Point = new Point(x1 + ear, top) });
-            // Right concave ear: sweeps inward from (x1 + ear, 0) down to (x1, ear)
-            fig.Segments.Add(new ArcSegment
+        var ok = EmitOutline(
+            canvasWidth, bodyWidth, bodyHeight, bottomRadius, earRadius, lean,
+            (x, y) => fig.StartPoint = new Point(x, y),
+            (x, y) => fig.Segments.Add(new LineSegment { Point = new Point(x, y) }),
+            (x, y, rad, cw) => fig.Segments.Add(new ArcSegment
             {
-                Point = new Point(x1 + (dx * (ear / bodyHeight)), ear),
-                Size = new Size(ear, ear),
-                SweepDirection = SweepDirection.Counterclockwise,
-            });
-        }
-        else
-        {
-            fig.StartPoint = new Point(x0, top);
-            fig.Segments.Add(new LineSegment { Point = new Point(x1, top) });
-        }
-
-        // Right vertical edge down to bottom-right corner
-        fig.Segments.Add(new LineSegment { Point = new Point(x1 + dx, bottom - r) });
-        if (r > 0.5)
-        {
-            fig.Segments.Add(new ArcSegment
-            {
-                Point = new Point(x1 + dx - r, bottom),
-                Size = new Size(r, r),
-                SweepDirection = SweepDirection.Clockwise,
-            });
-        }
-
-        // Bottom edge across to bottom-left corner
-        fig.Segments.Add(new LineSegment { Point = new Point(x0 + dx + r, bottom) });
-        if (r > 0.5)
-        {
-            fig.Segments.Add(new ArcSegment
-            {
-                Point = new Point(x0 + dx, bottom - r),
-                Size = new Size(r, r),
-                SweepDirection = SweepDirection.Clockwise,
-            });
-        }
-
-        // Left vertical edge up to left concave ear
-        if (ear > 0.5)
-        {
-            fig.Segments.Add(new LineSegment { Point = new Point(x0 + (dx * (ear / bodyHeight)), ear) });
-            fig.Segments.Add(new ArcSegment
-            {
-                Point = new Point(x0 - ear, top),
-                Size = new Size(ear, ear),
-                SweepDirection = SweepDirection.Counterclockwise,
-            });
-        }
-        else
-        {
-            fig.Segments.Add(new LineSegment { Point = new Point(x0, top) });
-        }
-
-        geometry.Figures.Add(fig);
+                Point = new Point(x, y),
+                Size = new Size(rad, rad),
+                SweepDirection = cw ? SweepDirection.Clockwise : SweepDirection.Counterclockwise,
+            }));
+        if (ok) geometry.Figures.Add(fig);
         return geometry;
+    }
+
+    /// <summary>Builds a matching Win2D CanvasGeometry for anti-aliased CompositionGeometricClip behind Acrylic glass.</summary>
+    public static CanvasGeometry? CreateWin2D(
+        double canvasWidth,
+        double bodyWidth,
+        double bodyHeight,
+        double bottomRadius,
+        double earRadius,
+        double lean = 0)
+    {
+        using var builder = new CanvasPathBuilder(null);
+        var ok = EmitOutline(
+            canvasWidth, bodyWidth, bodyHeight, bottomRadius, earRadius, lean,
+            (x, y) => builder.BeginFigure((float)x, (float)y),
+            (x, y) => builder.AddLine((float)x, (float)y),
+            (x, y, rad, cw) => builder.AddArc(
+                new Vector2((float)x, (float)y),
+                (float)rad,
+                (float)rad,
+                0f,
+                cw ? CanvasSweepDirection.Clockwise : CanvasSweepDirection.Counterclockwise,
+                CanvasArcSize.Small));
+        if (!ok) return null;
+        builder.EndFigure(CanvasFigureLoop.Closed);
+        return CanvasGeometry.CreatePath(builder);
     }
 }
 
@@ -120,12 +142,13 @@ internal struct SpringValue
         var accel = (stiffness * (target - Value)) - (damping * Velocity);
         Velocity += accel * dt;
         Value += Velocity * dt;
-        if (Math.Abs(target - Value) < 0.05 && Math.Abs(Velocity) < 0.1)
+
+        var settled = Math.Abs(target - Value) < 0.25 && Math.Abs(Velocity) < 0.5;
+        if (settled)
         {
             Value = target;
             Velocity = 0;
-            return false;
         }
-        return true;
+        return !settled;
     }
 }
