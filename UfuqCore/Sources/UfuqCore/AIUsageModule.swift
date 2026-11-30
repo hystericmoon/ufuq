@@ -230,25 +230,66 @@ public final class AIUsageModule: UfuqModule {
 
     /// Readings exported to the paired Android/Windows companion over `/v1/snapshot`.
     public func syncReadings(at now: Date) -> [SyncReading] {
+        let fallbackEstimate = claudeEstimate ?? UsageEstimate(
+            sessionBudgetTokens: 45_000_000,
+            weeklyBudgetTokens: 300_000_000
+        )
         var out: [SyncReading] = []
         for line in lines(at: now) {
-            guard case .limits(let readings) = line.value else { continue }
             let account = UsageAccount(id: line.id, provider: line.provider, displayName: line.name)
-            for reading in readings {
-                out.append(SyncReading(account: account, reading: reading))
+            switch line.value {
+            case .limits(let readings):
+                for reading in readings {
+                    out.append(SyncReading(account: account, reading: reading))
+                }
+            case .tokens(let count, let resetsAt):
+                if fallbackEstimate.sessionBudgetTokens > 0 {
+                    let fraction = min(1, max(0, Double(count) / Double(fallbackEstimate.sessionBudgetTokens)))
+                    let reading = UsageWindowReading(
+                        kind: .session5h,
+                        snapshot: UsageSnapshot(fraction: fraction, capturedAt: now, resetsAt: resetsAt),
+                        isEstimated: true
+                    )
+                    out.append(SyncReading(account: account, reading: reading))
+                }
+                if fallbackEstimate.weeklyBudgetTokens > 0, let weekly = line.weeklyTokens, weekly > 0 {
+                    let fraction = min(1, max(0, Double(weekly) / Double(fallbackEstimate.weeklyBudgetTokens)))
+                    let reading = UsageWindowReading(
+                        kind: .weekly,
+                        snapshot: UsageSnapshot(fraction: fraction, capturedAt: now),
+                        isEstimated: true
+                    )
+                    out.append(SyncReading(account: account, reading: reading))
+                }
+            case .unavailable:
+                continue
             }
         }
         return out
     }
 
     public var status: ModuleStatus {
-        let lines = lines(at: Date())
-        let broken = lines.compactMap { line -> String? in
-            if case .unavailable(let reason) = line.value { return reason }
-            return nil
+        let snapshot = withLock { $0 }
+        var total = 0
+        var brokenReasons: [String] = []
+        for account in snapshot.claude {
+            if let live = account.liveLimits, !live.isEmpty {
+                total += 1
+            } else if let result = account.result {
+                total += 1
+                if case .unavailable(let reason) = result { brokenReasons.append(reason) }
+            }
+        }
+        if let codex = snapshot.codex {
+            total += 1
+            if case .unavailable(let reason) = codex { brokenReasons.append(reason) }
+        }
+        if let antigravity = snapshot.antigravity {
+            total += 1
+            if case .unavailable(let reason) = antigravity { brokenReasons.append(reason) }
         }
         // Unavailable only when every source is broken; one broken account must not hide the rest.
-        if !lines.isEmpty, broken.count == lines.count { return .unavailable(reason: broken[0]) }
+        if total > 0, brokenReasons.count == total { return .unavailable(reason: brokenReasons[0]) }
         return .ok
     }
 

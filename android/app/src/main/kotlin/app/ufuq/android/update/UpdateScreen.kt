@@ -20,8 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,7 +41,6 @@ import androidx.compose.ui.unit.sp
 import app.ufuq.android.BuildConfig
 import app.ufuq.android.R
 import app.ufuq.android.ui.SwitchRow
-import app.ufuq.android.ui.Tokens
 
 data class UpdateActions(
     val onBack: () -> Unit = {},
@@ -61,10 +60,11 @@ fun UpdateScreen(
     nowMillis: Long = System.currentTimeMillis(),
     versionName: String = BuildConfig.VERSION_NAME,
 ) {
+    val scheme = MaterialTheme.colorScheme
     Column(
         modifier
             .fillMaxSize()
-            .background(Tokens.Bg)
+            .background(scheme.surface)
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -72,25 +72,25 @@ fun UpdateScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = actions.onBack, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.back), color = Tokens.AccentPrayer, fontSize = 16.sp)
+                Text(stringResource(R.string.back), fontSize = 16.sp)
             }
             Text(
                 stringResource(R.string.update_title),
-                color = Tokens.Primary,
+                color = scheme.onSurface,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(start = 8.dp).semantics { heading() },
             )
         }
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Tokens.Card).padding(16.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(scheme.surfaceContainerLow).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(stringResource(R.string.update_version, versionName), color = Tokens.Primary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.update_version, versionName), color = scheme.onSurface, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             if (!state.enabled) {
-                Text(stringResource(R.string.update_off_dev), color = Tokens.Secondary, fontSize = 15.sp)
+                Text(stringResource(R.string.update_off_dev), color = scheme.onSurfaceVariant, fontSize = 15.sp)
             } else {
-                Text(lastCheckedLabel(state.lastCheckMillis, nowMillis), color = Tokens.Secondary, fontSize = 14.sp)
+                Text(lastCheckedLabel(state.lastCheckMillis, nowMillis), color = scheme.onSurfaceVariant, fontSize = 14.sp)
                 StatusBlock(state.status, actions)
             }
         }
@@ -108,7 +108,7 @@ fun UpdateScreen(
                 onChange = actions.onBetaChannel,
             )
         }
-        Text(stringResource(R.string.update_privacy), color = Tokens.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+        Text(stringResource(R.string.update_privacy), color = scheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
     }
 }
 
@@ -135,7 +135,7 @@ private fun StatusBlock(status: UpdateStatus, actions: UpdateActions) {
                 UpdateStatus.Idle -> PrimaryButton(stringResource(R.string.update_check), actions.onCheck)
                 UpdateStatus.Checking -> {
                     Body(stringResource(R.string.update_checking))
-                    LinearProgressIndicator(Modifier.fillMaxWidth(), color = Tokens.AccentPrayer, trackColor = Tokens.Track)
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
                 UpdateStatus.UpToDate -> {
                     Body(stringResource(R.string.update_up_to_date))
@@ -152,7 +152,7 @@ private fun StatusBlock(status: UpdateStatus, actions: UpdateActions) {
                     PrimaryButton(stringResource(R.string.update_install), actions.onInstall)
                 }
                 is UpdateStatus.Failed -> {
-                    Body(stringResource(R.string.update_failed), Tokens.Critical)
+                    Body(stringResource(R.string.update_failed), MaterialTheme.colorScheme.error)
                     SecondaryButton(stringResource(R.string.update_retry), if (s.update != null) actions.onDownload else actions.onCheck)
                 }
             }
@@ -161,28 +161,27 @@ private fun StatusBlock(status: UpdateStatus, actions: UpdateActions) {
 }
 
 @Composable
-private fun Body(text: String, color: Color = Tokens.Primary) = Text(text, color = color, fontSize = 16.sp)
+private fun Body(text: String, color: Color = MaterialTheme.colorScheme.onSurface) = Text(text, color = color, fontSize = 16.sp)
 
 @Composable
 private fun PrimaryButton(label: String, onClick: () -> Unit) = Button(
     onClick = onClick,
     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-    colors = ButtonDefaults.buttonColors(containerColor = Tokens.AccentPrayer, contentColor = Color.Black),
 ) { Text(label) }
 
 @Composable
 private fun SecondaryButton(label: String, onClick: () -> Unit) = OutlinedButton(
     onClick = onClick,
     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-) { Text(label, color = Tokens.AccentPrayer) }
+) { Text(label) }
 
 @Composable
 private fun DownloadProgress(progress: Float) {
     Body(if (progress >= 0f) stringResource(R.string.update_downloading_percent, (progress * 100).toInt()) else stringResource(R.string.update_downloading))
     if (progress >= 0f) {
-        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = Tokens.AccentPrayer, trackColor = Tokens.Track)
+        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
     } else {
-        LinearProgressIndicator(Modifier.fillMaxWidth(), color = Tokens.AccentPrayer, trackColor = Tokens.Track)
+        LinearProgressIndicator(Modifier.fillMaxWidth())
     }
 }
 
@@ -191,7 +190,7 @@ private fun ReleaseNotes(notes: String) {
     if (notes.isBlank()) return
     Text(
         notes,
-        color = Tokens.Secondary,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         fontSize = 14.sp,
         modifier = Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
     )
@@ -210,15 +209,12 @@ fun UpdatePromptDialog(state: UpdateUiState, actions: UpdateActions, onDismiss: 
     } ?: return
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Tokens.Card,
-        titleContentColor = Tokens.Primary,
-        textContentColor = Tokens.Secondary,
         title = { Text(stringResource(R.string.update_available, update.version)) },
         text = {
             Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (status) {
                     is UpdateStatus.Downloading -> DownloadProgress(status.progress)
-                    is UpdateStatus.Failed -> Body(stringResource(R.string.update_failed), Tokens.Critical)
+                    is UpdateStatus.Failed -> Body(stringResource(R.string.update_failed), MaterialTheme.colorScheme.error)
                     is UpdateStatus.Ready -> Body(stringResource(R.string.update_ready, update.version))
                     else -> ReleaseNotes(update.notes.ifBlank { stringResource(R.string.update_prompt_body) })
                 }
@@ -231,10 +227,10 @@ fun UpdatePromptDialog(state: UpdateUiState, actions: UpdateActions, onDismiss: 
                 is UpdateStatus.Failed -> stringResource(R.string.update_retry) to actions.onDownload
                 else -> stringResource(R.string.update_download) to actions.onDownload
             }
-            TextButton(onClick = onClick, modifier = Modifier.heightIn(min = 48.dp)) { Text(label, color = Tokens.AccentPrayer) }
+            TextButton(onClick = onClick, modifier = Modifier.heightIn(min = 48.dp)) { Text(label) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.update_later), color = Tokens.AccentPrayer) }
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.update_later)) }
         },
     )
 }

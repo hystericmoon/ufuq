@@ -6,19 +6,22 @@ public struct SystemStatsSnapshot: Equatable, Sendable {
     public var memoryTotalBytes: UInt64
     public var downloadBytesPerSec: Double
     public var uploadBytesPerSec: Double
+    public var cpuHistory: [Double]
 
     public init(
         cpuPercent: Double,
         memoryUsedBytes: UInt64,
         memoryTotalBytes: UInt64,
         downloadBytesPerSec: Double = 0,
-        uploadBytesPerSec: Double = 0
+        uploadBytesPerSec: Double = 0,
+        cpuHistory: [Double] = []
     ) {
         self.cpuPercent = min(100, max(0, cpuPercent))
         self.memoryUsedBytes = memoryUsedBytes
         self.memoryTotalBytes = memoryTotalBytes
         self.downloadBytesPerSec = max(0, downloadBytesPerSec)
         self.uploadBytesPerSec = max(0, uploadBytesPerSec)
+        self.cpuHistory = cpuHistory.map { min(100, max(0, $0)) }
     }
 
     public var memoryFraction: Double {

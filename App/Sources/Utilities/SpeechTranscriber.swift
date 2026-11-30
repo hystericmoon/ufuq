@@ -11,6 +11,7 @@ final class SpeechTranscriber: ObservableObject {
     @Published private(set) var isProcessing = false
     @Published private(set) var transcript = ""
     @Published private(set) var statusMessage: String?
+    var onChanged: (() -> Void)?
 
     private var recognizer: SFSpeechRecognizer?
     private var audioEngine: AVAudioEngine?
@@ -41,24 +42,32 @@ final class SpeechTranscriber: ObservableObject {
 
     func startRecording() async {
         guard !isRecording else { return }
+        // Bring app forward if macOS needs to present Microphone / Speech permission prompts.
+        if !Self.isAuthorized || AVCaptureDevice.authorizationStatus(for: .audio) != .authorized {
+            NSApp.activate(ignoringOtherApps: true)
+        }
         let speechOK = await requestAuthorization()
         guard speechOK else {
             statusMessage = "Allow Speech Recognition in Settings"
+            onChanged?()
             return
         }
         let micOK = await AVCaptureDevice.requestAccess(for: .audio)
         guard micOK else {
             statusMessage = "Allow Microphone in Settings"
+            onChanged?()
             return
         }
         guard let speechRecognizer = SFSpeechRecognizer(), speechRecognizer.isAvailable else {
             statusMessage = "Speech recognizer unavailable"
+            onChanged?()
             return
         }
 
         stopRecording(copyToClipboard: false)
         transcript = ""
         statusMessage = "Listening…"
+        onChanged?()
 
         let engine = AVAudioEngine()
         let req = SFSpeechAudioBufferRecognitionRequest()
@@ -92,6 +101,7 @@ final class SpeechTranscriber: ObservableObject {
                 guard let self else { return }
                 if let result {
                     self.transcript = result.bestTranscription.formattedString
+                    self.onChanged?()
                     if result.isFinal {
                         self.finishSession(copy: true)
                     }
@@ -100,6 +110,7 @@ final class SpeechTranscriber: ObservableObject {
                 }
             }
         }
+        onChanged?()
     }
 
     func stopRecording(copyToClipboard: Bool = true) {
@@ -111,6 +122,7 @@ final class SpeechTranscriber: ObservableObject {
         if copyToClipboard, !transcript.isEmpty {
             copyTranscript()
         }
+        onChanged?()
     }
 
     func copyTranscript() {
@@ -127,6 +139,7 @@ final class SpeechTranscriber: ObservableObject {
         stopRecording(copyToClipboard: false)
         transcript = ""
         statusMessage = nil
+        onChanged?()
     }
 
     func transcribeFile(at url: URL) async -> Result<String, Error> {
@@ -176,5 +189,6 @@ final class SpeechTranscriber: ObservableObject {
         task = nil
         isRecording = false
         if copy { copyTranscript() }
+        onChanged?()
     }
 }

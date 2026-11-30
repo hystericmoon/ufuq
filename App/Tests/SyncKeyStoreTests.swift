@@ -54,4 +54,38 @@ final class PhoneStatusTextTests: XCTestCase {
             PhoneStatusRow.text(phone: nil, lastSeen: now.addingTimeInterval(-120), now: now)
                 .hasPrefix("Paired with a phone · seen "))
     }
+
+    @MainActor
+    func testPairedStateAndUnpairClearsPhone() throws {
+        let prevPhone = UserDefaults.standard.object(forKey: "syncConnectedPhone")
+        let prevSeen = UserDefaults.standard.object(forKey: "syncLastSeen")
+        defer {
+            if let prevPhone { UserDefaults.standard.set(prevPhone, forKey: "syncConnectedPhone") }
+            else { UserDefaults.standard.removeObject(forKey: "syncConnectedPhone") }
+            if let prevSeen { UserDefaults.standard.set(prevSeen, forKey: "syncLastSeen") }
+            else { UserDefaults.standard.removeObject(forKey: "syncLastSeen") }
+        }
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ufuq-sync-unpair-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SyncKeyStore(directory: dir)
+        XCTAssertTrue(store.saveKey(Data(repeating: 4, count: PairingPayload.keyLength)))
+
+        let paired = SyncService(
+            previewConnectedPhone: "Samsung SM-A556E",
+            lastSeen: Date(),
+            isRunning: false,
+            keyStore: store
+        )
+        XCTAssertTrue(paired.hasPairedPhone)
+        XCTAssertEqual(paired.connectedPhone, "Samsung SM-A556E")
+
+        paired.forgetPhone()
+        XCTAssertFalse(paired.hasPairedPhone)
+        XCTAssertNil(paired.connectedPhone)
+        XCTAssertNil(paired.lastSeen)
+        XCTAssertTrue(paired.phoneWasForgotten)
+        XCTAssertEqual(paired.pairingRevision, 1)
+    }
 }

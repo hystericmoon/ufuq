@@ -14,38 +14,58 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AllInbox
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.NightsStay
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AllInbox
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -90,8 +110,7 @@ import app.ufuq.android.ui.OtherAppsPage
 import app.ufuq.android.ui.OverlayExplainScreen
 import app.ufuq.android.ui.SettingsActions
 import app.ufuq.android.ui.SilencePage
-import app.ufuq.android.ui.UfuqTheme
-import app.ufuq.android.ui.components.DroppyGlassTabBar
+import app.ufuq.android.ui.components.UfuqGlassTabBar
 import app.ufuq.android.ui.components.HostStatusTopBar
 import app.ufuq.android.ui.theme.UfuqCompanionTheme
 import app.ufuq.android.update.UpdateActions
@@ -105,6 +124,9 @@ import java.util.UUID
 import kotlinx.coroutines.launch
 import app.ufuq.core.UsageResult
 import app.ufuq.core.sync.SyncBeamPayload
+import app.ufuq.core.sync.SyncCommand
+import app.ufuq.core.sync.SyncCommandKind
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
@@ -140,7 +162,17 @@ fun UfuqCompanionApp(
 
     val rawMedia by graph.media.state.collectAsStateWithLifecycle()
     var mediaAccessGranted by remember { mutableStateOf(graph.media.accessGranted()) }
-    val nowPlaying = remember(rawMedia, mediaAccessGranted) { rawMedia.toCompanionMedia(mediaAccessGranted) }
+    val macStatus = syncUiState.snapshotOrNull?.mac
+    val isMacRemote = syncUiState is CompanionSyncUiState.Live && macStatus != null
+    val macNowPlaying = remember(macStatus?.nowPlaying, mediaAccessGranted) {
+        macStatus?.nowPlaying?.toCompanionMedia(hasMediaAccess = mediaAccessGranted)
+    }
+    val localNowPlaying = remember(rawMedia, mediaAccessGranted) { rawMedia.toCompanionMedia(mediaAccessGranted) }
+    val nowPlaying = macNowPlaying ?: localNowPlaying
+    var optimisticMacVolume by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(macStatus?.volume) {
+        optimisticMacVolume = null
+    }
 
     val shelfItems by graph.companionRepository.shelfItems.collectAsStateWithLifecycle(initialValue = emptyList())
     val clipboardItems by graph.companionRepository.clipboardItems.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -153,8 +185,8 @@ fun UfuqCompanionApp(
     var selectedTab by rememberSaveable { mutableStateOf(CompanionTab.HOME) }
     var trayPaneIndex by rememberSaveable { mutableIntStateOf(0) }
     var pulsePaneIndex by rememberSaveable { mutableIntStateOf(0) }
-    var showSettingsSheet by remember { mutableStateOf(false) }
     var showNowPlayingSheet by remember { mutableStateOf(false) }
+    var showAdhanDialog by remember { mutableStateOf(false) }
     val subRouteStack = remember { mutableStateListOf(SubRoute.NONE) }
     val activeSubRoute = subRouteStack.last()
 
@@ -243,18 +275,44 @@ fun UfuqCompanionApp(
         }
     }
 
-    // Focus timer state (25m Pomodoro)
-    var focusTimer by remember { mutableStateOf(FocusTimerState()) }
-    LaunchedEffect(focusTimer.isRunning) {
-        while (focusTimer.isRunning && focusTimer.remainingSeconds > 0) {
+    // Focus timer state (mirrors Mac TimerModule when paired, or local 25m Pomodoro fallback)
+    var localFocusTimer by remember { mutableStateOf(FocusTimerState()) }
+    LaunchedEffect(localFocusTimer.isRunning, isMacRemote) {
+        if (isMacRemote) return@LaunchedEffect
+        while (localFocusTimer.isRunning && localFocusTimer.remainingSeconds > 0) {
             delay(1_000L)
-            val next = (focusTimer.remainingSeconds - 1).coerceAtLeast(0)
-            focusTimer = if (next == 0) {
+            val next = (localFocusTimer.remainingSeconds - 1).coerceAtLeast(0)
+            localFocusTimer = if (next == 0) {
                 showToast("Focus session complete!")
-                FocusTimerState(isRunning = false, totalSeconds = focusTimer.totalSeconds, remainingSeconds = focusTimer.totalSeconds)
+                FocusTimerState(isRunning = false, totalSeconds = localFocusTimer.totalSeconds, remainingSeconds = localFocusTimer.totalSeconds)
             } else {
-                focusTimer.copy(remainingSeconds = next)
+                localFocusTimer.copy(remainingSeconds = next)
             }
+        }
+    }
+    var macTimerTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val remoteTimer = macStatus?.timer
+    LaunchedEffect(remoteTimer?.status, remoteTimer?.targetDate) {
+        if (remoteTimer?.status == "running") {
+            while (true) {
+                macTimerTick = System.currentTimeMillis()
+                delay(1_000L)
+            }
+        }
+    }
+    val focusTimer = remember(isMacRemote, remoteTimer, macTimerTick, localFocusTimer) {
+        if (!isMacRemote || remoteTimer == null) {
+            localFocusTimer
+        } else {
+            val totalSec = remoteTimer.totalSeconds.toInt().coerceAtLeast(1)
+            val running = remoteTimer.status == "running"
+            val targetMs = remoteTimer.targetDate?.toEpochMilli()
+            val remSec = if (running && targetMs != null) {
+                ((targetMs - macTimerTick).coerceAtLeast(0L) / 1000L).toInt()
+            } else {
+                remoteTimer.remainingSeconds.toInt().coerceAtLeast(0)
+            }
+            FocusTimerState(isRunning = running, totalSeconds = totalSec, remainingSeconds = remSec)
         }
     }
 
@@ -344,20 +402,116 @@ fun UfuqCompanionApp(
 
     val prayerState = remember(now, settings) {
         graph.apply(settings)
-        buildCompanionPrayerState(now, graph.prayer, settings)
+        if (settings.prayerEnabled) buildCompanionPrayerState(now, graph.prayer, settings) else null
+    }
+
+    val openAdhanAppOrPrompt: () -> Unit = {
+        val launchIntent = context.packageManager.getLaunchIntentForPackage("id.haho.adwam")
+            ?: context.packageManager.getLaunchIntentForPackage("id.haho.adwam.debug")
+        if (launchIntent != null) {
+            context.startActivity(launchIntent)
+        } else {
+            showAdhanDialog = true
+        }
     }
 
     val waitingAgentCount = remember(syncUiState) {
         syncUiState.snapshotOrNull?.agents?.count { it.resolvedState == SyncAgentState.WAITING } ?: 0
     }
 
+    val effectiveDndActive = macStatus?.isDndActive ?: telemetry.isDndEnabled
+    val effectiveDndReady = if (isMacRemote) (macStatus?.hasDndShortcut == true) else telemetry.hasDndPermission
+    val effectiveMuted = macStatus?.isMuted ?: telemetry.isMediaMuted
+    val effectiveVolumeFraction = optimisticMacVolume ?: macStatus?.volume?.toFloat() ?: telemetry.mediaVolumeFraction
+
+    var volumeJob by remember { mutableStateOf<Job?>(null) }
+    fun sendMacCommand(kind: String, value: Double? = null, text: String? = null, showAckToast: Boolean = false) {
+        scope.launch {
+            when (val res = graph.sync.sendCommand(SyncCommand(kind = kind, value = value, text = text))) {
+                is UsageResult.Available -> {
+                    val msg = res.value.message
+                    if ((!res.value.ok || showAckToast) && !msg.isNullOrBlank()) {
+                        showToast(msg)
+                    }
+                }
+                is UsageResult.Unavailable -> showToast(res.reason)
+            }
+        }
+    }
+
     val toggleDnd: () -> Unit = {
-        val next = SystemMonitor.toggleDnd(context)
-        if (next == null) {
-            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+        if (isMacRemote) {
+            sendMacCommand(SyncCommandKind.TOGGLE_DND, showAckToast = true)
         } else {
-            telemetry = telemetry.copy(isDndEnabled = next)
-            showToast(if (next) "Do Not Disturb enabled" else "Do Not Disturb disabled")
+            val next = SystemMonitor.toggleDnd(context)
+            if (next == null) {
+                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            } else {
+                telemetry = telemetry.copy(isDndEnabled = next)
+                showToast(if (next) "Do Not Disturb enabled" else "Do Not Disturb disabled")
+            }
+        }
+    }
+
+    val toggleMute: () -> Unit = {
+        if (isMacRemote) {
+            sendMacCommand(SyncCommandKind.TOGGLE_MUTE, showAckToast = true)
+        } else {
+            val muted = SystemMonitor.toggleMuteMedia(context)
+            telemetry = telemetry.copy(isMediaMuted = muted)
+        }
+    }
+
+    val changeVolume: (Float) -> Unit = { frac ->
+        val clamped = frac.coerceIn(0f, 1f)
+        if (isMacRemote) {
+            optimisticMacVolume = clamped
+            volumeJob?.cancel()
+            volumeJob = scope.launch {
+                delay(80L)
+                when (val res = graph.sync.sendCommand(SyncCommand(SyncCommandKind.SET_VOLUME, value = clamped.toDouble()))) {
+                    is UsageResult.Available -> {
+                        val msg = res.value.message
+                        if (!res.value.ok && !msg.isNullOrBlank()) showToast(msg)
+                    }
+                    is UsageResult.Unavailable -> showToast(res.reason)
+                }
+            }
+        } else {
+            SystemMonitor.setMediaVolume(context, clamped)
+            telemetry = telemetry.copy(mediaVolumeFraction = clamped, isMediaMuted = clamped == 0f)
+        }
+    }
+
+    val togglePlayPauseAction: () -> Unit = {
+        if (nowPlaying.isRemoteMac) sendMacCommand(SyncCommandKind.MEDIA_PLAY_PAUSE)
+        else graph.media.togglePlayPause()
+    }
+    val skipPreviousAction: () -> Unit = {
+        if (nowPlaying.isRemoteMac) sendMacCommand(SyncCommandKind.MEDIA_PREVIOUS)
+        else graph.media.skipPrevious()
+    }
+    val skipNextAction: () -> Unit = {
+        if (nowPlaying.isRemoteMac) sendMacCommand(SyncCommandKind.MEDIA_NEXT)
+        else graph.media.skipNext()
+    }
+    val seekToAction: (Long) -> Unit = { ms ->
+        if (nowPlaying.isRemoteMac) sendMacCommand(SyncCommandKind.MEDIA_SEEK, value = ms / 1000.0)
+        else graph.media.seekTo(ms)
+    }
+
+    val toggleFocusTimerAction: () -> Unit = {
+        if (isMacRemote) {
+            sendMacCommand(SyncCommandKind.TIMER_TOGGLE, showAckToast = true)
+        } else {
+            localFocusTimer = localFocusTimer.copy(isRunning = !localFocusTimer.isRunning)
+        }
+    }
+    val resetFocusTimerAction: () -> Unit = {
+        if (isMacRemote) {
+            sendMacCommand(SyncCommandKind.TIMER_RESET, showAckToast = true)
+        } else {
+            localFocusTimer = FocusTimerState(totalSeconds = localFocusTimer.totalSeconds, remainingSeconds = localFocusTimer.totalSeconds)
         }
     }
 
@@ -369,7 +523,7 @@ fun UfuqCompanionApp(
         } else {
             scope.launch {
                 graph.companionRepository.addClipboardClip(clipText, originLabel = "This Phone")
-                showToast("Saved clip to Tray")
+                showToast("Saved clip to Desk")
             }
         }
     }
@@ -397,7 +551,7 @@ fun UfuqCompanionApp(
                 )
                 count++
             }
-            if (count > 0) showToast("Staged $count item(s) to Tray")
+            if (count > 0) showToast("Staged $count item(s) to Desk")
         }
     }
 
@@ -459,7 +613,6 @@ fun UfuqCompanionApp(
             scope.launch { graph.liveUpdate.refresh(graph.currentSettings()) }
         },
         onBackgroundLocation = { pushSubRoute(SubRoute.BACKGROUND_EXPLAIN) },
-        onRamadan = { on -> scope.launch { graph.settings.update { it.copy(ramadanManual = on) } } },
         onFollowLocation = { on ->
             if (!on || granted(context, Manifest.permission.ACCESS_COARSE_LOCATION)) {
                 scope.launch { graph.settings.update { it.copy(followLocation = on) } }
@@ -540,17 +693,33 @@ fun UfuqCompanionApp(
         return
     }
 
-    if (updateState.prompt) {
-        UfuqTheme {
-            UpdatePromptDialog(updateState, updateActions, onDismiss = graph.updates::dismissPrompt)
-        }
-    }
-
     UfuqCompanionTheme(
         themeMode = settings.themeMode,
         colorTheme = settings.colorTheme,
     ) {
         val scheme = MaterialTheme.colorScheme
+
+        if (updateState.prompt) {
+            UpdatePromptDialog(updateState, updateActions, onDismiss = graph.updates::dismissPrompt)
+        }
+
+        if (!settings.onboardingCompleted) {
+            WelcomeOnboardingScreen(
+                prayerEnabled = settings.prayerEnabled,
+                onTogglePrayer = { enabled ->
+                    scope.launch { graph.settings.update { it.copy(prayerEnabled = enabled) } }
+                },
+                onPairMac = {
+                    scope.launch { graph.settings.update { it.copy(onboardingCompleted = true) } }
+                    pushSubRoute(SubRoute.PAIRING)
+                },
+                onContinue = {
+                    scope.launch { graph.settings.update { it.copy(onboardingCompleted = true) } }
+                },
+            )
+            return@UfuqCompanionTheme
+        }
+
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useNavRail = maxWidth >= 600.dp
 
@@ -596,21 +765,21 @@ fun UfuqCompanionApp(
                     topBar = {
                         val title = when (selectedTab) {
                             CompanionTab.HOME -> "Ufuq"
-                            CompanionTab.TRAY -> "Tray"
+                            CompanionTab.TRAY -> "Desk"
                             CompanionTab.PULSE -> "Pulse"
-                            CompanionTab.PRAYER -> "Prayer"
+                            CompanionTab.SETTINGS -> "Settings"
                         }
                         HostStatusTopBar(
                             screenTitle = title,
                             syncState = syncUiState,
                             focusBadge = if (focusTimer.isRunning) focusTimer.formatted else null,
-                            isDndActive = telemetry.isDndEnabled,
+                            isDndActive = effectiveDndActive,
                             isFocusRunning = focusTimer.isRunning,
                             onOpenPairing = { pushSubRoute(SubRoute.PAIRING) },
                             onRefreshSync = graph.sync::refreshNow,
                             onToggleDnd = toggleDnd,
-                            onToggleFocus = { focusTimer = focusTimer.copy(isRunning = !focusTimer.isRunning) },
-                            onOpenSettings = { showSettingsSheet = true },
+                            onToggleFocus = toggleFocusTimerAction,
+                            onOpenSettings = { selectedTab = CompanionTab.SETTINGS },
                         )
                     },
                     bottomBar = {
@@ -618,14 +787,14 @@ fun UfuqCompanionApp(
                             if (nowPlaying.isActive) {
                                 FloatingNowPlayingBar(
                                     media = nowPlaying,
-                                    onTogglePlayPause = graph.media::togglePlayPause,
-                                    onSkipNext = graph.media::skipNext,
+                                    onTogglePlayPause = togglePlayPauseAction,
+                                    onSkipNext = skipNextAction,
                                     onExpand = { showNowPlayingSheet = true },
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                                 )
                             }
                             if (!useNavRail) {
-                                DroppyGlassTabBar(
+                                UfuqGlassTabBar(
                                     selectedTab = selectedTab,
                                     pulseBadgeCount = waitingAgentCount,
                                     onSelectTab = { selectedTab = it },
@@ -666,8 +835,12 @@ fun UfuqCompanionApp(
                                         selectedTab = CompanionTab.PULSE
                                     },
                                     onCaptureClipboard = captureClipboard,
-                                    onToggleFocusTimer = { focusTimer = focusTimer.copy(isRunning = !focusTimer.isRunning) },
+                                    onToggleFocusTimer = toggleFocusTimerAction,
                                     onToggleDnd = toggleDnd,
+                                    isMacRemote = isMacRemote,
+                                    effectiveDndActive = effectiveDndActive,
+                                    effectiveDndReady = effectiveDndReady,
+                                    onOpenAdhan = openAdhanAppOrPrompt,
                                     onOpenUpdates = { pushSubRoute(SubRoute.UPDATES) },
                                     onDismissUpdate = graph.updates::dismissPrompt,
                                 )
@@ -688,7 +861,7 @@ fun UfuqCompanionApp(
                                                 textContent = text.trim(),
                                                 byteSize = text.length.toLong(),
                                             )
-                                            showToast("Staged note to Tray")
+                                            showToast("Staged note to Desk")
                                         }
                                     },
                                     onToggleShelfPin = { item -> scope.launch { graph.companionRepository.toggleShelfPin(item) } },
@@ -744,10 +917,10 @@ fun UfuqCompanionApp(
                                             }
                                             val (beam, err) = payload
                                             if (beam == null) {
-                                                showToast(err ?: "Beam failed")
+                                                showToast(err ?: "Send failed")
                                             } else {
                                                 when (val res = graph.sync.sendBeam(beam)) {
-                                                    is UsageResult.Available -> showToast("Beamed \"${item.title}\" to Mac")
+                                                    is UsageResult.Available -> showToast("Sent \"${item.title}\" to Mac")
                                                     is UsageResult.Unavailable -> showToast(res.reason)
                                                 }
                                             }
@@ -765,7 +938,7 @@ fun UfuqCompanionApp(
                                                 createdAt = Instant.now(),
                                             )
                                             when (val res = graph.sync.sendBeam(payload)) {
-                                                is UsageResult.Available -> showToast("Beamed clip to Mac")
+                                                is UsageResult.Available -> showToast("Sent clip to Mac")
                                                 is UsageResult.Unavailable -> showToast(res.reason)
                                             }
                                         }
@@ -781,7 +954,7 @@ fun UfuqCompanionApp(
                                                 createdAt = Instant.now(),
                                             )
                                             when (val res = graph.sync.sendBeam(payload)) {
-                                                is UsageResult.Available -> showToast("Beamed \"${note.title}\" to Mac")
+                                                is UsageResult.Available -> showToast("Sent \"${note.title}\" to Mac")
                                                 is UsageResult.Unavailable -> showToast(res.reason)
                                             }
                                         }
@@ -798,67 +971,66 @@ fun UfuqCompanionApp(
                                     lyricsState = lyricsState,
                                     telemetry = telemetry,
                                     focusTimer = focusTimer,
-                                    ramadanMode = settings.ramadanManual,
                                     onOpenPairing = { pushSubRoute(SubRoute.PAIRING) },
                                     onRefreshSync = graph.sync::refreshNow,
                                     onClearEvents = { scope.launch { graph.companionRepository.clearSyncEvents() } },
                                     onOpenMediaAccess = { pushSubRoute(SubRoute.LISTENER_EXPLAIN) },
-                                    onTogglePlayPause = graph.media::togglePlayPause,
-                                    onSkipPrevious = graph.media::skipPrevious,
-                                    onSkipNext = graph.media::skipNext,
-                                    onSeekTo = graph.media::seekTo,
+                                    onTogglePlayPause = togglePlayPauseAction,
+                                    onSkipPrevious = skipPreviousAction,
+                                    onSkipNext = skipNextAction,
+                                    onSeekTo = seekToAction,
                                     onExpandNowPlaying = { showNowPlayingSheet = true },
                                     onToggleDnd = toggleDnd,
-                                    onToggleMuteMedia = {
-                                        val muted = SystemMonitor.toggleMuteMedia(context)
-                                        telemetry = telemetry.copy(isMediaMuted = muted)
-                                    },
-                                    onToggleFocusTimer = { focusTimer = focusTimer.copy(isRunning = !focusTimer.isRunning) },
-                                    onResetFocusTimer = { focusTimer = FocusTimerState(totalSeconds = focusTimer.totalSeconds, remainingSeconds = focusTimer.totalSeconds) },
+                                    onToggleMuteMedia = toggleMute,
+                                    onToggleFocusTimer = toggleFocusTimerAction,
+                                    onResetFocusTimer = resetFocusTimerAction,
                                     onCaptureClipboard = captureClipboard,
-                                    onToggleRamadan = { on -> scope.launch { graph.settings.update { it.copy(ramadanManual = on) } } },
                                     onNavigateTab = { selectedTab = it },
+                                    isMacRemote = isMacRemote,
+                                    effectiveDndActive = effectiveDndActive,
+                                    effectiveDndReady = effectiveDndReady,
+                                    effectiveMuted = effectiveMuted,
+                                    effectiveVolumeFraction = effectiveVolumeFraction,
+                                    onVolumeChange = changeVolume,
+                                    macShortcuts = macStatus?.shortcuts.orEmpty(),
+                                    onLockMac = { sendMacCommand(SyncCommandKind.LOCK_SCREEN, showAckToast = true) },
+                                    onSleepMac = { sendMacCommand(SyncCommandKind.SLEEP_DISPLAY, showAckToast = true) },
+                                    onRunShortcut = { name -> sendMacCommand(SyncCommandKind.RUN_SHORTCUT, text = name, showAckToast = true) },
                                 )
 
-                                CompanionTab.PRAYER -> CompanionPrayerScreen(
-                                    prayerState = prayerState,
+                                CompanionTab.SETTINGS -> CompanionSettingsContent(
+                                    syncState = syncUiState,
+                                    pairing = pairing,
                                     settings = settings,
-                                    hasDndPermission = dndGranted,
-                                    locationMessage = locationMessage,
-                                    onSelectCity = { city ->
-                                        locationMessage = null
-                                        scope.launch {
-                                            graph.settings.update {
-                                                it.copy(
-                                                    cityName = city.name,
-                                                    latitude = city.latitude,
-                                                    longitude = city.longitude,
-                                                    zoneId = city.zone.id,
-                                                    usesDeviceLocation = false,
-                                                )
-                                            }
-                                        }
-                                    },
-                                    onUseMyLocation = {
-                                        if (granted(context, Manifest.permission.ACCESS_COARSE_LOCATION)) {
-                                            findLocation()
+                                    overlayPermissionGranted = overlayGranted,
+                                    mediaAccessGranted = mediaAccessGranted,
+                                    updateState = updateState,
+                                    onOpenPairing = { pushSubRoute(SubRoute.PAIRING) },
+                                    onForgetDesktop = { scope.launch { graph.pairings.forget() } },
+                                    onToggleOverlay = { on ->
+                                        if (!on) {
+                                            scope.launch { graph.settings.update { it.copy(overlayEnabled = false) } }
+                                        } else if (Settings.canDrawOverlays(context)) {
+                                            scope.launch { graph.settings.update { it.copy(overlayEnabled = true) } }
                                         } else {
-                                            locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                            pushSubRoute(SubRoute.OVERLAY_EXPLAIN)
                                         }
                                     },
-                                    onSelectMethod = { m -> scope.launch { graph.settings.update { it.copy(method = m) } } },
-                                    onSelectAsrMethod = { a -> scope.launch { graph.settings.update { it.copy(asrMethod = a) } } },
-                                    onToggleRamadan = { on -> scope.launch { graph.settings.update { it.copy(ramadanManual = on) } } },
-                                    onToggleFollowLocation = { on ->
-                                        if (!on || granted(context, Manifest.permission.ACCESS_COARSE_LOCATION)) {
-                                            scope.launch { graph.settings.update { it.copy(followLocation = on) } }
-                                        } else {
-                                            followLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                                        }
+                                    onToggleLiveUpdate = { on -> scope.launch { graph.settings.update { it.copy(liveUpdateEnabled = on) } } },
+                                    onTogglePrayerEnabled = { on -> scope.launch { graph.settings.update { it.copy(prayerEnabled = on) } } },
+                                    onOpenAdhan = openAdhanAppOrPrompt,
+                                    onOpenOtherApps = { pushSubRoute(SubRoute.OTHER_APPS) },
+                                    onOpenMediaAccess = { pushSubRoute(SubRoute.LISTENER_EXPLAIN) },
+                                    onOpenUpdates = { pushSubRoute(SubRoute.UPDATES) },
+                                    onSelectTheme = { mode -> scope.launch { graph.settings.update { it.copy(themeMode = mode) } } },
+                                    onSelectColorTheme = { color -> scope.launch { graph.settings.update { it.copy(colorTheme = color) } } },
+                                    onToggleAlerts = { agent, usage ->
+                                        scope.launch { graph.settings.update { it.copy(agentAlertsEnabled = agent, usageAlertsEnabled = usage) } }
                                     },
-                                    onTogglePrayerAlerts = { on -> scope.launch { graph.settings.update { it.copy(prayerAlertsEnabled = on) } } },
-                                    onSelectLeadMinutes = { mins -> scope.launch { graph.settings.update { it.copy(adhanLeadMinutes = mins) } } },
-                                    onOpenSilenceSettings = { pushSubRoute(SubRoute.SILENCE) },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
                                 )
                             }
                         }
@@ -871,50 +1043,133 @@ fun UfuqCompanionApp(
                     media = nowPlaying,
                     positionMs = mediaPositionMs,
                     lyricsState = lyricsState,
-                    mediaVolumeFraction = telemetry.mediaVolumeFraction,
-                    onTogglePlayPause = graph.media::togglePlayPause,
-                    onSkipPrevious = graph.media::skipPrevious,
-                    onSkipNext = graph.media::skipNext,
-                    onSeekTo = graph.media::seekTo,
-                    onVolumeChange = { frac ->
-                        SystemMonitor.setMediaVolume(context, frac)
-                        telemetry = telemetry.copy(mediaVolumeFraction = frac, isMediaMuted = frac == 0f)
-                    },
+                    mediaVolumeFraction = effectiveVolumeFraction,
+                    onTogglePlayPause = togglePlayPauseAction,
+                    onSkipPrevious = skipPreviousAction,
+                    onSkipNext = skipNextAction,
+                    onSeekTo = seekToAction,
+                    onVolumeChange = changeVolume,
                     onDismiss = { showNowPlayingSheet = false },
                 )
             }
 
-            if (showSettingsSheet) {
-                CompanionSettingsSheet(
-                    syncState = syncUiState,
-                    pairing = pairing,
-                    settings = settings,
-                    overlayPermissionGranted = overlayGranted,
-                    mediaAccessGranted = mediaAccessGranted,
-                    updateState = updateState,
-                    onOpenPairing = { pushSubRoute(SubRoute.PAIRING) },
-                    onForgetDesktop = { scope.launch { graph.pairings.forget() } },
-                    onToggleOverlay = { on ->
-                        if (!on) {
-                            scope.launch { graph.settings.update { it.copy(overlayEnabled = false) } }
-                        } else if (Settings.canDrawOverlays(context)) {
-                            scope.launch { graph.settings.update { it.copy(overlayEnabled = true) } }
-                        } else {
-                            showSettingsSheet = false
-                            pushSubRoute(SubRoute.OVERLAY_EXPLAIN)
-                        }
+            if (showAdhanDialog) {
+                AlertDialog(
+                    onDismissRequest = { showAdhanDialog = false },
+                    icon = { Icon(Icons.Rounded.NightsStay, contentDescription = null) },
+                    title = { Text("Install Adhan") },
+                    text = {
+                        Text(
+                            "Adhan is our dedicated prayer companion app with full prayer schedules, adhan alerts, Qibla, and mosque silencing.",
+                        )
                     },
-                    onToggleLiveUpdate = { on -> scope.launch { graph.settings.update { it.copy(liveUpdateEnabled = on) } } },
-                    onOpenOtherApps = { pushSubRoute(SubRoute.OTHER_APPS) },
-                    onOpenMediaAccess = { pushSubRoute(SubRoute.LISTENER_EXPLAIN) },
-                    onOpenUpdates = { pushSubRoute(SubRoute.UPDATES) },
-                    onSelectTheme = { mode -> scope.launch { graph.settings.update { it.copy(themeMode = mode) } } },
-                    onSelectColorTheme = { color -> scope.launch { graph.settings.update { it.copy(colorTheme = color) } } },
-                    onToggleAlerts = { agent, usage ->
-                        scope.launch { graph.settings.update { it.copy(agentAlertsEnabled = agent, usageAlertsEnabled = usage) } }
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                showAdhanDialog = false
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse("https://github.com/hystericmoon/muslimdaily/releases/latest"),
+                                        ),
+                                    )
+                                }
+                            },
+                        ) { Text("Install Adhan") }
                     },
-                    onDismiss = { showSettingsSheet = false },
+                    dismissButton = {
+                        TextButton(onClick = { showAdhanDialog = false }) { Text("Not now") }
+                    },
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WelcomeOnboardingScreen(
+    prayerEnabled: Boolean,
+    onTogglePrayer: (Boolean) -> Unit,
+    onPairMac: () -> Unit,
+    onContinue: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Scaffold(containerColor = scheme.surface) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Welcome to Ufuq",
+                style = MaterialTheme.typography.headlineLarge,
+                color = scheme.onSurface,
+            )
+            Text(
+                text = "Your Mac & Android companion for AI usage, coding agent alerts, instant file beam, media controls, and a Dynamic Island overlay.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = scheme.onSurfaceVariant,
+            )
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+                shape = RoundedCornerShape(20.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .toggleable(
+                            value = prayerEnabled,
+                            role = Role.Switch,
+                            onValueChange = onTogglePrayer,
+                        )
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.NightsStay,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Show Prayer Times (Optional)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = scheme.onSurface,
+                        )
+                        Text(
+                            text = "Off by default. Turn on to show a prayer countdown on Home and connect with Adhan.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = prayerEnabled, onCheckedChange = null)
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            OutlinedButton(
+                onClick = onPairMac,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(8.dp))
+                Text("Pair with Mac")
+            }
+
+            Button(
+                onClick = onContinue,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Get Started")
             }
         }
     }
@@ -930,7 +1185,7 @@ private fun RailTabIconWithBadge(
         CompanionTab.HOME -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
         CompanionTab.TRAY -> if (selected) Icons.Rounded.AllInbox else Icons.Outlined.AllInbox
         CompanionTab.PULSE -> if (selected) Icons.Rounded.AutoAwesome else Icons.Outlined.AutoAwesome
-        CompanionTab.PRAYER -> if (selected) Icons.Rounded.NightsStay else Icons.Outlined.NightsStay
+        CompanionTab.SETTINGS -> if (selected) Icons.Rounded.Settings else Icons.Outlined.Settings
     }
     if (badgeCount > 0) {
         BadgedBox(

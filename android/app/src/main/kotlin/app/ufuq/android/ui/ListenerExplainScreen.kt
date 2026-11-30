@@ -11,12 +11,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -28,10 +27,11 @@ import app.ufuq.android.R
 /** Explains notification access (media sessions only) before sending the user to Android's screen for it. */
 @Composable
 fun ListenerExplainScreen(onContinue: () -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
     Column(
         modifier
             .fillMaxSize()
-            .background(Tokens.Bg)
+            .background(scheme.surface)
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
@@ -39,21 +39,20 @@ fun ListenerExplainScreen(onContinue: () -> Unit, onCancel: () -> Unit, modifier
     ) {
         Text(
             stringResource(R.string.listener_title),
-            color = Tokens.Primary,
+            color = scheme.onSurface,
             fontSize = 26.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.semantics { heading() },
         )
-        Text(stringResource(R.string.listener_what), color = Tokens.Primary, fontSize = 17.sp)
-        Text(stringResource(R.string.listener_reads), color = Tokens.Secondary, fontSize = 16.sp)
-        Text(stringResource(R.string.listener_privacy), color = Tokens.Secondary, fontSize = 16.sp)
+        Text(stringResource(R.string.listener_what), color = scheme.onSurface, fontSize = 17.sp)
+        Text(stringResource(R.string.listener_reads), color = scheme.onSurfaceVariant, fontSize = 16.sp)
+        Text(stringResource(R.string.listener_privacy), color = scheme.onSurfaceVariant, fontSize = 16.sp)
         Button(
             onClick = onContinue,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Tokens.AccentPrayer, contentColor = Color.Black),
         ) { Text(stringResource(R.string.listener_continue)) }
         TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text(stringResource(R.string.listener_cancel), color = Tokens.AccentPrayer)
+            Text(stringResource(R.string.listener_cancel))
         }
     }
 }

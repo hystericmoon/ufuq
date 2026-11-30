@@ -7,19 +7,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.ufuq.android.live.LiveUpdateContent
-import app.ufuq.android.ui.Tokens
-import androidx.compose.foundation.layout.fillMaxHeight
 
 /**
  * The Live Update's content as a card, from the same [LiveUpdateContent] the notification is built
@@ -27,10 +23,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
  */
 @Composable
 fun RamadanLiveCard(content: LiveUpdateContent, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
     Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Tokens.Card).padding(16.dp),
+        modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(scheme.surfaceContainerLow).padding(16.dp),
     ) {
-        Text(content.title, color = Tokens.Primary, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-        Text(content.text, color = Tokens.Secondary, fontSize = 14.sp)
+        Text(content.title, color = scheme.onSurface, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        Text(content.text, color = scheme.onSurfaceVariant, fontSize = 14.sp)
     }
 }

@@ -6,6 +6,7 @@ import UfuqCore
 struct CollapsedView: View {
     let layout: WingLayout
     let centerGap: CGFloat
+    var trailingAccessoryReserve: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -14,9 +15,10 @@ struct CollapsedView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Color.clear.frame(width: centerGap, height: 1)
             rightWing
+                .padding(.trailing, trailingAccessoryReserve)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 16)
         .frame(maxHeight: .infinity)
         .animation(Jelly.resolved(Jelly.morph, reduceMotion: reduceMotion), value: layout.rightWingShown?.id)
     }
@@ -42,15 +44,27 @@ struct CollapsedView: View {
         if let shown = layout.rotating ?? layout.right {
             HStack(spacing: 6) {
                 if shown.source == .agent, shown.isAlert { WaitingDot() }
-                Text(shown.text)
-                    .font(Tokens.Typography.collapsed)
-                    .monospacedDigit()
-                    .foregroundStyle(Tokens.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .truncationMode(.middle)
+                if shown.source == .nowPlaying {
+                    MarqueeText(
+                        text: shown.text,
+                        font: Tokens.Typography.collapsed,
+                        color: Tokens.textPrimary,
+                        alignment: .trailing,
+                        monospacedDigits: true
+                    )
                     .id(shown.id)
                     .transition(.opacity)
+                } else {
+                    Text(shown.text)
+                        .font(Tokens.Typography.collapsed)
+                        .monospacedDigit()
+                        .foregroundStyle(Tokens.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .truncationMode(.middle)
+                        .id(shown.id)
+                        .transition(.opacity)
+                }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(rightWingLabel)

@@ -361,9 +361,9 @@ final class AgentStatusModuleTests: XCTestCase {
         ])
         XCTAssertEqual(m.sessions(at: now).map(\.id), ["b", "d", "a"])
         XCTAssertEqual(m.syncAgents(at: now), [
-            SyncAgent(id: "b", title: "B", state: .waiting, updatedAt: ago(10)),
-            SyncAgent(id: "d", title: "D", state: .done, updatedAt: ago(50)),
-            SyncAgent(id: "a", title: "A", state: .running, updatedAt: ago(100)),
+            SyncAgent(id: "b", title: "B", state: .waiting, updatedAt: ago(10), projectName: "B", detail: "Waiting for input or approval on Mac"),
+            SyncAgent(id: "d", title: "D", state: .done, updatedAt: ago(50), projectName: "D", detail: "Session finished"),
+            SyncAgent(id: "a", title: "A", state: .running, updatedAt: ago(100), projectName: "A", detail: "Active task running"),
         ])
     }
 

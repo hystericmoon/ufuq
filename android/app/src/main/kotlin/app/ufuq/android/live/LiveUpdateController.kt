@@ -52,12 +52,12 @@ class LiveUpdateController(private val context: Context, private val graph: AppG
     fun post(settings: AppSettings, now: Instant = Instant.now()): app.ufuq.core.prayer.PrayerSnapshot? {
         val nm = NotificationManagerCompat.from(context)
         val island = graph.island.isShowing
-        if (!settings.liveUpdateEnabled && !island) {
+        if ((!settings.liveUpdateEnabled || !settings.prayerEnabled) && !island) {
             nm.cancel(LiveUpdate.NOTIFICATION_ID)
             return null
         }
         graph.apply(settings)
-        val snapshot = graph.prayer.snapshot(now)
+        val snapshot = if (settings.prayerEnabled) graph.prayer.snapshot(now) else null
         val progress = snapshot?.let { snap -> graph.liveStrategies.firstNotNullOfOrNull { it.progress(now, settings, snap) } }
             ?: PrayerProgress.at(now, graph.prayer)
         if (snapshot == null || progress == null) {

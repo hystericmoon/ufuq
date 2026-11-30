@@ -105,9 +105,12 @@ struct SettingsView: View {
     @AppStorage(AppSettings.accentKey) private var accentRaw = UfuqAccent.emerald.rawValue
     @AppStorage(AppSettings.hoverKey) private var hoverToOpen = false
     @AppStorage(AppSettings.syncKey) private var shareWithPhone = false
+    @AppStorage(AppSettings.autoSyncClipboardKey) private var autoSyncClipboard = true
     @AppStorage(AppSettings.allDisplaysKey) private var allDisplays = true
     @AppStorage(AppSettings.hudKey) private var systemHUDs = true
+    @AppStorage(AppSettings.replaceMacOSHUDKey) private var replaceMacOSHUD = false
     @AppStorage(AppSettings.clipboardKey) private var clipboardHistory = true
+    @State private var accessibilityTrusted = SystemHUDMonitor.isAccessibilityTrusted
 
     @ObservedObject private var updater = UpdaterController.shared
     @ObservedObject private var sync = SyncService.shared
@@ -128,6 +131,9 @@ struct SettingsView: View {
             detailPane
         }
         .frame(minWidth: 700, idealWidth: 760, maxWidth: 880, minHeight: 500, idealHeight: 560, maxHeight: 740)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            accessibilityTrusted = SystemHUDMonitor.isAccessibilityTrusted
+        }
     }
 
     private var sidebar: some View {
@@ -271,6 +277,35 @@ struct SettingsView: View {
             }
             Section("Features") {
                 Toggle("System HUDs (volume, brightness, keyboard)", isOn: $systemHUDs)
+                if systemHUDs {
+                    Toggle("Hide macOS indicator (replace system HUD)", isOn: $replaceMacOSHUD)
+                        .onChange(of: replaceMacOSHUD) { _, enabled in
+                            accessibilityTrusted = SystemHUDMonitor.isAccessibilityTrusted
+                            if enabled && !accessibilityTrusted {
+                                SystemHUDMonitor.requestAccessibilityPrompt()
+                            }
+                        }
+                    if replaceMacOSHUD {
+                        if accessibilityTrusted {
+                            Text("Intercepts volume & brightness keys so only Ufuq's notch HUD appears.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            HStack(spacing: 8) {
+                                Text("Accessibility permission is required to hide the macOS indicator.")
+                                    .font(.callout)
+                                    .foregroundStyle(.orange)
+                                Spacer(minLength: 4)
+                                Button("Grant…") {
+                                    SystemHUDMonitor.requestAccessibilityPrompt()
+                                    SystemHUDMonitor.openAccessibilitySettings()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+                    }
+                }
                 Toggle("Clipboard history", isOn: $clipboardHistory)
                 Text("Keeps recent text copies in memory only; skips passwords.")
                     .font(.callout)
@@ -282,6 +317,7 @@ struct SettingsView: View {
                 Toggle("Share with phone on this network", isOn: $shareWithPhone)
                     .onChange(of: shareWithPhone) { _, _ in SyncService.shared.apply() }
                 if shareWithPhone {
+                    Toggle("Auto-sync clipboard with phone", isOn: $autoSyncClipboard)
                     PhoneStatusRow(service: sync)
                 }
                 Text("Off by default. Choose Pair phone… in the menu bar to link a phone; data is encrypted and never leaves your network.")
@@ -1153,53 +1189,60 @@ struct AppearanceSection: View {
     }
 }
 
-/// Bento widget visibility & order (synced with the in-notch widget customizer).
+/// Bento widget visibility, size, and order (synced with the in-notch widget customizer).
 struct WidgetsSection: View {
+    @AppStorage(AppSettings.accentKey) private var accentRaw = UfuqAccent.emerald.rawValue
     @State private var prefs = AppSettings.widgetPreferences.normalized()
+
+    private var accent: Color {
+        Color(hex: (UfuqAccent(rawValue: accentRaw) ?? .emerald).hex)
+    }
+
+    private var activeCount: Int {
+        BentoWidgetID.allCases.filter { prefs.isVisible($0) }.count
+    }
 
     var body: some View {
         Section("Widgets & Layout") {
-            Text("Tip: Click the sliders icon in the top-right of the open notch to customize widgets live.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Toggle("Prayer Times (tall tile)", isOn: visibilityBinding(for: .prayer))
-            Toggle("AI Usage (tall tile)", isOn: visibilityBinding(for: .ai))
-
-            let order = prefs.smallOrder
-            ForEach(Array(order.enumerated()), id: \.element) { index, widget in
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    Toggle(isOn: visibilityBinding(for: widget)) {
-                        Label(widget.displayName, systemImage: widget.symbolName)
+                    Text("\(activeCount) of \(BentoWidgetID.allCases.count) active")
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(accent.opacity(0.14)))
+                    Text("Click a card to toggle, resize (1×1 to 4×2), or reorder.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if !prefs.hidden.isEmpty {
+                        Button("Show All") {
+                            prefs.hidden.removeAll()
+                            save()
+                        }
+                        .controlSize(.small)
                     }
-                    Spacer()
-                    Button {
-                        prefs.moveSmall(widget, by: -1)
+                    Button("Reset") {
+                        prefs = .default
                         save()
-                    } label: {
-                        Image(systemName: "arrow.up")
                     }
-                    .buttonStyle(.borderless)
-                    .disabled(index == 0)
-                    .accessibilityLabel("Move \(widget.displayName) earlier")
+                    .controlSize(.small)
+                }
 
-                    Button {
-                        prefs.moveSmall(widget, by: 1)
-                        save()
-                    } label: {
-                        Image(systemName: "arrow.down")
+                let order = prefs.order
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3),
+                    spacing: 8
+                ) {
+                    ForEach(Array(order.enumerated()), id: \.element) { index, widget in
+                        widgetBoxCard(widget: widget, index: index, total: order.count)
                     }
-                    .buttonStyle(.borderless)
-                    .disabled(index == order.count - 1)
-                    .accessibilityLabel("Move \(widget.displayName) later")
                 }
             }
-
-            Button("Reset Widget Layout") {
-                prefs = .default
-                save()
-            }
-            .controlSize(.small)
+            .padding(.vertical, 4)
         }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             let latest = AppSettings.widgetPreferences.normalized()
@@ -1207,18 +1250,109 @@ struct WidgetsSection: View {
         }
     }
 
-    private func visibilityBinding(for widget: BentoWidgetID) -> Binding<Bool> {
-        Binding(
-            get: { prefs.isVisible(widget) },
-            set: { isVisible in
-                if isVisible {
-                    prefs.hidden.remove(widget)
-                } else {
-                    prefs.hidden.insert(widget)
-                }
+    private func widgetBoxCard(widget: BentoWidgetID, index: Int, total: Int) -> some View {
+        let visible = prefs.isVisible(widget)
+        let currentSpan = prefs.span(for: widget)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Button {
+                prefs.toggle(widget)
                 save()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: visible ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(visible ? accent : .secondary)
+                    Image(systemName: widget.symbolName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(visible ? .primary : .secondary)
+                        .frame(width: 14)
+                    Text(widget.displayName)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(visible ? .primary : .secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(widget.displayName), \(visible ? "active" : "hidden")")
+
+            HStack(spacing: 4) {
+                Menu {
+                    ForEach(BentoWidgetSpan.allChoices, id: \.self) { choice in
+                        Button {
+                            prefs.setSpan(widget, to: choice)
+                            save()
+                        } label: {
+                            if choice == currentSpan {
+                                Label(choice.label, systemImage: "checkmark")
+                            } else {
+                                Text(choice.label)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(currentSpan.label)
+                            .font(.system(size: 11, weight: .semibold))
+                            .monospacedDigit()
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8, weight: .bold))
+                    }
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, 7)
+                    .frame(height: 22)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(accent.opacity(0.14)))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .accessibilityLabel("\(widget.displayName) size \(currentSpan.label)")
+
+                Spacer(minLength: 0)
+
+                Button {
+                    prefs.move(widget, by: -1)
+                    save()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 10, weight: .semibold))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(index > 0 ? .secondary : .quaternary)
+                .disabled(index == 0)
+                .accessibilityLabel("Move \(widget.displayName) earlier")
+
+                Button {
+                    prefs.move(widget, by: 1)
+                    save()
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(index < total - 1 ? .secondary : .quaternary)
+                .disabled(index == total - 1)
+                .accessibilityLabel("Move \(widget.displayName) later")
+            }
+        }
+        .padding(9)
+        .background(
+            shape.fill(Color.primary.opacity(visible ? 0.05 : 0.02))
         )
+        .overlay(
+            shape.strokeBorder(
+                visible ? accent.opacity(0.38) : Color.secondary.opacity(0.25),
+                style: visible ? StrokeStyle(lineWidth: 1) : StrokeStyle(lineWidth: 1, dash: [3, 3])
+            )
+        )
+        .opacity(visible ? 1 : 0.72)
     }
 
     private func save() {

@@ -106,6 +106,8 @@ data class SyncAgent(
     /** `running`, `waiting` or `done`; see [agentState]. */
     val state: String,
     @Serializable(with = InstantIso::class) val updatedAt: Instant,
+    val projectName: String? = null,
+    val detail: String? = null,
 ) {
     /** Null for a state a newer Mac app added. */
     val agentState: SyncAgentState?
@@ -113,11 +115,80 @@ data class SyncAgent(
 }
 
 @Serializable
+data class SyncNowPlaying(
+    val title: String,
+    val artist: String? = null,
+    val album: String? = null,
+    val durationSeconds: Double? = null,
+    val elapsedSeconds: Double? = null,
+    @Serializable(with = InstantIso::class) val timestamp: Instant? = null,
+    val isPlaying: Boolean = true,
+    val playbackRate: Double = 1.0,
+    val appName: String? = null,
+    val artworkBase64: String? = null,
+    val artworkUrl: String? = null,
+)
+
+@Serializable
+data class SyncTimerStatus(
+    val mode: String,
+    val status: String,
+    val totalSeconds: Double,
+    val remainingSeconds: Double,
+    @Serializable(with = InstantIso::class) val targetDate: Instant? = null,
+    val cycleCount: Int = 0,
+)
+
+@Serializable
+data class SyncMacStatus(
+    val volume: Double? = null,
+    val isMuted: Boolean? = null,
+    val isDndActive: Boolean? = null,
+    val hasDndShortcut: Boolean = false,
+    val nowPlaying: SyncNowPlaying? = null,
+    val timer: SyncTimerStatus? = null,
+    val shortcuts: List<String>? = null,
+)
+
+object SyncCommandKind {
+    const val SET_VOLUME = "setVolume"
+    const val TOGGLE_MUTE = "toggleMute"
+    const val TOGGLE_DND = "toggleDnd"
+    const val MEDIA_PLAY_PAUSE = "mediaPlayPause"
+    const val MEDIA_NEXT = "mediaNext"
+    const val MEDIA_PREVIOUS = "mediaPrevious"
+    const val MEDIA_SEEK = "mediaSeek"
+    const val TIMER_TOGGLE = "timerToggle"
+    const val TIMER_RESET = "timerReset"
+    const val LOCK_SCREEN = "lockScreen"
+    const val SLEEP_DISPLAY = "sleepDisplay"
+    const val RUN_SHORTCUT = "runShortcut"
+}
+
+@Serializable
+data class SyncCommand(
+    val kind: String,
+    val value: Double? = null,
+    val text: String? = null,
+    @Serializable(with = InstantIso::class) val createdAt: Instant = Instant.now(),
+)
+
+@Serializable
+data class SyncCommandAck(
+    val version: Int = SyncProtocol.VERSION,
+    @Serializable(with = InstantIso::class) val generatedAt: Instant,
+    val ok: Boolean,
+    val message: String? = null,
+    val mac: SyncMacStatus? = null,
+)
+
+@Serializable
 data class SyncSnapshot(
     val version: Int,
     @Serializable(with = InstantIso::class) val generatedAt: Instant,
     val readings: List<SyncReading>,
     val agents: List<SyncAgent>,
+    val mac: SyncMacStatus? = null,
 )
 
 @Serializable

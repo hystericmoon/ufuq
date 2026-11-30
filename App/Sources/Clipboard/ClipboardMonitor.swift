@@ -13,6 +13,7 @@ final class ClipboardMonitor: ObservableObject {
     private var timer: Timer?
     private var lastChangeCount: Int
     private var lastWrittenChangeCount: Int?
+    private var lastRemoteClipboardText: String?
     private var copiedFlashTask: Task<Void, Never>?
 
     private init() {
@@ -71,6 +72,20 @@ final class ClipboardMonitor: ObservableObject {
         items = history.items
     }
 
+    func acceptRemoteClipboard(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        lastRemoteClipboardText = text
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        lastWrittenChangeCount = pb.changeCount
+        lastChangeCount = pb.changeCount
+        if history.record(text: text, sourceApp: "Phone", at: Date()) {
+            items = history.items
+        }
+    }
+
     private func poll() {
         guard AppSettings.clipboardEnabled else { return }
         let pb = NSPasteboard.general
@@ -87,6 +102,13 @@ final class ClipboardMonitor: ObservableObject {
         let appName = NSWorkspace.shared.frontmostApplication?.localizedName
         if history.record(text: text, sourceApp: appName, at: Date()) {
             items = history.items
+            if AppSettings.syncEnabled && AppSettings.autoSyncClipboard && SyncService.shared.isRunning {
+                if text == lastRemoteClipboardText {
+                    lastRemoteClipboardText = nil
+                } else if text.utf8.count <= 65_536 {
+                    SyncService.shared.beamClipboard(text, autoSynced: true)
+                }
+            }
         }
     }
 }

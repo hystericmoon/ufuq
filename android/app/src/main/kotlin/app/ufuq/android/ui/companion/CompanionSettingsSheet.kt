@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -60,9 +61,9 @@ import app.ufuq.android.R
 import app.ufuq.android.settings.AppSettings
 import app.ufuq.android.settings.ColorThemeOption
 import app.ufuq.android.settings.ThemeMode
-import app.ufuq.android.ui.components.DroppyCapsuleButton
-import app.ufuq.android.ui.components.DroppyFilterOption
-import app.ufuq.android.ui.components.DroppyPillFilterRow
+import app.ufuq.android.ui.components.UfuqCapsuleButton
+import app.ufuq.android.ui.components.UfuqFilterOption
+import app.ufuq.android.ui.components.UfuqPillFilterRow
 import app.ufuq.android.ui.components.GlassCard
 import app.ufuq.android.ui.components.LiquidGlassSwitch
 import app.ufuq.android.ui.components.SectionHeader
@@ -93,10 +94,72 @@ fun CompanionSettingsSheet(
     onSelectColorTheme: (ColorThemeOption) -> Unit,
     onToggleAlerts: (agentAlerts: Boolean, usageAlerts: Boolean) -> Unit,
     onDismiss: () -> Unit,
+    onTogglePrayerEnabled: (Boolean) -> Unit = {},
+    onOpenAdhan: () -> Unit = {},
+) {
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = scheme.surfaceContainerLow,
+    ) {
+        CompanionSettingsContent(
+            syncState = syncState,
+            pairing = pairing,
+            settings = settings,
+            overlayPermissionGranted = overlayPermissionGranted,
+            mediaAccessGranted = mediaAccessGranted,
+            updateState = updateState,
+            onOpenPairing = { onDismiss(); onOpenPairing() },
+            onForgetDesktop = onForgetDesktop,
+            onToggleOverlay = onToggleOverlay,
+            onToggleLiveUpdate = onToggleLiveUpdate,
+            onTogglePrayerEnabled = onTogglePrayerEnabled,
+            onOpenAdhan = { onDismiss(); onOpenAdhan() },
+            onOpenOtherApps = { onDismiss(); onOpenOtherApps() },
+            onOpenMediaAccess = { onDismiss(); onOpenMediaAccess() },
+            onOpenUpdates = { onDismiss(); onOpenUpdates() },
+            onSelectTheme = onSelectTheme,
+            onSelectColorTheme = onSelectColorTheme,
+            onToggleAlerts = onToggleAlerts,
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .navigationBarsPadding(),
+            showHeader = true,
+        )
+    }
+}
+
+@Composable
+fun CompanionSettingsContent(
+    syncState: CompanionSyncUiState,
+    pairing: PairingPayload?,
+    settings: AppSettings,
+    overlayPermissionGranted: Boolean,
+    mediaAccessGranted: Boolean,
+    updateState: UpdateUiState,
+    onOpenPairing: () -> Unit,
+    onForgetDesktop: () -> Unit,
+    onToggleOverlay: (Boolean) -> Unit,
+    onToggleLiveUpdate: (Boolean) -> Unit,
+    onOpenOtherApps: () -> Unit,
+    onOpenMediaAccess: () -> Unit,
+    onOpenUpdates: () -> Unit,
+    onSelectTheme: (ThemeMode) -> Unit,
+    onSelectColorTheme: (ColorThemeOption) -> Unit,
+    onToggleAlerts: (agentAlerts: Boolean, usageAlerts: Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    onTogglePrayerEnabled: (Boolean) -> Unit = {},
+    onOpenAdhan: () -> Unit = {},
+    showHeader: Boolean = false,
 ) {
     val ufuq = LocalUfuqColors.current
     val scheme = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val onDismiss: () -> Unit = {}
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -104,28 +167,21 @@ fun CompanionSettingsSheet(
 
     val themeOptions = remember {
         ThemeMode.entries.map { mode ->
-            DroppyFilterOption(mode, mode.label, "theme_chip_${mode.name.lowercase()}")
+            UfuqFilterOption(mode, mode.label, "theme_chip_${mode.name.lowercase()}")
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = scheme.surfaceContainerLow,
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
+        if (showHeader) {
             Text(
                 text = "Settings",
                 style = MaterialTheme.typography.headlineSmall,
                 color = scheme.onSurface,
             )
+        }
 
             // 1. Island & Live Features (preserves Ufuq's overlay, Live Update, Other Apps & Media access)
             SectionHeader(title = "Island & Live Features")
@@ -133,13 +189,13 @@ fun CompanionSettingsSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 56.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .toggleable(
                             value = settings.overlayEnabled,
                             role = Role.Switch,
                             onValueChange = onToggleOverlay,
                         )
+                        .padding(horizontal = 4.dp, vertical = 10.dp)
                         .testTag("toggle_island_overlay"),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -150,7 +206,7 @@ fun CompanionSettingsSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = null, tint = scheme.primary)
-                        Column {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(stringResource(R.string.settings_overlay), style = MaterialTheme.typography.titleSmall)
                             Text(
                                 text = if (overlayPermissionGranted) {
@@ -166,35 +222,45 @@ fun CompanionSettingsSheet(
                     LiquidGlassSwitch(checked = settings.overlayEnabled, onCheckedChange = null)
                 }
 
+                Spacer(Modifier.height(8.dp))
                 HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
+                Spacer(Modifier.height(8.dp))
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 56.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .toggleable(
                             value = settings.liveUpdateEnabled,
                             role = Role.Switch,
                             onValueChange = onToggleLiveUpdate,
                         )
+                        .padding(horizontal = 4.dp, vertical = 10.dp)
                         .testTag("toggle_live_update"),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(stringResource(R.string.settings_live_update), style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            text = stringResource(R.string.settings_live_update_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onSurfaceVariant,
-                        )
+                    Row(
+                        modifier = Modifier.weight(1f).padding(end = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = scheme.primary)
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(stringResource(R.string.settings_live_update), style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = stringResource(R.string.settings_live_update_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
                     }
                     LiquidGlassSwitch(checked = settings.liveUpdateEnabled, onCheckedChange = null)
                 }
 
+                Spacer(Modifier.height(8.dp))
                 HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(10.dp))
 
                 Surface(
                     onClick = {
@@ -261,6 +327,77 @@ fun CompanionSettingsSheet(
                 }
             }
 
+            // 1.5 Optional Prayer Times (links to Adhan)
+            SectionHeader(title = "Optional Modules")
+            GlassCard {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .toggleable(
+                            value = settings.prayerEnabled,
+                            role = Role.Switch,
+                            onValueChange = onTogglePrayerEnabled,
+                        )
+                        .padding(horizontal = 4.dp, vertical = 10.dp)
+                        .testTag("toggle_prayer_enabled"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f).padding(end = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.NightsStay, contentDescription = null, tint = scheme.primary)
+                        Column {
+                            Text("Prayer Times", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = if (settings.prayerEnabled) {
+                                    "Shown on Home · taps open Adhan"
+                                } else {
+                                    "Off by default · optional for Muslim users"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    LiquidGlassSwitch(checked = settings.prayerEnabled, onCheckedChange = null)
+                }
+
+                if (settings.prayerEnabled) {
+                    Spacer(Modifier.height(8.dp))
+                    HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        onClick = onOpenAdhan,
+                        shape = RoundedCornerShape(12.dp),
+                        color = scheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Rounded.NightsStay, contentDescription = null, tint = scheme.secondary)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Adhan — Prayer Companion", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = "Open Adhan or install it for full prayer settings & alerts",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = scheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+
             // 2. Material 3 Color Theme & Appearance
             SectionHeader(title = "Color Theme & Appearance")
             GlassCard {
@@ -270,7 +407,7 @@ fun CompanionSettingsSheet(
                     color = scheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(6.dp))
-                DroppyPillFilterRow(
+                UfuqPillFilterRow(
                     options = themeOptions,
                     selected = settings.themeMode,
                     onSelect = onSelectTheme,
@@ -369,7 +506,7 @@ fun CompanionSettingsSheet(
                         color = scheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(14.dp))
-                    DroppyCapsuleButton(
+                    UfuqCapsuleButton(
                         label = stringResource(R.string.action_pair_desktop),
                         icon = Icons.Rounded.QrCodeScanner,
                         primary = true,
@@ -418,7 +555,7 @@ fun CompanionSettingsSheet(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        DroppyCapsuleButton(
+                        UfuqCapsuleButton(
                             label = "Pair New",
                             primary = false,
                             onClick = {
@@ -429,7 +566,7 @@ fun CompanionSettingsSheet(
                                 .weight(1f)
                                 .testTag("settings_repair_button"),
                         )
-                        DroppyCapsuleButton(
+                        UfuqCapsuleButton(
                             label = "Forget",
                             icon = Icons.Rounded.DeleteForever,
                             primary = true,
@@ -449,7 +586,6 @@ fun CompanionSettingsSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 56.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .toggleable(
                             value = settings.agentAlertsEnabled,
@@ -461,6 +597,7 @@ fun CompanionSettingsSheet(
                                 onToggleAlerts(enabled, settings.usageAlertsEnabled)
                             },
                         )
+                        .padding(horizontal = 4.dp, vertical = 8.dp)
                         .testTag("toggle_agent_alerts"),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -481,7 +618,6 @@ fun CompanionSettingsSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 56.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .toggleable(
                             value = settings.usageAlertsEnabled,
@@ -493,6 +629,7 @@ fun CompanionSettingsSheet(
                                 onToggleAlerts(settings.agentAlertsEnabled, enabled)
                             },
                         )
+                        .padding(horizontal = 4.dp, vertical = 8.dp)
                         .testTag("toggle_usage_alerts"),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -536,7 +673,6 @@ fun CompanionSettingsSheet(
 
             Spacer(Modifier.height(16.dp))
         }
-    }
 }
 
 @Composable

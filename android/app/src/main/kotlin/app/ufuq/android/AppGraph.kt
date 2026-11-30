@@ -1,7 +1,10 @@
 package app.ufuq.android
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
+import kotlinx.coroutines.withContext
 import androidx.core.content.FileProvider
 import app.ufuq.core.UsageResult
 import app.ufuq.core.sync.SyncProtocol
@@ -18,7 +21,6 @@ import app.ufuq.android.media.MediaRepository
 import app.ufuq.android.settings.AppSettings
 import app.ufuq.android.settings.SettingsRepository
 import app.ufuq.android.live.LiveUpdateStrategy
-import app.ufuq.android.ramadan.RamadanLiveStrategy
 import app.ufuq.android.silence.SilenceController
 import app.ufuq.android.travel.TravelController
 import android.net.ConnectivityManager
@@ -69,7 +71,7 @@ class AppGraph(val context: Context) {
     // Prayer extras (A4).
     val silence = SilenceController(context) { s, now -> apply(s); prayer.snapshot(now)?.next?.time }
     val travel = TravelController(context, settings)
-    val liveStrategies: List<LiveUpdateStrategy> = listOf(RamadanLiveStrategy { prayer.snapshot(it) })
+    val liveStrategies: List<LiveUpdateStrategy> = emptyList()
     // Mac to phone sync (A6): the pairing, the polling loop and the two modules that feed the island.
     val pairings = PairingStore(context)
     val syncStrings = AndroidSyncStrings(context)
@@ -100,6 +102,7 @@ class AppGraph(val context: Context) {
 
     /** Points the prayer module at the user's place, method and peek lead time. */
     fun apply(s: AppSettings) {
+        prayer.isEnabled = s.prayerEnabled
         prayer.location = s.location
         prayer.settings = s.calculation
         prayer.preAdhanLead = Duration.ofMinutes(s.adhanLeadMinutes.toLong())
@@ -149,6 +152,12 @@ class AppGraph(val context: Context) {
                         "clipboard" -> {
                             val text = item.text ?: item.title
                             companionRepository.addClipboardClip(text, originLabel = "Mac")
+                            if (item.id.startsWith("auto-clip-")) {
+                                withContext(Dispatchers.Main) {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Ufuq Mac Clipboard", text))
+                                }
+                            }
                         }
                         "note" -> {
                             companionRepository.saveNote(

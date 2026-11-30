@@ -14,6 +14,8 @@ final class NotchHostingView: NSHostingView<NotchRootView> {
     var onSwipeCollapsed: ((Int) -> Void)?
     /// The black body's size; set by the controller. Zero means the whole view.
     var bodySize: CGSize = .zero
+    /// Horizontal swipe-to-cycle only applies while collapsed; expanded views own their scroll events.
+    var allowsCollapsedSwipe = true
     private var tracking: NSTrackingArea?
     private var inside = false
     private var pressed = false
@@ -73,7 +75,7 @@ final class NotchHostingView: NSHostingView<NotchRootView> {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        guard inside, event.hasPreciseScrollingDeltas, event.momentumPhase == [] else {
+        guard allowsCollapsedSwipe, inside, event.hasPreciseScrollingDeltas, event.momentumPhase == [] else {
             super.scrollWheel(with: event)
             return
         }
@@ -82,6 +84,7 @@ final class NotchHostingView: NSHostingView<NotchRootView> {
         case .began:
             swipeDeltaX = 0
             swipingHorizontally = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
+            if !swipingHorizontally { super.scrollWheel(with: event) }
         case .changed:
             if !swipingHorizontally && swipeDeltaX == 0 {
                 swipingHorizontally = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
@@ -98,11 +101,15 @@ final class NotchHostingView: NSHostingView<NotchRootView> {
             swipeDeltaX = 0
             swipingHorizontally = false
             onSwipeSkew?(0)
-            if wasHorizontal, event.phase == .ended, abs(total) >= Jelly.swipeTriggerDistance {
-                onSwipeCollapsed?(total > 0 ? 1 : -1)
+            if wasHorizontal {
+                if event.phase == .ended, abs(total) >= Jelly.swipeTriggerDistance {
+                    onSwipeCollapsed?(total > 0 ? 1 : -1)
+                }
+            } else {
+                super.scrollWheel(with: event)
             }
         default:
-            break
+            super.scrollWheel(with: event)
         }
     }
 
@@ -267,6 +274,8 @@ final class NotchController: NSObject {
             }
         }
         TimerControl.onChanged = { [weak self] in self?.tick() }
+        StayAwakeController.shared.onChanged = { [weak self] in self?.tick() }
+        SpeechTranscriber.shared.onChanged = { [weak self] in self?.tick() }
         calendarObserver = NotificationCenter.default.addObserver(
             forName: .EKEventStoreChanged, object: nil, queue: .main
         ) { [weak self] _ in
@@ -411,6 +420,8 @@ final class NotchController: NSObject {
         // Leaving a collapsed island on another display must not close the open panel.
         guard displayID == activeID || !machine.isExpanded else { return }
         guard machine.isExpanded, machine.origin == .hover else { return }
+        // Don't auto-close on hover exit while the user is actively customizing widgets or opening span menus.
+        if islands.contains(where: { $0.model.isCustomizingWidgets }) { return }
         hoverCloseTask?.cancel()
         hoverCloseTask = Task { @MainActor [weak self] in
             // Brief grace window so crossing the panel rim or a corner doesn't snap shut.
@@ -550,7 +561,7 @@ final class NotchController: NSObject {
     /// Rows for the AI tile from the module's last refresh; assigned only when they changed.
     private func updateAIRows(_ island: ScreenIsland, now: Date) {
         guard let module = registry.module(id: "ai") as? AIUsageModule else { return }
-        let rows = AIUsageRows.rows(from: module.lines(at: now), now: now)
+        let rows = AIUsageRows.bentoRows(from: module.lines(at: now), now: now)
         if island.model.ai != rows { island.model.ai = rows }
     }
 
@@ -808,6 +819,8 @@ final class NotchController: NSObject {
                     trayRow: TrayController.shared.isRowShown,
                     showPrayer: island.model.content.showsPrayerTile,
                     showAI: island.model.content.showsAITile,
+                    compactAI: island.model.content.isCompactAI,
+                    gridColumns: island.model.content.gridPlan.totalColumns,
                     customizing: island.model.isCustomizingWidgets),
                 display: true)
             island.panel.orderFrontRegardless()
@@ -846,24 +859,17 @@ final class NotchController: NSObject {
                 }
             }
             .store(in: &island.cancellables)
-        island.model.$isCustomizingWidgets
-            .removeDuplicates()
-            .sink { [weak self, weak island] _ in
-                MainActor.assumeIsolated {
-                    guard let self, let island, island.model.state.kind == .expanded else { return }
-                    self.updateFrame(island, for: .expanded)
-                }
+        island.model.onCustomizingChanged = { [weak self, weak island] customizing in
+            guard let self, let island, island.model.state.kind == .expanded else { return }
+            if customizing {
+                island.panel.makeKeyAndOrderFront(nil)
             }
-            .store(in: &island.cancellables)
-        island.model.$widgetPreferences
-            .removeDuplicates()
-            .sink { [weak self, weak island] _ in
-                MainActor.assumeIsolated {
-                    guard let self, let island, island.model.state.kind == .expanded else { return }
-                    self.updateFrame(island, for: .expanded)
-                }
-            }
-            .store(in: &island.cancellables)
+            self.updateFrame(island, for: .expanded)
+        }
+        island.model.onWidgetPreferencesChanged = { [weak self, weak island] _ in
+            guard let self, let island, island.model.state.kind == .expanded else { return }
+            self.updateFrame(island, for: .expanded)
+        }
         return island
     }
 
@@ -903,13 +909,19 @@ final class NotchController: NSObject {
         island.model.topInset = m.hasNotch ? m.safeAreaTop : 0
         island.model.centerGap = m.hasNotch ? NotchGeometry.notchWidth(m) : 16
         island.model.stripHeight = NotchGeometry.stripHeight(m)
+        island.model.maxExpandedBodyWidth = m.visibleFrame.width > 0
+            ? max(460, m.visibleFrame.width - 2 * NotchGeometry.jellyMarginX - 16) - 2 * BentoLayout.padding
+            : nil
         island.model.shapeSize = NotchGeometry.size(
             for: targetKind, metrics: m, smallTiles: content.smallTiles.count,
             trayRow: TrayController.shared.isRowShown,
             showPrayer: content.showsPrayerTile,
             showAI: content.showsAITile,
+            compactAI: content.isCompactAI,
+            gridColumns: content.gridPlan.totalColumns,
             customizing: island.model.isCustomizingWidgets)
         island.hostingView.bodySize = island.model.shapeSize
+        island.hostingView.allowsCollapsedSwipe = (targetKind == .collapsed)
     }
 
     /// A battery appearing or going away changes the open panel's width.
@@ -932,12 +944,32 @@ final class NotchController: NSObject {
             neck: neck ?? (island.model.fileDrag != nil),
             showPrayer: content.showsPrayerTile,
             showAI: content.showsAITile,
+            compactAI: content.isCompactAI,
+            gridColumns: content.gridPlan.totalColumns,
             customizing: island.model.isCustomizingWidgets)
         let current = island.panel.frame
         island.shrinkTask?.cancel()
         guard target != current else { return }
-        let shrinking = target.width < current.width || target.height < current.height
-        if shrinking {
+        let growingWidth = target.width > current.width
+        let growingHeight = target.height > current.height
+        let shrinkingWidth = target.width < current.width
+        let shrinkingHeight = target.height < current.height
+        if shrinkingWidth || shrinkingHeight {
+            if growingWidth || growingHeight {
+                // Grow any expanding axis immediately (e.g. HUD -> collapsed widens while shortening)
+                // so the window never clips the wider or taller morphing shape into a rectangle.
+                let bridgeW = max(current.width, target.width)
+                let bridgeH = max(current.height, target.height)
+                let bridge = CGRect(
+                    x: target.midX - bridgeW / 2,
+                    y: target.maxY - bridgeH,
+                    width: bridgeW,
+                    height: bridgeH
+                )
+                if bridge != current {
+                    island.panel.setFrame(bridge, display: true)
+                }
+            }
             island.shrinkTask = Task { [weak island] in
                 try? await Task.sleep(nanoseconds: 460_000_000)
                 guard !Task.isCancelled, let island else { return }

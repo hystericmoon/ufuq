@@ -60,12 +60,13 @@ data class UsageHeadline(
 object SyncMapper {
     /**
      * Worst session % across Claude accounts and Codex. Without any session reading it falls back
-     * to the worst of their other windows; Antigravity (Beta source) is never the headline.
+     * to the worst of their other windows, and finally to Antigravity if no Claude/Codex reading exists.
      */
     fun headline(snapshot: SyncSnapshot): UsageHeadline? {
-        val candidates = snapshot.readings.mapNotNull { it.toDomain() }
-            .filter { (account, _) -> account.provider == UsageProvider.CLAUDE || account.provider == UsageProvider.CODEX }
+        val all = snapshot.readings.mapNotNull { it.toDomain() }
             .filter { (_, reading) -> reading.snapshot.fraction.isFinite() }
+        val primary = all.filter { (account, _) -> account.provider == UsageProvider.CLAUDE || account.provider == UsageProvider.CODEX }
+        val candidates = primary.ifEmpty { all.filter { (account, _) -> account.provider == UsageProvider.ANTIGRAVITY } }
         val sessions = candidates.filter { it.second.kind == UsageWindowKind.Session5h }
         val (account, reading) = (sessions.ifEmpty { candidates }).maxByOrNull { it.second.snapshot.fraction } ?: return null
         val label = when (account.provider) {

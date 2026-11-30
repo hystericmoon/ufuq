@@ -63,6 +63,7 @@ public enum HUDBrightnessGate {
     public static let fullKeyStepFallbackDelta: Double = 0.055
 
     public static func shouldShow(
+        kind: HUDKind = .brightness,
         delta: Double,
         keyAge: TimeInterval,
         dragAge: TimeInterval,
@@ -70,6 +71,9 @@ public enum HUDBrightnessGate {
     ) -> Bool {
         if keyAge >= 0 && keyAge <= keyWindow { return true }
         if dragAge >= 0 && dragAge <= dragWindow { return true }
+        // Keyboard backlight auto-dims to 0% when idle and jumps back on mouse/key/click wake,
+        // so only explicit brightness keys or slider drags should trigger its HUD.
+        if kind == .keyboardBacklight { return false }
         let absDelta = abs(delta)
         if clickAge >= 0 && clickAge <= clickWindow && absDelta >= minClickDelta { return true }
         return absDelta >= fullKeyStepFallbackDelta

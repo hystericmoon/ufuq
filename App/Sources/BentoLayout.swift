@@ -13,8 +13,10 @@ enum BentoLayout {
     static let aiWidth: CGFloat = 248
     static let smallWidth: CGFloat = 144
     static let smallTilesPerColumn = 2
-    /// Fixed comfortable width while the user is inside the in-notch widget customizer.
+    /// Fixed comfortable width while the user is inside the legacy widget customizer overload.
     static let customizerWidth: CGFloat = 648
+    /// Slim bottom edit bar shown under live tiles during direct-on-HUD customize mode.
+    static let editTrayHeight: CGFloat = 44
     /// The tray row under the tiles (file shelf); present only while the tray is shown.
     static let trayRowHeight: CGFloat = 88
 
@@ -27,7 +29,37 @@ enum BentoLayout {
         return (n + smallTilesPerColumn - 1) / smallTilesPerColumn
     }
 
-    static func width(smallTiles: Int, showPrayer: Bool = true, showAI: Bool = true, customizing: Bool = false) -> CGFloat {
+    static func spanWidth(_ cols: Int) -> CGFloat {
+        let c = max(0, cols)
+        guard c > 0 else { return 0 }
+        return CGFloat(c) * smallWidth + CGFloat(c - 1) * gap
+    }
+
+    static func spanHeight(_ rows: Int) -> CGFloat {
+        let r = max(0, rows)
+        guard r > 0 else { return 0 }
+        return CGFloat(r) * rowHeight + CGFloat(r - 1) * gap
+    }
+
+    static func width(gridColumns: Int, customizing: Bool = false) -> CGFloat {
+        let minWidth: CGFloat = customizing ? 460 : 320
+        return 2 * padding + max(spanWidth(gridColumns), minWidth)
+    }
+
+    static func size(gridColumns: Int, stripHeight: CGFloat, trayRow: Bool = false, customizing: Bool = false) -> CGSize {
+        CGSize(
+            width: width(gridColumns: gridColumns, customizing: customizing),
+            height: height(stripHeight: stripHeight, trayRow: trayRow, customizing: customizing)
+        )
+    }
+
+    static func width(
+        smallTiles: Int,
+        showPrayer: Bool = true,
+        showAI: Bool = true,
+        compactAI: Bool = false,
+        customizing: Bool = false
+    ) -> CGFloat {
         if customizing { return customizerWidth }
         var columnsWidth: CGFloat = 0
         var count = 0
@@ -40,7 +72,9 @@ enum BentoLayout {
             columnsWidth += aiWidth
             count += 1
         }
-        let smallCols = columns(smallTiles: smallTiles)
+        // When AI Usage is compact (2x1), the first small tile stacks underneath it.
+        let remainingSmall = (showAI && compactAI) ? max(0, smallTiles - 1) : smallTiles
+        let smallCols = columns(smallTiles: remainingSmall)
         if smallCols > 0 {
             if count > 0 { columnsWidth += gap }
             columnsWidth += CGFloat(smallCols) * smallWidth + CGFloat(smallCols - 1) * gap
@@ -49,8 +83,10 @@ enum BentoLayout {
         return 2 * padding + max(columnsWidth, 320)
     }
 
-    static func height(stripHeight: CGFloat, trayRow: Bool = false) -> CGFloat {
-        stripHeight + 2 * padding + bodyHeight + (trayRow ? gap + trayRowHeight : 0)
+    static func height(stripHeight: CGFloat, trayRow: Bool = false, customizing: Bool = false) -> CGFloat {
+        stripHeight + 2 * padding + bodyHeight
+            + (trayRow ? gap + trayRowHeight : 0)
+            + (customizing ? gap + editTrayHeight : 0)
     }
 
     static func size(
@@ -59,10 +95,16 @@ enum BentoLayout {
         trayRow: Bool = false,
         showPrayer: Bool = true,
         showAI: Bool = true,
+        compactAI: Bool = false,
         customizing: Bool = false
     ) -> CGSize {
         CGSize(
-            width: width(smallTiles: smallTiles, showPrayer: showPrayer, showAI: showAI, customizing: customizing),
-            height: height(stripHeight: stripHeight, trayRow: trayRow))
+            width: width(
+                smallTiles: smallTiles,
+                showPrayer: showPrayer,
+                showAI: showAI,
+                compactAI: compactAI,
+                customizing: customizing),
+            height: height(stripHeight: stripHeight, trayRow: trayRow, customizing: customizing))
     }
 }

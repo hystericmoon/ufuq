@@ -63,7 +63,7 @@ private fun PrayerSnapshot.time(slot: PrayerTimeSlot): Instant? = today.firstOrN
 class RamadanLiveStrategy(private val yesterday: (Instant) -> PrayerSnapshot?) : LiveUpdateStrategy {
     override fun progress(now: Instant, settings: AppSettings, snapshot: PrayerSnapshot): PrayerProgress? {
         val phase = RamadanClock.phaseAt(
-            now, snapshot, settings.ramadanManual,
+            now, snapshot, manual = false,
             yesterdayMaghrib = { yesterday(now.minus(Duration.ofDays(1)))?.time(PrayerTimeSlot.MAGHRIB) },
         ) ?: return null
         return PrayerProgress(phase.kind.label, phase.previous, phase.next, now, snapshot.locationName, snapshot.zone)

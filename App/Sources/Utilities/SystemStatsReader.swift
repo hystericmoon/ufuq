@@ -14,6 +14,7 @@ final class SystemStatsReader: @unchecked Sendable {
 
     private let lock = NSLock()
     private var previousCPU: CPUTicks?
+    private var cpuHistory: [Double] = []
     private var networkTracker = NetworkRateTracker()
 
     private init() {}
@@ -23,6 +24,10 @@ final class SystemStatsReader: @unchecked Sendable {
         defer { lock.unlock() }
 
         let cpu = readCPUPercent()
+        cpuHistory.append(cpu)
+        if cpuHistory.count > 14 {
+            cpuHistory.removeFirst(cpuHistory.count - 14)
+        }
         let (memUsed, memTotal) = readMemory()
         let (rx, tx) = readNetworkBytes()
         let rates = networkTracker.sample(rxBytes: rx, txBytes: tx, at: now)
@@ -32,7 +37,8 @@ final class SystemStatsReader: @unchecked Sendable {
             memoryUsedBytes: memUsed,
             memoryTotalBytes: memTotal,
             downloadBytesPerSec: rates.download,
-            uploadBytesPerSec: rates.upload
+            uploadBytesPerSec: rates.upload,
+            cpuHistory: cpuHistory
         )
     }
 

@@ -259,6 +259,54 @@ final class SyncRouterTests: XCTestCase {
         let staleResp = await r.handle(staleReq)
         XCTAssertEqual(staleResp.status, 400)
     }
+
+    func testCommandRouteAndSnapshotMacStatus() async throws {
+        let sealer = FakeSealer(key: 0x5A)
+        let macStatus = SyncMacStatus(
+            volume: 0.65,
+            isMuted: false,
+            isDndActive: true,
+            hasDndShortcut: true,
+            nowPlaying: SyncNowPlaying(
+                title: "Midnight City",
+                artist: "M83",
+                album: "Hurry Up",
+                durationSeconds: 243,
+                elapsedSeconds: 45,
+                timestamp: now,
+                isPlaying: true,
+                appName: "Spotify"
+            )
+        )
+        let r = SyncRouter(
+            sealer: sealer,
+            log: SyncEventLog(pollInterval: .milliseconds(10)),
+            content: { SyncSnapshotContent(mac: macStatus) },
+            now: { self.now },
+            onCommand: { cmd in
+                XCTAssertEqual(cmd.kind, .setVolume)
+                XCTAssertEqual(cmd.value, 0.35)
+                var updated = macStatus
+                updated.volume = 0.35
+                return SyncCommandResult(ok: true, message: "Volume updated", mac: updated)
+            }
+        )
+
+        let snapResp = await r.handle(try request("/v1/snapshot"))
+        XCTAssertEqual(snapResp.status, 200)
+        let snap = try SyncCoding.decode(SyncSnapshot.self, from: try sealer.open(snapResp.body))
+        XCTAssertEqual(snap.mac?.volume, 0.65)
+        XCTAssertEqual(snap.mac?.nowPlaying?.title, "Midnight City")
+
+        var cmdReq = try request("/v1/command", at: now.addingTimeInterval(1))
+        cmdReq.method = "POST"
+        cmdReq.body = try sealer.seal(try SyncCoding.encode(SyncCommand(kind: .setVolume, value: 0.35, createdAt: now)))
+        let cmdResp = await r.handle(cmdReq)
+        XCTAssertEqual(cmdResp.status, 200)
+        let ack = try SyncCoding.decode(SyncCommandAck.self, from: try sealer.open(cmdResp.body))
+        XCTAssertTrue(ack.ok)
+        XCTAssertEqual(ack.mac?.volume, 0.35)
+    }
 }
 
 private final class BeamRecorder: @unchecked Sendable {

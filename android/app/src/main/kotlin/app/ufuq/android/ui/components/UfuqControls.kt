@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,7 +55,7 @@ import app.ufuq.android.ui.theme.LocalUfuqColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DroppySegmentedPill(
+fun UfuqSegmentedPill(
     options: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
@@ -73,6 +71,7 @@ fun DroppySegmentedPill(
                 shape = SegmentedButtonDefaults.itemShape(index = idx, count = options.size),
                 onClick = { onSelect(idx) },
                 selected = idx == safeIndex,
+                icon = {},
                 modifier = Modifier.testTag("${testTagPrefix}_$idx"),
             ) {
                 Text(
@@ -85,15 +84,15 @@ fun DroppySegmentedPill(
     }
 }
 
-data class DroppyFilterOption<T>(
+data class UfuqFilterOption<T>(
     val value: T,
     val label: String,
     val testTag: String? = null,
 )
 
 @Composable
-fun <T> DroppyPillFilterRow(
-    options: List<DroppyFilterOption<T>>,
+fun <T> UfuqPillFilterRow(
+    options: List<UfuqFilterOption<T>>,
     selected: T,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
@@ -113,17 +112,6 @@ fun <T> DroppyPillFilterRow(
                 selected = isSelected,
                 onClick = { onSelect(option.value) },
                 label = { Text(option.label, maxLines = 1) },
-                leadingIcon = if (isSelected) {
-                    {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(FilterChipDefaults.IconSize),
-                        )
-                    }
-                } else {
-                    null
-                },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = if (activeColor == scheme.tertiary) {
                         scheme.tertiaryContainer
@@ -148,7 +136,7 @@ fun <T> DroppyPillFilterRow(
 }
 
 @Composable
-fun DroppyCapsuleButton(
+fun UfuqCapsuleButton(
     label: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -338,7 +326,7 @@ fun CelestialHorizonArc(
 }
 
 @Composable
-fun SpatialDropzone(
+fun UfuqTransferCard(
     accentColor: Color,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,

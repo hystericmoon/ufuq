@@ -4,10 +4,24 @@ import Foundation
 public struct SyncSnapshotContent: Sendable {
     public var readings: [SyncReading]
     public var agents: [SyncAgent]
+    public var mac: SyncMacStatus?
 
-    public init(readings: [SyncReading] = [], agents: [SyncAgent] = []) {
+    public init(readings: [SyncReading] = [], agents: [SyncAgent] = [], mac: SyncMacStatus? = nil) {
         self.readings = readings
         self.agents = agents
+        self.mac = mac
+    }
+}
+
+public struct SyncCommandResult: Sendable {
+    public var ok: Bool
+    public var message: String?
+    public var mac: SyncMacStatus?
+
+    public init(ok: Bool, message: String? = nil, mac: SyncMacStatus? = nil) {
+        self.ok = ok
+        self.message = message
+        self.mac = mac
     }
 }
 
@@ -43,6 +57,7 @@ public struct SyncRouter: Sendable {
     public typealias AuthenticatedHandler = @Sendable (String?, Date) -> Void
 
     public typealias BeamReceivedHandler = @Sendable (SyncBeamPayload) async -> Void
+    public typealias CommandHandler = @Sendable (SyncCommand) async -> SyncCommandResult
 
     private let sealer: SyncSealer
     private let log: SyncEventLog
@@ -52,6 +67,7 @@ public struct SyncRouter: Sendable {
     private let onAuthenticated: AuthenticatedHandler?
     private let beamStore: SyncBeamStore?
     private let onBeamReceived: BeamReceivedHandler?
+    private let onCommand: CommandHandler?
     private let replayGuard = SyncReplayGuard()
 
     public init(sealer: SyncSealer, log: SyncEventLog, content: @escaping ContentProvider,
@@ -59,7 +75,8 @@ public struct SyncRouter: Sendable {
                 longPollTimeout: TimeInterval = SyncProtocol.longPollTimeout,
                 onAuthenticated: AuthenticatedHandler? = nil,
                 beamStore: SyncBeamStore? = nil,
-                onBeamReceived: BeamReceivedHandler? = nil) {
+                onBeamReceived: BeamReceivedHandler? = nil,
+                onCommand: CommandHandler? = nil) {
         self.sealer = sealer
         self.log = log
         self.content = content
@@ -68,6 +85,7 @@ public struct SyncRouter: Sendable {
         self.onAuthenticated = onAuthenticated
         self.beamStore = beamStore
         self.onBeamReceived = onBeamReceived
+        self.onCommand = onCommand
     }
 
     /// The `X-Ufuq-Client` value trimmed, without control characters and cut to
@@ -96,7 +114,7 @@ public struct SyncRouter: Sendable {
             case "/v1/snapshot":
                 guard request.method == "GET" else { return HTTPResponse(status: 405) }
                 let c = await content()
-                return try ok(SyncSnapshot(generatedAt: now(), readings: c.readings, agents: c.agents))
+                return try ok(SyncSnapshot(generatedAt: now(), readings: c.readings, agents: c.agents, mac: c.mac))
             case "/v1/events":
                 guard request.method == "GET" else { return HTTPResponse(status: 405) }
                 var since = Int(request.query["since"] ?? "0") ?? 0
@@ -131,6 +149,17 @@ public struct SyncRouter: Sendable {
                     return HTTPResponse(status: 404)
                 }
                 return HTTPResponse(status: 200, body: try sealer.seal(data))
+            case "/v1/command":
+                guard request.method == "POST" else { return HTTPResponse(status: 405) }
+                guard let plain = try? sealer.open(request.body),
+                      let command = try? SyncCoding.decode(SyncCommand.self, from: plain) else {
+                    return HTTPResponse(status: 400)
+                }
+                guard abs(at.timeIntervalSince(command.createdAt)) <= SyncProtocol.maxClockSkew else {
+                    return HTTPResponse(status: 400)
+                }
+                let result = await onCommand?(command) ?? SyncCommandResult(ok: false, message: "Remote command handler unavailable")
+                return try ok(SyncCommandAck(generatedAt: now(), ok: result.ok, message: result.message, mac: result.mac))
             default:
                 return HTTPResponse(status: 404)
             }

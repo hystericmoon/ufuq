@@ -1,5 +1,6 @@
 package app.ufuq.android.ui.theme
 
+import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,10 +12,13 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.unit.dp
 import app.ufuq.android.settings.ColorThemeOption
 import app.ufuq.android.settings.ThemeMode
@@ -77,11 +81,11 @@ private fun buildExtendedFromScheme(
     selectionBlue = scheme.primary,
     prayerAccent = scheme.primary,
     prayerContainer = scheme.primaryContainer,
-    claudeAccent = if (isDark) M3ClaudeDark else M3ClaudeLight,
+    claudeAccent = scheme.tertiary,
     codexAccent = scheme.secondary,
     antigravityAccent = scheme.primary,
-    horizonCyan = if (isDark) M3HorizonCyanDark else M3HorizonCyanLight,
-    warning = if (isDark) M3WarningDark else M3WarningLight,
+    horizonCyan = scheme.secondary,
+    warning = scheme.tertiary,
     critical = scheme.error,
 )
 
@@ -117,6 +121,16 @@ fun UfuqCompanionTheme(
             ColorThemeOption.SLATE_NEUTRAL -> if (useDark) SlateDarkScheme else SlateLightScheme
             ColorThemeOption.WARM_AMBER -> if (useDark) AmberDarkScheme else AmberLightScheme
             ColorThemeOption.ROSE_QUARTZ -> if (useDark) RoseDarkScheme else RoseLightScheme
+        }
+    }
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !useDark
+            controller.isAppearanceLightNavigationBars = !useDark
         }
     }
 

@@ -148,4 +148,29 @@ class HttpSyncClientTest {
         assertEquals("hello", bytes.toString(Charsets.UTF_8))
         assertEquals("http://10.0.0.5:49152/v1/beam/file?id=f%201", seenUrls.last())
     }
+
+    @Test fun sendCommandRoundTripsEncryptedCommandAndMacAck(): Unit = runBlocking {
+        var postedUrl = ""
+        var postedBody = ByteArray(0)
+        val transport = object : SyncTransport {
+            override fun get(url: String, headers: Map<String, String>, readTimeoutMillis: Int) =
+                TransportResponse(404, ByteArray(0))
+
+            override fun post(url: String, headers: Map<String, String>, body: ByteArray, readTimeoutMillis: Int): TransportResponse {
+                postedUrl = url
+                postedBody = body
+                val ackJson = """{"version":1,"generatedAt":"2026-11-28T09:00:00Z","ok":true,"message":"Mac muted","mac":{"volume":0.4,"isMuted":true,"isDndActive":false,"hasDndShortcut":true}}"""
+                return TransportResponse(200, sealer.seal(ackJson.toByteArray()))
+            }
+        }
+        val c = client(transport = transport)
+        val ack = assertIs<UsageResult.Available<SyncCommandAck>>(
+            c.sendCommand(SyncCommand(kind = SyncCommandKind.TOGGLE_MUTE, createdAt = clock.instant())),
+        ).value
+        assertEquals("http://10.0.0.5:49152/v1/command", postedUrl)
+        assertTrue(sealer.open(postedBody).toString(Charsets.UTF_8).contains("toggleMute"))
+        assertTrue(ack.ok)
+        assertEquals(true, ack.mac?.isMuted)
+        assertEquals(0.4, ack.mac?.volume)
+    }
 }

@@ -177,15 +177,17 @@ struct FloatingNowPlayingView: View {
         HStack(spacing: 10) {
             artwork(for: track)
             VStack(alignment: .leading, spacing: 1) {
-                Text(track.title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Tokens.textPrimary)
-                    .lineLimit(1)
+                MarqueeText(
+                    text: track.title,
+                    font: .system(size: 13, weight: .semibold),
+                    color: Tokens.textPrimary
+                )
                 if let artist = track.artist {
-                    Text(artist)
-                        .font(.system(size: 11))
-                        .foregroundStyle(Tokens.textSecondary)
-                        .lineLimit(1)
+                    MarqueeText(
+                        text: artist,
+                        font: .system(size: 11),
+                        color: Tokens.textSecondary
+                    )
                 }
             }
             Spacer(minLength: 4)

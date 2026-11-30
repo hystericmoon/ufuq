@@ -26,6 +26,8 @@ interface SyncClient {
     suspend fun beamFile(id: String): UsageResult<ByteArray> = UsageResult.Unavailable("Not supported")
 
     suspend fun sendBeam(payload: SyncBeamPayload): UsageResult<SyncBeamAck> = UsageResult.Unavailable("Not supported")
+
+    suspend fun sendCommand(command: SyncCommand): UsageResult<SyncCommandAck> = UsageResult.Unavailable("Not supported")
 }
 
 class TransportResponse(val status: Int, val body: ByteArray)
@@ -148,6 +150,26 @@ class HttpSyncClient(
             response.status != 200 -> UsageResult.Unavailable("Mac replied with HTTP ${response.status}")
             else -> interpret(response.body) { text ->
                 val ack = SyncJson.decodeFromString(SyncBeamAck.serializer(), text)
+                Triple(ack, ack.version, ack.generatedAt)
+            }
+        }
+    }
+
+    override suspend fun sendCommand(command: SyncCommand): UsageResult<SyncCommandAck> = withContext(Dispatchers.IO) {
+        val response = try {
+            val plain = SyncJson.encodeToString(SyncCommand.serializer(), command).toByteArray(Charsets.UTF_8)
+            val sealedBody = sealer.seal(plain)
+            transport.post("http://${hostForUrl(host)}:${pairing.port}/v1/command", authHeaders(), sealedBody, BEAM_TIMEOUT_MS)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            return@withContext UsageResult.Unavailable("Mac not reachable")
+        }
+        when {
+            response.status == 401 -> UsageResult.Unavailable(PAIR_AGAIN)
+            response.status != 200 -> UsageResult.Unavailable("Mac replied with HTTP ${response.status}")
+            else -> interpret(response.body) { text ->
+                val ack = SyncJson.decodeFromString(SyncCommandAck.serializer(), text)
                 Triple(ack, ack.version, ack.generatedAt)
             }
         }

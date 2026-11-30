@@ -125,7 +125,11 @@ fun FloatingNowPlayingBar(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = media.artist,
+                    text = if (media.isRemoteMac) {
+                        listOf(media.artist, "Mac").filter { it.isNotBlank() }.joinToString(" · ")
+                    } else {
+                        media.artist
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
                     maxLines = 1,

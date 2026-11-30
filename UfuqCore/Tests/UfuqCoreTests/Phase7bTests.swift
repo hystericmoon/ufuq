@@ -81,6 +81,41 @@ final class Phase7bTests: XCTestCase {
         XCTAssertTrue(HUDBrightnessGate.shouldShow(delta: 0.0625, keyAge: 60, dragAge: 60, clickAge: 60))
     }
 
+    func testKeyboardBacklightIgnoresIdleDimAndWakeRestore() {
+        var tracker = HUDStateTracker()
+        XCTAssertNil(tracker.ingest(HUDReading(kind: .keyboardBacklight, level: 0.50, timestamp: t0)))
+
+        // macOS dims keyboard to 0% when idle -> ignored, but baseline updates to 0%.
+        let idleDim = HUDBrightnessGate.shouldShow(
+            kind: .keyboardBacklight, delta: -0.50, keyAge: 60, dragAge: 60, clickAge: 60
+        )
+        XCTAssertFalse(idleDim)
+        XCTAssertNil(tracker.ingest(
+            HUDReading(kind: .keyboardBacklight, level: 0.0, timestamp: t0.addingTimeInterval(30)),
+            userInitiated: idleDim
+        ))
+        XCTAssertEqual(tracker.baseline(for: .keyboardBacklight)?.level ?? -1, 0.0, accuracy: 0.001)
+
+        // User wakes Mac with mouse move, normal typing, or mouse click -> ignored, baseline restores to 50%.
+        let wakeClick = HUDBrightnessGate.shouldShow(
+            kind: .keyboardBacklight, delta: 0.50, keyAge: 60, dragAge: 60, clickAge: 0.05
+        )
+        XCTAssertFalse(wakeClick)
+        XCTAssertNil(tracker.ingest(
+            HUDReading(kind: .keyboardBacklight, level: 0.50, timestamp: t0.addingTimeInterval(31)),
+            userInitiated: wakeClick
+        ))
+        XCTAssertEqual(tracker.baseline(for: .keyboardBacklight)?.level ?? -1, 0.50, accuracy: 0.001)
+
+        // Explicit keyboard brightness key press or Control Center slider drag shows immediately.
+        XCTAssertTrue(HUDBrightnessGate.shouldShow(
+            kind: .keyboardBacklight, delta: 0.0625, keyAge: 0.2, dragAge: 60, clickAge: 60
+        ))
+        XCTAssertTrue(HUDBrightnessGate.shouldShow(
+            kind: .keyboardBacklight, delta: 0.04, keyAge: 60, dragAge: 0.2, clickAge: 0.2
+        ))
+    }
+
     func testClipboardHistoryRecordDedupePinTrimAndIgnore() {
         XCTAssertTrue(ClipboardHistory.shouldIgnore(pasteboardTypes: ["public.utf8-plain-text", "org.nspasteboard.ConcealedType"]))
         XCTAssertTrue(ClipboardHistory.shouldIgnore(pasteboardTypes: ["com.agilebits.onepassword"]))

@@ -90,6 +90,16 @@ final class DroppyUpgradeMacTests: XCTestCase {
         )
         XCTAssertLessThan(hiddenPrayerWidth, BentoLayout.width(smallTiles: 2))
         XCTAssertEqual(BentoLayout.width(smallTiles: 0, customizing: true), BentoLayout.customizerWidth)
+
+        var moved = BentoWidgetPreferences.default
+        moved.move(.clipboard, toPositionOf: .prayer)
+        XCTAssertEqual(moved.order.first, .clipboard)
+        XCTAssertEqual(moved.smallOrder.first, .clipboard)
+
+        let normalSize = BentoLayout.size(gridColumns: 4, stripHeight: 32, customizing: false)
+        let editSize = BentoLayout.size(gridColumns: 4, stripHeight: 32, customizing: true)
+        XCTAssertEqual(editSize.width, normalSize.width)
+        XCTAssertEqual(editSize.height, normalSize.height + BentoLayout.gap + BentoLayout.editTrayHeight)
     }
 
     func testPrayerSettingsRoundTripAndFeedPrayerModule() {
@@ -145,6 +155,10 @@ final class DroppyUpgradeMacTests: XCTestCase {
         XCTAssertTrue(host.isScreenPointInsideBody(NSPoint(x: 900, y: 1127), margin: 6))
         // Far below panel is outside even with hysteresis.
         XCTAssertFalse(host.isScreenPointInsideBody(NSPoint(x: 900, y: 1050), margin: 6))
+        // Expanded panels own their scroll events instead of intercepting collapsed swipe.
+        XCTAssertTrue(host.allowsCollapsedSwipe)
+        host.allowsCollapsedSwipe = false
+        XCTAssertFalse(host.allowsCollapsedSwipe)
         panel.close()
     }
 

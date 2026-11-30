@@ -33,6 +33,19 @@ final class AutoDNDBridge: ObservableObject {
         runShortcut(input: on ? "on" : "off", reason: "Manual test")
     }
 
+    static var hasShortcutConfigured: Bool {
+        !AppSettings.autoDNDShortcutName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func setManualDND(_ on: Bool) -> (ok: Bool, message: String) {
+        guard Self.hasShortcutConfigured else {
+            return (false, "Set a Focus Shortcut name in Ufuq Mac Settings → Calendar & Media")
+        }
+        isDNDActive = on
+        runShortcut(input: on ? "on" : "off", reason: "Phone remote")
+        return (true, on ? "Mac Do Not Disturb enabled" : "Mac Do Not Disturb disabled")
+    }
+
     private func runShortcut(input: String, reason: String) {
         let name = AppSettings.autoDNDShortcutName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else {

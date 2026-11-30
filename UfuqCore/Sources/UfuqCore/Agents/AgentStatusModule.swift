@@ -65,13 +65,30 @@ public final class AgentStatusModule: UfuqModule {
     public func syncAgents(at now: Date) -> [SyncAgent] {
         sessions(at: now).compactMap { session in
             let state: SyncAgentState
+            let detail: String
             switch session.state {
-            case .running: state = .running
-            case .waiting: state = .waiting
-            case .done: state = .done
-            case .idle: return nil
+            case .running:
+                state = .running
+                detail = "Active task running"
+            case .waiting:
+                state = .waiting
+                detail = "Waiting for input or approval on Mac"
+            case .done:
+                state = .done
+                detail = "Session finished"
+            case .idle:
+                return nil
             }
-            return SyncAgent(id: session.id, title: session.title, state: state, updatedAt: session.updatedAt)
+            let folder = URL(fileURLWithPath: session.cwd).lastPathComponent
+            let projectName = folder.isEmpty || folder == "/" ? nil : folder
+            return SyncAgent(
+                id: session.id,
+                title: session.title,
+                state: state,
+                updatedAt: session.updatedAt,
+                projectName: projectName,
+                detail: detail
+            )
         }
     }
 

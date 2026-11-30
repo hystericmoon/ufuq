@@ -45,13 +45,14 @@ data class AppSettings(
     /** Prayer silence (Do Not Disturb after the adhan). Off by default; needs Do Not Disturb access. */
     val silenceEnabled: Boolean = false,
     val silenceMinutes: Int = DEFAULT_SILENCE_MINUTES,
-    /** Ramadan mode on by hand; it is also on by itself whenever the Hijri month is 9. */
-    val ramadanManual: Boolean = false,
     /** Travel mode: the city, coordinates and time zone follow the phone. */
     val followLocation: Boolean = false,
+    /** Prayer times are optional and off by default for all users. */
+    val prayerEnabled: Boolean = false,
+    val onboardingCompleted: Boolean = false,
     /** Companion Material 3 theme preferences. */
     val themeMode: ThemeMode = ThemeMode.DYNAMIC,
-    val colorTheme: ColorThemeOption = ColorThemeOption.BASELINE_INDIGO,
+    val colorTheme: ColorThemeOption = ColorThemeOption.DYNAMIC,
     val prayerAlertsEnabled: Boolean = true,
     val agentAlertsEnabled: Boolean = true,
     val usageAlertsEnabled: Boolean = true,

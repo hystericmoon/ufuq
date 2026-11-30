@@ -41,8 +41,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.ufuq.android.R
 import app.ufuq.android.data.SyncEventEntity
-import app.ufuq.android.ui.components.DroppyFilterOption
-import app.ufuq.android.ui.components.DroppyPillFilterRow
+import app.ufuq.android.ui.components.UfuqFilterOption
+import app.ufuq.android.ui.components.UfuqPillFilterRow
 import app.ufuq.android.ui.components.EmptyGlassState
 import app.ufuq.android.ui.components.GlassCard
 import app.ufuq.android.ui.components.SectionHeader
@@ -79,14 +79,14 @@ fun AiAgentsScreen(
 
     val providerOptions = remember {
         buildList {
-            add(DroppyFilterOption<UsageProvider?>(null, "All", "filter_provider_all"))
+            add(UfuqFilterOption<UsageProvider?>(null, "All", "filter_provider_all"))
             UsageProvider.entries.forEach { p ->
                 val label = when (p) {
                     UsageProvider.CLAUDE -> "Claude"
                     UsageProvider.CODEX -> "Codex"
                     UsageProvider.ANTIGRAVITY -> "Antigravity"
                 }
-                add(DroppyFilterOption<UsageProvider?>(p, label, "filter_provider_${p.name.lowercase()}"))
+                add(UfuqFilterOption<UsageProvider?>(p, label, "filter_provider_${p.name.lowercase()}"))
             }
         }
     }
@@ -124,7 +124,7 @@ fun AiAgentsScreen(
                         trailingLabel = if (syncState !is CompanionSyncUiState.Unpaired) "Refresh" else null,
                         onTrailingClick = onRefreshSync,
                     )
-                    DroppyPillFilterRow(
+                    UfuqPillFilterRow(
                         options = providerOptions,
                         selected = selectedProvider,
                         onSelect = { selectedProvider = it },
@@ -343,10 +343,17 @@ private fun DetailedAgentCard(agent: SyncAgent) {
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val subtitle = listOfNotNull(
+                    agent.projectName?.takeIf { it.isNotBlank() },
+                    agent.detail?.takeIf { it.isNotBlank() },
+                    "Updated ${formatRelativeTime(agent.updatedAt.toEpochMilli())}",
+                ).joinToString(" · ")
                 Text(
-                    text = "Updated ${formatRelativeTime(agent.updatedAt.toEpochMilli())}",
+                    text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = ufuq.mutedText,
+                    color = if (resolved == SyncAgentState.WAITING) ufuq.warning else ufuq.mutedText,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Surface(

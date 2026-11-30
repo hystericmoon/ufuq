@@ -31,13 +31,12 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.AllInbox
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.NightsStay
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AllInbox
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Badge
@@ -50,6 +49,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -90,7 +90,7 @@ import app.ufuq.android.ui.theme.LocalUfuqColors
 import app.ufuq.core.UsageProvider
 
 @Composable
-fun DroppySwipeToDelete(
+fun UfuqSwipeToDelete(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
@@ -216,7 +216,7 @@ fun HostStatusTopBar(
     onRefreshSync: () -> Unit,
     onToggleDnd: () -> Unit,
     onToggleFocus: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val ufuq = LocalUfuqColors.current
@@ -349,21 +349,12 @@ fun HostStatusTopBar(
                 }
             }
 
-            IconButton(
-                onClick = onOpenSettings,
-                modifier = Modifier.testTag("open_settings_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Settings,
-                    contentDescription = "Settings",
-                )
-            }
         },
     )
 }
 
 @Composable
-fun DroppyGlassTabBar(
+fun UfuqGlassTabBar(
     selectedTab: CompanionTab,
     pulseBadgeCount: Int,
     onSelectTab: (CompanionTab) -> Unit,
@@ -373,7 +364,8 @@ fun DroppyGlassTabBar(
     NavigationBar(
         modifier = modifier,
         containerColor = scheme.surfaceContainer,
-        tonalElevation = 0.dp,
+        contentColor = scheme.onSurface,
+        tonalElevation = 3.dp,
     ) {
         CompanionTab.entries.forEach { tab ->
             val selected = tab == selectedTab
@@ -381,7 +373,7 @@ fun DroppyGlassTabBar(
                 CompanionTab.HOME -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
                 CompanionTab.TRAY -> if (selected) Icons.Rounded.AllInbox else Icons.Outlined.AllInbox
                 CompanionTab.PULSE -> if (selected) Icons.Rounded.AutoAwesome else Icons.Outlined.AutoAwesome
-                CompanionTab.PRAYER -> if (selected) Icons.Rounded.NightsStay else Icons.Outlined.NightsStay
+                CompanionTab.SETTINGS -> if (selected) Icons.Rounded.Settings else Icons.Outlined.Settings
             }
             val badge = if (tab == CompanionTab.PULSE) pulseBadgeCount else 0
 
@@ -389,11 +381,18 @@ fun DroppyGlassTabBar(
                 selected = selected,
                 onClick = { onSelectTab(tab) },
                 modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = scheme.onSecondaryContainer,
+                    selectedTextColor = scheme.onSurface,
+                    indicatorColor = scheme.secondaryContainer,
+                    unselectedIconColor = scheme.onSurfaceVariant,
+                    unselectedTextColor = scheme.onSurfaceVariant,
+                ),
                 icon = {
                     if (badge > 0) {
                         BadgedBox(
                             badge = {
-                                Badge(containerColor = scheme.error) {
+                                Badge(containerColor = scheme.error, contentColor = scheme.onError) {
                                     Text(badge.toString())
                                 }
                             },
@@ -619,7 +618,7 @@ fun EmptyGlassState(
             )
             if (actionLabel != null && onAction != null) {
                 Spacer(Modifier.height(4.dp))
-                DroppyCapsuleButton(
+                UfuqCapsuleButton(
                     label = actionLabel,
                     onClick = onAction,
                     primary = true,

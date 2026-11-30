@@ -1,6 +1,8 @@
 package app.ufuq.android.ui.companion
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.os.SystemClock
 import app.ufuq.android.media.MediaState
 import app.ufuq.android.prayer.PrayerProgress
@@ -18,17 +20,19 @@ import app.ufuq.core.prayer.prayer
 import app.ufuq.core.sync.PairingPayload
 import app.ufuq.core.sync.SyncAgent
 import app.ufuq.core.sync.SyncAgentState
+import app.ufuq.core.sync.SyncNowPlaying
 import app.ufuq.core.sync.SyncReading
 import app.ufuq.core.sync.SyncSnapshot
 import java.time.Duration
 import java.time.Instant
+import java.util.Base64
 import java.util.Locale
 
 enum class CompanionTab(val label: String) {
     HOME("Home"),
-    TRAY("Tray"),
+    TRAY("Desk"),
     PULSE("Pulse"),
-    PRAYER("Prayer"),
+    SETTINGS("Settings"),
 }
 
 data class FocusTimerState(
@@ -123,9 +127,6 @@ data class CompanionPrayerState(
     val countdownLabel: String,
     val progressFraction: Float,
     val isUnderTenMinutes: Boolean,
-    val ramadanActive: Boolean,
-    val imsakFormatted: String,
-    val iftarFormatted: String,
     val entries: List<CompanionPrayerEntry>,
 )
 
@@ -158,11 +159,6 @@ fun buildCompanionPrayerState(
         else -> "${mins}m"
     }
 
-    val fajrTime = snapshot.today.firstOrNull { it.slot == PrayerTimeSlot.FAJR }?.time
-    val maghribTime = snapshot.today.firstOrNull { it.slot == PrayerTimeSlot.MAGHRIB }?.time
-    val imsakFormatted = fajrTime?.minus(Duration.ofMinutes(10))?.let { PrayerFormat.clock(it, zone) } ?: "--:--"
-    val iftarFormatted = maghribTime?.let { PrayerFormat.clock(it, zone) } ?: "--:--"
-
     val entries = snapshot.today.map { slotTime ->
         val slot = slotTime.slot
         val slotName = when (slot) {
@@ -191,17 +187,16 @@ fun buildCompanionPrayerState(
         countdownLabel = countdownLabel,
         progressFraction = progress?.fraction ?: 0.5f,
         isUnderTenMinutes = remaining < Duration.ofMinutes(10),
-        ramadanActive = settings.ramadanManual || hijri.month == 9,
-        imsakFormatted = imsakFormatted,
-        iftarFormatted = iftarFormatted,
         entries = entries,
     )
 }
 
-/** UI projection of [MediaState] for Companion media cards & lyrics sheet. */
+/** UI projection of [MediaState] or synced Mac [SyncNowPlaying] for Companion media cards & lyrics sheet. */
 data class CompanionNowPlayingState(
     val hasMediaAccess: Boolean = false,
     val isActive: Boolean = false,
+    val isRemoteMac: Boolean = false,
+    val sourceLabel: String = "",
     val title: String = "",
     val artist: String = "",
     val album: String = "",
@@ -229,6 +224,8 @@ fun MediaState?.toCompanionMedia(hasMediaAccess: Boolean): CompanionNowPlayingSt
     return CompanionNowPlayingState(
         hasMediaAccess = hasMediaAccess,
         isActive = true,
+        isRemoteMac = false,
+        sourceLabel = "This Phone",
         title = title,
         artist = artist.orEmpty(),
         album = album,
@@ -240,6 +237,74 @@ fun MediaState?.toCompanionMedia(hasMediaAccess: Boolean): CompanionNowPlayingSt
         playbackSpeed = speed,
         updatedAtElapsedMs = updatedAtElapsedMs,
     )
+}
+
+fun SyncNowPlaying.toCompanionMedia(
+    hasMediaAccess: Boolean,
+    nowWallMs: Long = System.currentTimeMillis(),
+    nowRealtimeMs: Long = SystemClock.elapsedRealtime(),
+): CompanionNowPlayingState {
+    val durationMs = ((durationSeconds ?: 0.0) * 1000.0).toLong().coerceAtLeast(0L)
+    val baseElapsedMs = ((elapsedSeconds ?: 0.0) * 1000.0).toLong().coerceAtLeast(0L)
+    val capturedAt = timestamp
+    val extrapolatedMs = if (isPlaying && capturedAt != null) {
+        val wallDelta = (nowWallMs - capturedAt.toEpochMilli()).coerceAtLeast(0L)
+        baseElapsedMs + (wallDelta * playbackRate).toLong()
+    } else {
+        baseElapsedMs
+    }
+    val clampedPosMs = if (durationMs > 0L) extrapolatedMs.coerceIn(0L, durationMs) else extrapolatedMs
+    val bitmap = artworkBase64?.takeIf { it.isNotBlank() }?.let { encoded ->
+        runCatching {
+            val bytes = Base64.getDecoder().decode(encoded)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
+    }
+    return CompanionNowPlayingState(
+        hasMediaAccess = hasMediaAccess,
+        isActive = true,
+        isRemoteMac = true,
+        sourceLabel = appName?.takeIf { it.isNotBlank() }?.let { "Mac · $it" } ?: "Mac",
+        title = title,
+        artist = artist.orEmpty(),
+        album = album.orEmpty(),
+        artwork = bitmap,
+        accentArgb = bitmap?.let(::extractDominantAccent) ?: 0xFF4FD1A5.toInt(),
+        isPlaying = isPlaying,
+        positionMs = clampedPosMs,
+        durationMs = durationMs,
+        playbackSpeed = playbackRate.toFloat().coerceAtLeast(0.1f),
+        updatedAtElapsedMs = nowRealtimeMs,
+    )
+}
+
+private fun extractDominantAccent(bitmap: Bitmap): Int {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w <= 0 || h <= 0) return 0xFF4FD1A5.toInt()
+    val stepX = (w / 6).coerceAtLeast(1)
+    val stepY = (h / 6).coerceAtLeast(1)
+    var best = 0xFF4FD1A5.toInt()
+    var bestScore = -1f
+    val hsv = FloatArray(3)
+    var y = stepY / 2
+    while (y < h) {
+        var x = stepX / 2
+        while (x < w) {
+            val pixel = bitmap.getPixel(x, y)
+            if (Color.alpha(pixel) > 128) {
+                Color.colorToHSV(pixel, hsv)
+                val score = hsv[1] * (1f - kotlin.math.abs(hsv[2] - 0.6f))
+                if (score > bestScore && hsv[1] > 0.15f) {
+                    bestScore = score
+                    best = pixel
+                }
+            }
+            x += stepX
+        }
+        y += stepY
+    }
+    return best
 }
 
 /** UI projection of Ufuq's [UpdateUiState]. */

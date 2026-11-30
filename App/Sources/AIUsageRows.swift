@@ -299,6 +299,12 @@ enum AIUsageRows {
         lines.map { row(from: $0, now: now) }
     }
 
+    /// Rows shown in the expanded Bento AI tile: hides Codex when unavailable so it does not
+    /// clutter the card or crowd out active providers such as Antigravity.
+    static func bentoRows(from lines: [AIUsageLine], now: Date) -> [AIUsageRow] {
+        rows(from: lines, now: now).filter { !($0.provider == .codex && $0.isUnavailable) }
+    }
+
     private static func row(from line: AIUsageLine, now: Date) -> AIUsageRow {
         var row = AIUsageRow(id: line.id, provider: line.provider, name: line.name, fraction: 0, detail: "",
                              isBetaSource: line.isBetaSource)

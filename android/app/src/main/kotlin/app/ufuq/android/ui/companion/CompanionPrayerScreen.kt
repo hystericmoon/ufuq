@@ -50,9 +50,9 @@ import androidx.compose.ui.unit.dp
 import app.ufuq.android.settings.AppSettings
 import app.ufuq.android.settings.Cities
 import app.ufuq.android.ui.components.CelestialHorizonArc
-import app.ufuq.android.ui.components.DroppyCapsuleButton
-import app.ufuq.android.ui.components.DroppyFilterOption
-import app.ufuq.android.ui.components.DroppyPillFilterRow
+import app.ufuq.android.ui.components.UfuqCapsuleButton
+import app.ufuq.android.ui.components.UfuqFilterOption
+import app.ufuq.android.ui.components.UfuqPillFilterRow
 import app.ufuq.android.ui.components.GlassCard
 import app.ufuq.android.ui.components.LiquidGlassSwitch
 import app.ufuq.android.ui.components.RollingText
@@ -73,7 +73,6 @@ fun CompanionPrayerScreen(
     onUseMyLocation: () -> Unit,
     onSelectMethod: (CalcMethod) -> Unit,
     onSelectAsrMethod: (AsrMethod) -> Unit,
-    onToggleRamadan: (Boolean) -> Unit,
     onToggleFollowLocation: (Boolean) -> Unit,
     onTogglePrayerAlerts: (Boolean) -> Unit,
     onSelectLeadMinutes: (Int) -> Unit,
@@ -87,7 +86,7 @@ fun CompanionPrayerScreen(
 
     val leadTimeOptions = remember {
         AppSettings.LEAD_CHOICES.map { mins ->
-            DroppyFilterOption(mins, "${mins}m before", "lead_time_${mins}m_chip")
+            UfuqFilterOption(mins, "${mins}m before", "lead_time_${mins}m_chip")
         }
     }
 
@@ -190,45 +189,6 @@ fun CompanionPrayerScreen(
                 }
             }
 
-            if (prayerState.ramadanActive) {
-                item(key = "ramadan_banner") {
-                    GlassCard(accentGlow = ufuq.warning) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column {
-                                Text(
-                                    text = "RAMADAN MODE",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = ufuq.warning,
-                                )
-                                Text(
-                                    text = "Imsak & Iftar",
-                                    style = MaterialTheme.typography.titleMedium,
-                                )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text("Imsak", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                                    Text(prayerState.imsakFormatted, style = MaterialTheme.typography.titleMedium)
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text("Iftar", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                                    Text(
-                                        prayerState.iftarFormatted,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = ufuq.warning,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
             item(key = "timetable_card") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionHeader(title = "Today's Six Times")
@@ -311,7 +271,7 @@ fun CompanionPrayerScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        DroppyCapsuleButton(
+                        UfuqCapsuleButton(
                             label = settings.placeName,
                             icon = Icons.Rounded.LocationOn,
                             primary = false,
@@ -320,7 +280,7 @@ fun CompanionPrayerScreen(
                                 .weight(1f)
                                 .testTag("choose_city_button"),
                         )
-                        DroppyCapsuleButton(
+                        UfuqCapsuleButton(
                             label = null,
                             icon = Icons.Rounded.MyLocation,
                             contentDescription = "Use my location",
@@ -339,7 +299,7 @@ fun CompanionPrayerScreen(
                     }
 
                     Spacer(Modifier.height(10.dp))
-                    DroppyCapsuleButton(
+                    UfuqCapsuleButton(
                         label = "${settings.method.displayName()} · ${settings.asrMethod.displayName()}",
                         icon = Icons.Rounded.Tune,
                         primary = false,
@@ -350,37 +310,6 @@ fun CompanionPrayerScreen(
                     )
 
                     Spacer(Modifier.height(14.dp))
-                    HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
-                    Spacer(Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .toggleable(
-                                value = settings.ramadanManual,
-                                role = Role.Switch,
-                                onValueChange = onToggleRamadan,
-                            )
-                            .testTag("ramadan_mode_switch"),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text("Ramadan Mode", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "Show Imsak & Iftar schedule card",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                            )
-                        }
-                        LiquidGlassSwitch(
-                            checked = settings.ramadanManual,
-                            onCheckedChange = null,
-                        )
-                    }
-
                     HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
 
                     Row(
@@ -464,7 +393,7 @@ fun CompanionPrayerScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = scheme.onSurfaceVariant,
                     )
-                    DroppyPillFilterRow(
+                    UfuqPillFilterRow(
                         options = leadTimeOptions,
                         selected = settings.adhanLeadMinutes,
                         onSelect = onSelectLeadMinutes,
