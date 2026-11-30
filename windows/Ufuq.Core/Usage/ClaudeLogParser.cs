@@ -154,7 +154,7 @@ public static class ClaudeLogParser
         return new ClaudeUsageReport(BuildBlocks(entries), entries, filesRead, failed, skipped, duplicates);
     }
 
-    internal static ClaudeUsageReport? ParseBytes(IEnumerable<byte[]> files)
+    public static ClaudeUsageReport? ParseBytes(IEnumerable<byte[]> files)
     {
         var byKey = new Dictionary<string, ClaudeUsageEntry>(StringComparer.Ordinal);
         var keyless = new List<ClaudeUsageEntry>();

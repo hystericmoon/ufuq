@@ -41,7 +41,7 @@ public static class CodexParser
         return files.Count == 0 ? null : ParseBytes(files, resolvedNow);
     }
 
-    internal static CodexRateLimits? ParseBytes(IEnumerable<byte[]> files, DateTimeOffset? now = null)
+    public static CodexRateLimits? ParseBytes(IEnumerable<byte[]> files, DateTimeOffset? now = null)
     {
         var resolvedNow = now ?? DateTimeOffset.UtcNow;
         var latestAllowed = resolvedNow.AddDays(1);
