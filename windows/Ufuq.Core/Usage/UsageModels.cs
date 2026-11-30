@@ -8,17 +8,6 @@ public enum UsageLevel { Normal, Warning, Critical }
 
 public enum UsageAlert { ReachedWarning, ReachedCritical, Reset }
 
-public abstract record UsageResult<out T>
-{
-    public sealed record Available<TValue>(TValue Value) : UsageResult<TValue>;
-    public sealed record Unavailable(string Reason) : UsageResult<Nothing>
-    {
-        public static implicit operator Unavailable(string reason) => new(reason);
-    }
-}
-
-public readonly struct Nothing;
-
 public sealed record UsageThresholds(double Warning = 0.80, double Critical = 0.95)
 {
     public static readonly UsageThresholds Default = new();

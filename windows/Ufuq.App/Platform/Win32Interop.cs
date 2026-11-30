@@ -252,7 +252,7 @@ internal static class LaunchAtLogin
             if (key is null) return;
             if (enabled)
             {
-                var exe = Process.GetCurrentProcess().MainModule?.FileName;
+                var exe = Environment.ProcessPath;
                 if (!string.IsNullOrEmpty(exe)) key.SetValue(ValueName, $"\"{exe}\"");
             }
             else
