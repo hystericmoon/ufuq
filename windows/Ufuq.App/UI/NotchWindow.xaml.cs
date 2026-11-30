@@ -73,10 +73,13 @@ internal sealed partial class NotchWindow : Window
         InitializeComponent();
 
         SystemBackdrop = new TransparentTintBackdrop();
-        this.SetIsTitleBarVisible(false);
-        this.SetIsResizable(false);
-        this.SetIsAlwaysOnTop(true);
-        this.SetIsShownInSwitchers(false);
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.SetBorderAndTitleBar(false, false);
+            presenter.IsResizable = false;
+            presenter.IsAlwaysOnTop = true;
+        }
+        AppWindow.IsShownInSwitchers = false;
 
         _hwnd = WindowNative.GetWindowHandle(this);
         NativeWin32.ConfigureNotchToolWindow(_hwnd, focusable: false);
@@ -903,12 +906,12 @@ internal sealed partial class NotchWindow : Window
                 {
                     case CmdOpen: DispatcherQueue.TryEnqueue(() => _controller.PillClicked()); break;
                     case CmdSettings: DispatcherQueue.TryEnqueue(() => _controller.RequestOpenSettings()); break;
-                    case CmdUpdates: DispatcherQueue.TryEnqueue(_onOpenUpdates); break;
+                    case CmdUpdates: DispatcherQueue.TryEnqueue(() => _onOpenUpdates()); break;
                     case CmdLaunchAtLogin:
                         DispatcherQueue.TryEnqueue(() =>
                             _controller.UpdateSettings(_latest.Settings with { LaunchAtLogin = !_latest.Settings.LaunchAtLogin }));
                         break;
-                    case CmdQuit: DispatcherQueue.TryEnqueue(_onQuit); break;
+                    case CmdQuit: DispatcherQueue.TryEnqueue(() => _onQuit()); break;
                 }
                 break;
         }

@@ -21,7 +21,7 @@
     <UfuqUpdatePublicKey Condition="'$(UFUQ_UPDATE_PUBLIC_KEY)' != ''">$(UFUQ_UPDATE_PUBLIC_KEY)</UfuqUpdatePublicKey>
   </PropertyGroup>
 
-  <Target Name="GenerateBuildInfo" BeforeTargets="BeforeCompile">
+  <Target Name="GenerateBuildInfo" BeforeTargets="MarkupCompilePass1;BeforeCompile">
     <PropertyGroup>
       <_BuildInfoPath>$(IntermediateOutputPath)BuildInfo.g.cs</_BuildInfoPath>
     </PropertyGroup>
