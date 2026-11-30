@@ -48,7 +48,7 @@ internal sealed partial class SettingsWindow : Window
         GlassSlider.Value = Math.Round(s.GlassAmount * 100);
         HoverSwitch.IsOn = s.HoverToOpen;
         LoginSwitch.IsOn = s.LaunchAtLogin;
-        ReduceMotionSwitch.IsOn = s.ReduceMotion ?? !Win32Interop.AnimationsEnabled();
+        ReduceMotionSwitch.IsOn = s.ReduceMotion ?? !NativeWin32.AnimationsEnabled();
         AutoUpdateSwitch.IsOn = s.AutoCheckUpdates;
         BetaSwitch.IsOn = s.BetaUpdates;
         RenderClaudeList(s);

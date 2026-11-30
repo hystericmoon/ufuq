@@ -251,7 +251,7 @@ internal sealed class IslandController : IDisposable
         lock (_lock)
         {
             _stayAwake = !_stayAwake;
-            Win32Interop.SetStayAwake(_stayAwake);
+            NativeWin32.SetStayAwake(_stayAwake);
             Current = BuildSnapshot(DateTimeOffset.Now);
         }
         StateChanged?.Invoke();
@@ -377,7 +377,7 @@ internal sealed class IslandController : IDisposable
             if (tickCount % 2 == 0)
             {
                 var media = await _media.PollAsync();
-                var (cpu, ram) = Win32Interop.ReadSystemStats(ref _prevIdle, ref _prevTotal);
+                var (cpu, ram) = NativeWin32.ReadSystemStats(ref _prevIdle, ref _prevTotal);
                 var batt = ReadBattery();
                 lock (_lock)
                 {
@@ -627,7 +627,7 @@ internal sealed class IslandController : IDisposable
 
     private static BatteryInfo ReadBattery()
     {
-        if (!Win32Interop.GetSystemPowerStatus(out var st)) return new BatteryInfo(false, 100, false, "AC");
+        if (!NativeWin32.GetSystemPowerStatus(out var st)) return new BatteryInfo(false, 100, false, "AC");
         var noBattery = (st.BatteryFlag & 128) != 0 || st.BatteryLifePercent == 255;
         if (noBattery) return new BatteryInfo(false, 100, true, "AC");
         var charging = st.ACLineStatus == 1;
@@ -639,6 +639,6 @@ internal sealed class IslandController : IDisposable
     public void Dispose()
     {
         _cts.Cancel();
-        if (_stayAwake) Win32Interop.SetStayAwake(false);
+        if (_stayAwake) NativeWin32.SetStayAwake(false);
     }
 }

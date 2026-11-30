@@ -5,7 +5,7 @@ using Microsoft.Win32;
 
 namespace Ufuq.App.Platform;
 
-internal static class Win32Interop
+internal static class NativeWin32
 {
     public const int GWL_EXSTYLE = -20;
     public const int GWL_WNDPROC = -4;
@@ -282,7 +282,7 @@ internal sealed class GlobalHotkey : IDisposable
     private const int VK_SPACE = 0x20;
 
     private readonly Action _onChord;
-    private readonly Win32Interop.HookProc _proc;
+    private readonly NativeWin32.HookProc _proc;
     private IntPtr _hook;
     private bool _winDown;
     private bool _altDown;
@@ -297,8 +297,8 @@ internal sealed class GlobalHotkey : IDisposable
     public void Start()
     {
         if (_hook != IntPtr.Zero) return;
-        var mod = Win32Interop.GetModuleHandleW(null);
-        _hook = Win32Interop.SetWindowsHookExW(WH_KEYBOARD_LL, _proc, mod, 0);
+        var mod = NativeWin32.GetModuleHandleW(null);
+        _hook = NativeWin32.SetWindowsHookExW(WH_KEYBOARD_LL, _proc, mod, 0);
     }
 
     private IntPtr Callback(int nCode, IntPtr wParam, IntPtr lParam)
@@ -328,14 +328,14 @@ internal sealed class GlobalHotkey : IDisposable
                 }
             }
         }
-        return Win32Interop.CallNextHookEx(_hook, nCode, wParam, lParam);
+        return NativeWin32.CallNextHookEx(_hook, nCode, wParam, lParam);
     }
 
     public void Dispose()
     {
         if (_hook != IntPtr.Zero)
         {
-            Win32Interop.UnhookWindowsHookEx(_hook);
+            NativeWin32.UnhookWindowsHookEx(_hook);
             _hook = IntPtr.Zero;
         }
     }

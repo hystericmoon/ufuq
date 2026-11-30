@@ -35,7 +35,7 @@ internal sealed partial class NotchWindow : Window
     private readonly Action _onOpenUpdates;
     private readonly Action _onQuit;
     private readonly IntPtr _hwnd;
-    private readonly Win32Interop.WndProcDelegate _wndProcDelegate;
+    private readonly NativeWin32.WndProcDelegate _wndProcDelegate;
     private readonly IntPtr _prevWndProc;
 
     private IntPtr _prevForeground;
@@ -79,13 +79,13 @@ internal sealed partial class NotchWindow : Window
         this.SetIsShownInSwitchers(false);
 
         _hwnd = WindowNative.GetWindowHandle(this);
-        Win32Interop.ConfigureNotchToolWindow(_hwnd, focusable: false);
-        Win32Interop.AddClipboardFormatListener(_hwnd);
+        NativeWin32.ConfigureNotchToolWindow(_hwnd, focusable: false);
+        NativeWin32.AddClipboardFormatListener(_hwnd);
 
         _wndProcDelegate = WndProc;
-        _prevWndProc = Win32Interop.SetWindowLongPtr(
+        _prevWndProc = NativeWin32.SetWindowLongPtr(
             _hwnd,
-            Win32Interop.GWL_WNDPROC,
+            NativeWin32.GWL_WNDPROC,
             Marshal.GetFunctionPointerForDelegate(_wndProcDelegate));
 
         SetupTrayIcon();
@@ -102,15 +102,15 @@ internal sealed partial class NotchWindow : Window
 
     private void OnBeforeOpen()
     {
-        var fg = Win32Interop.GetForegroundWindow();
+        var fg = NativeWin32.GetForegroundWindow();
         if (fg != IntPtr.Zero && fg != _hwnd) _prevForeground = fg;
     }
 
     private void OnAfterClose()
     {
-        if (_prevForeground != IntPtr.Zero && Win32Interop.IsWindow(_prevForeground))
+        if (_prevForeground != IntPtr.Zero && NativeWin32.IsWindow(_prevForeground))
         {
-            Win32Interop.SetForegroundWindow(_prevForeground);
+            NativeWin32.SetForegroundWindow(_prevForeground);
         }
         _prevForeground = IntPtr.Zero;
     }
@@ -126,10 +126,10 @@ internal sealed partial class NotchWindow : Window
 
         var expanded = snap.Mode == NotchStateKind.Expanded;
         var focusable = expanded;
-        Win32Interop.ConfigureNotchToolWindow(_hwnd, focusable);
+        NativeWin32.ConfigureNotchToolWindow(_hwnd, focusable);
         if (expanded && snap.ExpandOrigin != ExpandOrigin.Hover)
         {
-            Win32Interop.SetForegroundWindow(_hwnd);
+            NativeWin32.SetForegroundWindow(_hwnd);
         }
 
         UpdateHoverGuard(snap);
@@ -146,12 +146,12 @@ internal sealed partial class NotchWindow : Window
         _targetH = h;
         _targetR = r;
 
-        if (growing && !(snap.Settings.ReduceMotion ?? !Win32Interop.AnimationsEnabled()))
+        if (growing && !(snap.Settings.ReduceMotion ?? !NativeWin32.AnimationsEnabled()))
         {
             _heightLagUntil = DateTime.UtcNow.AddMilliseconds(40);
         }
 
-        if (immediate || (snap.Settings.ReduceMotion ?? !Win32Interop.AnimationsEnabled()))
+        if (immediate || (snap.Settings.ReduceMotion ?? !NativeWin32.AnimationsEnabled()))
         {
             _animW = new SpringValue(w);
             _animH = new SpringValue(h);
@@ -219,9 +219,9 @@ internal sealed partial class NotchWindow : Window
 
     private void ResizeWindowToEnvelope(double dipW, double dipH)
     {
-        var dpi = Win32Interop.GetDpiForWindow(_hwnd);
+        var dpi = NativeWin32.GetDpiForWindow(_hwnd);
         var scale = dpi > 0 ? dpi / 96.0 : 1.0;
-        var mon = Win32Interop.PrimaryMonitorBounds();
+        var mon = NativeWin32.PrimaryMonitorBounds();
         var monW = mon.Right - mon.Left;
         var pxW = (int)Math.Ceiling(dipW * scale);
         var pxH = (int)Math.Ceiling(dipH * scale);
@@ -662,7 +662,7 @@ internal sealed partial class NotchWindow : Window
                 Background = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255)),
                 CornerRadius = new CornerRadius(6),
             };
-            btn.Click += (_, _) => Win32Interop.TryWriteClipboardText(item);
+            btn.Click += (_, _) => NativeWin32.TryWriteClipboardText(item);
             panel.Children.Add(btn);
         }
         return panel;
@@ -753,7 +753,7 @@ internal sealed partial class NotchWindow : Window
         var mid = RootGrid.Width / 2.0;
         _pointerRelX = pt.X - mid;
         var unit = Math.Clamp(_pointerRelX / Math.Max(_targetW / 2.0, 1.0), -1.0, 1.0);
-        _targetLean = (_latest.Settings.ReduceMotion ?? !Win32Interop.AnimationsEnabled()) ? 0 : unit * JellyTokens.MaxLean;
+        _targetLean = (_latest.Settings.ReduceMotion ?? !NativeWin32.AnimationsEnabled()) ? 0 : unit * JellyTokens.MaxLean;
     }
 
     private void OnPointerExited(object sender, PointerRoutedEventArgs e)
@@ -859,8 +859,8 @@ internal sealed partial class NotchWindow : Window
 
     private bool IsCursorInsideActiveBody()
     {
-        if (!Win32Interop.GetCursorPos(out var pt) || !Win32Interop.GetWindowRect(_hwnd, out var rect)) return false;
-        var dpi = Win32Interop.GetDpiForWindow(_hwnd);
+        if (!NativeWin32.GetCursorPos(out var pt) || !NativeWin32.GetWindowRect(_hwnd, out var rect)) return false;
+        var dpi = NativeWin32.GetDpiForWindow(_hwnd);
         var scale = dpi > 0 ? dpi / 96.0 : 1.0;
         var bodyW = (int)Math.Ceiling(_targetW * scale);
         var bodyH = (int)Math.Ceiling(_targetH * scale);
@@ -876,28 +876,28 @@ internal sealed partial class NotchWindow : Window
     {
         switch (msg)
         {
-            case Win32Interop.WM_ACTIVATE:
-                if ((wParam.ToInt64() & 0xFFFF) == Win32Interop.WA_INACTIVE)
+            case NativeWin32.WM_ACTIVATE:
+                if ((wParam.ToInt64() & 0xFFFF) == NativeWin32.WA_INACTIVE)
                 {
                     DispatcherQueue.TryEnqueue(() => _controller.ClickedOutside());
                 }
                 break;
-            case Win32Interop.WM_CLIPBOARDUPDATE:
-                var clip = Win32Interop.TryReadClipboardText();
+            case NativeWin32.WM_CLIPBOARDUPDATE:
+                var clip = NativeWin32.TryReadClipboardText();
                 DispatcherQueue.TryEnqueue(() => _controller.RecordClipboard(clip));
                 break;
-            case Win32Interop.WM_TRAYICON:
+            case NativeWin32.WM_TRAYICON:
                 var mouseMsg = lParam.ToInt64() & 0xFFFF;
-                if (mouseMsg == Win32Interop.WM_LBUTTONUP)
+                if (mouseMsg == NativeWin32.WM_LBUTTONUP)
                 {
                     DispatcherQueue.TryEnqueue(() => _controller.PillClicked());
                 }
-                else if (mouseMsg == Win32Interop.WM_RBUTTONUP)
+                else if (mouseMsg == NativeWin32.WM_RBUTTONUP)
                 {
                     ShowTrayMenu();
                 }
                 break;
-            case Win32Interop.WM_COMMAND:
+            case NativeWin32.WM_COMMAND:
                 var cmd = (uint)(wParam.ToInt64() & 0xFFFF);
                 switch (cmd)
                 {
@@ -912,44 +912,44 @@ internal sealed partial class NotchWindow : Window
                 }
                 break;
         }
-        return Win32Interop.CallWindowProcW(_prevWndProc, hWnd, msg, wParam, lParam);
+        return NativeWin32.CallWindowProcW(_prevWndProc, hWnd, msg, wParam, lParam);
     }
 
     private void SetupTrayIcon()
     {
         // System default app icon fallback guaranteed non-null on every Windows edition.
         _trayIconHandle = LoadIconW(IntPtr.Zero, new IntPtr(32512));
-        var nid = new Win32Interop.NOTIFYICONDATA
+        var nid = new NativeWin32.NOTIFYICONDATA
         {
-            cbSize = (uint)Marshal.SizeOf<Win32Interop.NOTIFYICONDATA>(),
+            cbSize = (uint)Marshal.SizeOf<NativeWin32.NOTIFYICONDATA>(),
             hWnd = _hwnd,
             uID = TrayIconId,
             uFlags = 0x07, // NIF_MESSAGE | NIF_ICON | NIF_TIP
-            uCallbackMessage = Win32Interop.WM_TRAYICON,
+            uCallbackMessage = NativeWin32.WM_TRAYICON,
             hIcon = _trayIconHandle,
             szTip = "Ufuq",
         };
-        Win32Interop.Shell_NotifyIconW(0, ref nid); // NIM_ADD
+        NativeWin32.Shell_NotifyIconW(0, ref nid); // NIM_ADD
     }
 
     private void ShowTrayMenu()
     {
-        var menu = Win32Interop.CreatePopupMenu();
+        var menu = NativeWin32.CreatePopupMenu();
         if (menu == IntPtr.Zero) return;
         const uint MF_STRING = 0x0000;
         const uint MF_CHECKED = 0x0008;
         const uint MF_SEPARATOR = 0x0800;
-        Win32Interop.AppendMenuW(menu, MF_STRING, new UIntPtr(CmdOpen), "Open (Win+Alt+Space)");
-        Win32Interop.AppendMenuW(menu, MF_STRING, new UIntPtr(CmdSettings), "Settings");
-        Win32Interop.AppendMenuW(menu, MF_STRING, new UIntPtr(CmdUpdates), "Check for updates...");
-        Win32Interop.AppendMenuW(menu, MF_STRING | (_latest.Settings.LaunchAtLogin ? MF_CHECKED : 0u), new UIntPtr(CmdLaunchAtLogin), "Launch at login");
-        Win32Interop.AppendMenuW(menu, MF_SEPARATOR, UIntPtr.Zero, string.Empty);
-        Win32Interop.AppendMenuW(menu, MF_STRING, new UIntPtr(CmdQuit), "Quit");
+        NativeWin32.AppendMenuW(menu, MF_STRING, new UIntPtr(CmdOpen), "Open (Win+Alt+Space)");
+        NativeWin32.AppendMenuW(menu, MF_STRING, new UIntPtr(CmdSettings), "Settings");
+        NativeWin32.AppendMenuW(menu, MF_STRING, new UIntPtr(CmdUpdates), "Check for updates...");
+        NativeWin32.AppendMenuW(menu, MF_STRING | (_latest.Settings.LaunchAtLogin ? MF_CHECKED : 0u), new UIntPtr(CmdLaunchAtLogin), "Launch at login");
+        NativeWin32.AppendMenuW(menu, MF_SEPARATOR, UIntPtr.Zero, string.Empty);
+        NativeWin32.AppendMenuW(menu, MF_STRING, new UIntPtr(CmdQuit), "Quit");
 
-        Win32Interop.GetCursorPos(out var pt);
-        Win32Interop.SetForegroundWindow(_hwnd);
-        Win32Interop.TrackPopupMenu(menu, 0x0100, pt.X, pt.Y, 0, _hwnd, IntPtr.Zero);
-        Win32Interop.DestroyMenu(menu);
+        NativeWin32.GetCursorPos(out var pt);
+        NativeWin32.SetForegroundWindow(_hwnd);
+        NativeWin32.TrackPopupMenu(menu, 0x0100, pt.X, pt.Y, 0, _hwnd, IntPtr.Zero);
+        NativeWin32.DestroyMenu(menu);
     }
 
     private void Cleanup()
@@ -957,14 +957,14 @@ internal sealed partial class NotchWindow : Window
         _hoverOpenCts?.Cancel();
         _hoverCloseCts?.Cancel();
         _hoverGuardCts?.Cancel();
-        Win32Interop.RemoveClipboardFormatListener(_hwnd);
-        var nid = new Win32Interop.NOTIFYICONDATA
+        NativeWin32.RemoveClipboardFormatListener(_hwnd);
+        var nid = new NativeWin32.NOTIFYICONDATA
         {
-            cbSize = (uint)Marshal.SizeOf<Win32Interop.NOTIFYICONDATA>(),
+            cbSize = (uint)Marshal.SizeOf<NativeWin32.NOTIFYICONDATA>(),
             hWnd = _hwnd,
             uID = TrayIconId,
         };
-        Win32Interop.Shell_NotifyIconW(2, ref nid); // NIM_DELETE
+        NativeWin32.Shell_NotifyIconW(2, ref nid); // NIM_DELETE
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
