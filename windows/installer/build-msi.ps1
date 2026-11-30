@@ -22,11 +22,12 @@ New-Item -ItemType Directory -Force -Path $work | Out-Null
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutMsi) | Out-Null
 
 $harvestWxs = Join-Path $work "AppFiles.wxs"
-& (Join-Path $wixBin "heat.exe") dir $PublishDir -cg AppFiles -dr INSTALLFOLDER -sfrag -suid -gg -srd -platform x64 -var var.PublishDir -out $harvestWxs
+$transformXslt = Join-Path $PSScriptRoot "PerUserTransform.xslt"
+& (Join-Path $wixBin "heat.exe") dir $PublishDir -cg AppFiles -dr INSTALLFOLDER -sfrag -suid -gg -srd -scom -sreg -platform x64 -var var.PublishDir -t $transformXslt -out $harvestWxs
 if ($LASTEXITCODE -ne 0) { throw "heat.exe failed" }
 
 & (Join-Path $wixBin "candle.exe") -arch x64 "-dMsiVersion=$MsiVersion" "-dPublishDir=$PublishDir" -out "$work\" (Join-Path $PSScriptRoot "Ufuq.wxs") $harvestWxs
 if ($LASTEXITCODE -ne 0) { throw "candle.exe failed" }
 
-& (Join-Path $wixBin "light.exe") -sice:ICE61 -sice:ICE64 -sice:ICE91 -out $OutMsi (Join-Path $work "Ufuq.wixobj") (Join-Path $work "AppFiles.wixobj")
+& (Join-Path $wixBin "light.exe") -sice:ICE03 -sice:ICE61 -sice:ICE64 -sice:ICE91 -out $OutMsi (Join-Path $work "Ufuq.wixobj") (Join-Path $work "AppFiles.wixobj")
 if ($LASTEXITCODE -ne 0) { throw "light.exe failed" }
