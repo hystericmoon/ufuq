@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Ufuq.Core.HUD;
 using Ufuq.Core.Notch;
+using Ufuq.Core.Tray;
 
 namespace Ufuq.App.Platform;
 
