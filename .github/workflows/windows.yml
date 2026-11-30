@@ -24,6 +24,8 @@ jobs:
         run: dotnet test windows/Ufuq.Tests/Ufuq.Tests.csproj -c Release
 
       - name: Publish WinUI 3 app (win-x64)
+        env:
+          UFUQ_UPDATE_PUBLIC_KEY: ${{ vars.UFUQ_UPDATE_PUBLIC_KEY }}
         run: |
           dotnet publish windows/Ufuq.App/Ufuq.App.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -o windows/publish
 

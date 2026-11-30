@@ -7,6 +7,7 @@ using Ufuq.Core.Meetings;
 using Ufuq.Core.Notch;
 using Ufuq.Core.Sync;
 using Ufuq.Core.Tray;
+using Ufuq.Core.Update;
 using Xunit;
 
 namespace Ufuq.Tests;
@@ -241,5 +242,45 @@ public sealed class MeetingsTrayHudBentoTests
         var hidden = cycled.ToggleHidden(BentoWidgetId.Timer);
         Assert.Contains(BentoWidgetId.Timer, hidden.Hidden);
         Assert.Empty(hidden.ShowAll().Hidden);
+    }
+
+    [Fact]
+    public void GitHubReleasesPicksSignedMsiAndRespectsPreReleaseFlag()
+    {
+        var json = """
+            [
+              {
+                "tag_name": "v0.9.0-beta.1",
+                "prerelease": true,
+                "draft": false,
+                "body": "beta",
+                "assets": [
+                  { "name": "Ufuq-0.9.0-beta.1.msi", "browser_download_url": "https://example/beta.msi", "size": 100 },
+                  { "name": "Ufuq-0.9.0-beta.1.msi.sig", "browser_download_url": "https://example/beta.msi.sig", "size": 64 }
+                ]
+              },
+              {
+                "tag_name": "v0.8.5",
+                "prerelease": false,
+                "draft": false,
+                "body": "stable",
+                "assets": [
+                  { "name": "Ufuq-0.8.5.msi", "browser_download_url": "https://example/085.msi", "size": 100, "digest": "sha256:abcd" },
+                  { "name": "Ufuq-0.8.5.msi.sig", "browser_download_url": "https://example/085.msi.sig", "size": 64 }
+                ]
+              }
+            ]
+            """;
+        var releases = GitHubReleases.ParseList(json)!;
+        var stable = GitHubReleases.Pick(releases, "0.8.0", includePreReleases: false);
+        Assert.NotNull(stable);
+        Assert.Equal("v0.8.5", stable!.Release.TagName);
+        Assert.Equal("abcd", stable.Installer.Sha256);
+
+        var beta = GitHubReleases.Pick(releases, "0.8.0", includePreReleases: true);
+        Assert.NotNull(beta);
+        Assert.Equal("v0.9.0-beta.1", beta!.Release.TagName);
+
+        Assert.Null(GitHubReleases.Pick(releases, "0.9.0", includePreReleases: true));
     }
 }

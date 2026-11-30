@@ -127,7 +127,36 @@ internal sealed class UpdateService
     public bool LaunchInstallerAndExit(Action exitApp)
     {
         if (State is not UpdateUiState.Ready(_, var path) || !File.Exists(path)) return false;
-        Process.Start(new ProcessStartInfo("msiexec", $"/i \"{path}\" /passive /norestart") { UseShellExecute = true });
+
+        var dir = Path.GetDirectoryName(path) ?? Path.Combine(Path.GetTempPath(), "Ufuq");
+        Directory.CreateDirectory(dir);
+        var scriptPath = Path.Combine(dir, "apply-update.ps1");
+        var exePath = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exePath))
+        {
+            exePath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Ufuq",
+                "Ufuq.exe");
+        }
+
+        const string script = """
+            param([int]$OldPid, [string]$MsiPath, [string]$ExePath)
+            try { Wait-Process -Id $OldPid -Timeout 10 -ErrorAction SilentlyContinue } catch {}
+            Start-Sleep -Milliseconds 400
+            $proc = Start-Process -FilePath "msiexec.exe" -ArgumentList @("/i", "`"$MsiPath`"", "/passive", "/norestart") -Wait -PassThru
+            if ($proc.ExitCode -eq 0 -and (Test-Path $ExePath)) {
+                Start-Process -FilePath $ExePath
+            }
+            """;
+        File.WriteAllText(scriptPath, script);
+
+        Process.Start(new ProcessStartInfo("powershell.exe")
+        {
+            Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\" -OldPid {Environment.ProcessId} -MsiPath \"{path}\" -ExePath \"{exePath}\"",
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        });
         exitApp();
         return true;
     }
