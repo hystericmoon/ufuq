@@ -1,15 +1,11 @@
-using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
-using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.UI;
-using Microsoft.UI.Composition;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -57,9 +53,7 @@ internal sealed partial class NotchWindow : Window
 
     private IntPtr _prevForeground;
     private IntPtr _trayIconHandle;
-    private Compositor? _compositor;
-    private SpriteVisual? _glassVisual;
-    private CanvasGeometry? _glassGeometry;
+    private bool _glassActive;
     private bool _pointerInside;
     private bool _pointerPressed;
     private double _pointerRelX;
@@ -113,8 +107,6 @@ internal sealed partial class NotchWindow : Window
         NativeWin32.ConfigureBorderlessDwm(_hwnd);
         NativeWin32.ConfigureNotchToolWindow(_hwnd, focusable: false);
         NativeWin32.AddClipboardFormatListener(_hwnd);
-
-        SetupGlassVisual();
 
         _wndProcDelegate = WndProc;
         _prevWndProc = NativeWin32.SetWindowLongPtr(
@@ -239,23 +231,6 @@ internal sealed partial class NotchWindow : Window
         }
     }
 
-    private void SetupGlassVisual()
-    {
-        try
-        {
-            var hostVisual = ElementCompositionPreview.GetElementVisual(GlassBackdropHost);
-            _compositor = hostVisual.Compositor;
-            _glassVisual = _compositor.CreateSpriteVisual();
-            _glassVisual.Brush = _compositor.CreateHostBackdropBrush();
-            _glassVisual.IsVisible = false;
-            ElementCompositionPreview.SetElementChildVisual(GlassBackdropHost, _glassVisual);
-        }
-        catch
-        {
-            _glassVisual = null;
-        }
-    }
-
     private void UpdateSurfaceStyle(IslandViewSnapshot snap)
     {
         var glass = snap.Settings.GlassAmount;
@@ -266,13 +241,17 @@ internal sealed partial class NotchWindow : Window
         if (!showGlass)
         {
             JellyPath.Fill = new SolidColorBrush(Color.FromArgb(255, 0, 0, 0));
-            if (_glassVisual is not null) _glassVisual.IsVisible = false;
+            if (_glassActive)
+            {
+                _glassActive = false;
+                NativeWin32.SetGlassBlurRegion(_hwnd, false, null);
+            }
         }
         else
         {
-            var alpha = (byte)Math.Clamp(225 - (glass * 85), 130, 230);
+            _glassActive = true;
+            var alpha = (byte)Math.Clamp(235 - (glass * 55), 170, 238);
             JellyPath.Fill = new SolidColorBrush(Color.FromArgb(alpha, 10, 10, 13));
-            if (_glassVisual is not null) _glassVisual.IsVisible = true;
         }
     }
 
@@ -325,7 +304,6 @@ internal sealed partial class NotchWindow : Window
     private void RenderJelly()
     {
         var canvasW = RootGrid.Width > 0 ? RootGrid.Width : _targetW + 28;
-        var canvasH = RootGrid.Height > 0 ? RootGrid.Height : _targetH + 16;
         JellyPath.Data = JellyPathBuilder.Create(
             canvasW,
             _animW.Value,
@@ -334,24 +312,22 @@ internal sealed partial class NotchWindow : Window
             NotchGeometry.EarRadius,
             _animLean.Value);
 
-        if (_glassVisual is { IsVisible: true } && _compositor is not null)
+        if (_glassActive)
         {
-            _glassVisual.Size = new Vector2((float)canvasW, (float)canvasH);
-            var nextGeom = JellyPathBuilder.CreateWin2D(
+            var dpi = NativeWin32.GetDpiForWindow(_hwnd);
+            var scale = dpi > 0 ? dpi / 96.0 : 1.0;
+            var poly = JellyPathBuilder.SamplePolygonPoints(
                 canvasW,
                 _animW.Value,
                 _animH.Value,
                 _animR.Value,
-                NotchGeometry.EarRadius,
-                _animLean.Value);
-            if (nextGeom is not null)
+                NotchGeometry.EarRadius);
+            var px = poly.Select(p => new NativeWin32.POINT
             {
-                var compPath = new CompositionPath(nextGeom);
-                var pathGeom = _compositor.CreatePathGeometry(compPath);
-                _glassVisual.Clip = _compositor.CreateGeometricClip(pathGeom);
-                _glassGeometry?.Dispose();
-                _glassGeometry = nextGeom;
-            }
+                X = (int)Math.Round(p.X * scale),
+                Y = (int)Math.Round(p.Y * scale),
+            }).ToArray();
+            NativeWin32.SetGlassBlurRegion(_hwnd, true, px);
         }
 
         ContentHost.Width = Math.Max(100, _animW.Value);
@@ -920,8 +896,8 @@ internal sealed partial class NotchWindow : Window
             BorderThickness = new Thickness(0),
             Padding = new Thickness(3),
             HorizontalAlignment = HorizontalAlignment.Right,
-            ToolTipService.ToolTip = "Float mini player",
         };
+        ToolTipService.SetToolTip(floatBtn, "Float mini player");
         floatBtn.Click += (_, _) => _controller.RequestToggleFloatingPlayer();
         header.Children.Add(floatBtn);
         panel.Children.Add(header);
@@ -1529,8 +1505,6 @@ internal sealed partial class NotchWindow : Window
             uID = TrayIconId,
         };
         NativeWin32.Shell_NotifyIconW(2, ref nid);
-        _glassGeometry?.Dispose();
-        _glassGeometry = null;
     }
 
     private static TextBlock MakeTileTitle(string text) => new()

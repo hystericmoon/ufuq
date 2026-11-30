@@ -146,6 +146,18 @@ internal static class NativeWin32
     [DllImport("kernel32.dll")] public static extern bool GlobalUnlock(IntPtr hMem);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref uint pvAttribute, int cbAttribute);
     [DllImport("dwmapi.dll")] private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS pMarInset);
+    [DllImport("dwmapi.dll")] private static extern int DwmEnableBlurBehindWindow(IntPtr hWnd, ref DWM_BLURBEHIND pBlurBehind);
+    [DllImport("gdi32.dll")] private static extern IntPtr CreatePolygonRgn(POINT[] lppt, int cPoints, int fnPolyFillMode);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr hObject);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DWM_BLURBEHIND
+    {
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.Bool)] public bool fEnable;
+        public IntPtr hRgnBlur;
+        [MarshalAs(UnmanagedType.Bool)] public bool fTransitionOnMaximized;
+    }
     [DllImport("user32.dll")] public static extern bool LockWorkStation();
     [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadImageW(IntPtr hInst, string name, uint type, int cx, int cy, uint fuLoad);
@@ -184,6 +196,30 @@ internal static class NativeWin32
 
         var margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
         DwmExtendFrameIntoClientArea(hwnd, ref margins);
+    }
+
+    public static void SetGlassBlurRegion(IntPtr hwnd, bool enable, POINT[]? polygonPx)
+    {
+        IntPtr rgn = IntPtr.Zero;
+        try
+        {
+            if (enable && polygonPx is { Length: >= 3 })
+            {
+                rgn = CreatePolygonRgn(polygonPx, polygonPx.Length, 1); // ALTERNATE
+            }
+            var bb = new DWM_BLURBEHIND
+            {
+                dwFlags = rgn != IntPtr.Zero ? 3u : 1u, // DWM_BB_ENABLE | DWM_BB_BLURREGION
+                fEnable = enable && rgn != IntPtr.Zero,
+                hRgnBlur = rgn,
+                fTransitionOnMaximized = false,
+            };
+            DwmEnableBlurBehindWindow(hwnd, ref bb);
+        }
+        finally
+        {
+            if (rgn != IntPtr.Zero) DeleteObject(rgn);
+        }
     }
 
     public static void ConfigureNotchToolWindow(IntPtr hwnd, bool focusable)

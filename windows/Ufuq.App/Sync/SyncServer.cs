@@ -105,8 +105,7 @@ internal sealed class SyncServer : IDisposable
 
         var allBytes = headBuf.GetBuffer();
         var totalBuffered = (int)headBuf.Length;
-        var headSpan = new ReadOnlySpan<byte>(allBytes, 0, headerEnd);
-        var (req, errStatus) = HttpRequestParser.ParseHead(headSpan, out var contentLength);
+        var (req, errStatus, contentLength) = ParseHeadBuffer(allBytes, headerEnd);
         if (errStatus != 0 || req is null)
         {
             await SendResponseAsync(stream, SyncHttpResponse.Empty(errStatus), ct);
@@ -150,6 +149,12 @@ internal sealed class SyncServer : IDisposable
             await stream.FlushAsync(ct);
         }
         catch { }
+    }
+
+    private static (SyncHttpRequest? Req, int ErrStatus, int ContentLength) ParseHeadBuffer(byte[] buffer, int headerEnd)
+    {
+        var (req, err) = HttpRequestParser.ParseHead(new ReadOnlySpan<byte>(buffer, 0, headerEnd), out var cl);
+        return (req, err, cl);
     }
 
     private static int FindHeaderEnd(byte[] buf, int len)

@@ -16,12 +16,6 @@
           PointerReleased="OnPointerReleased"
           KeyDown="OnKeyDown">
 
-        <!-- Clipped Windows 11 host backdrop blur layer (active in Expanded Glass mode) -->
-        <Border x:Name="GlassBackdropHost"
-                HorizontalAlignment="Stretch"
-                VerticalAlignment="Stretch"
-                IsHitTestVisible="False" />
-
         <!-- Morphing black/glass notch body with concave top ears (no white border) -->
         <Path x:Name="JellyPath"
               Fill="#FF000000"
