@@ -53,7 +53,6 @@ internal sealed partial class NotchWindow : Window
 
     private IntPtr _prevForeground;
     private IntPtr _trayIconHandle;
-    private bool _glassActive;
     private bool _pointerInside;
     private bool _pointerPressed;
     private double _pointerRelX;
@@ -241,15 +240,9 @@ internal sealed partial class NotchWindow : Window
         if (!showGlass)
         {
             JellyPath.Fill = new SolidColorBrush(Color.FromArgb(255, 0, 0, 0));
-            if (_glassActive)
-            {
-                _glassActive = false;
-                NativeWin32.SetGlassBlurRegion(_hwnd, false, null);
-            }
         }
         else
         {
-            _glassActive = true;
             var alpha = (byte)Math.Clamp(235 - (glass * 55), 170, 238);
             JellyPath.Fill = new SolidColorBrush(Color.FromArgb(alpha, 10, 10, 13));
         }
@@ -304,6 +297,9 @@ internal sealed partial class NotchWindow : Window
     private void RenderJelly()
     {
         var canvasW = RootGrid.Width > 0 ? RootGrid.Width : _targetW + 28;
+        var canvasH = RootGrid.Height > 0 ? RootGrid.Height : _targetH + 16;
+        JellyPath.Width = canvasW;
+        JellyPath.Height = canvasH;
         JellyPath.Data = JellyPathBuilder.Create(
             canvasW,
             _animW.Value,
@@ -311,24 +307,6 @@ internal sealed partial class NotchWindow : Window
             _animR.Value,
             NotchGeometry.EarRadius,
             _animLean.Value);
-
-        if (_glassActive)
-        {
-            var dpi = NativeWin32.GetDpiForWindow(_hwnd);
-            var scale = dpi > 0 ? dpi / 96.0 : 1.0;
-            var poly = JellyPathBuilder.SamplePolygonPoints(
-                canvasW,
-                _animW.Value,
-                _animH.Value,
-                _animR.Value,
-                NotchGeometry.EarRadius);
-            var px = poly.Select(p => new NativeWin32.POINT
-            {
-                X = (int)Math.Round(p.X * scale),
-                Y = (int)Math.Round(p.Y * scale),
-            }).ToArray();
-            NativeWin32.SetGlassBlurRegion(_hwnd, true, px);
-        }
 
         ContentHost.Width = Math.Max(100, _animW.Value);
         ContentHost.Height = Math.Max(24, _animH.Value);

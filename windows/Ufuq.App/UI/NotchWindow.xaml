@@ -20,8 +20,8 @@
         <Path x:Name="JellyPath"
               Fill="#FF000000"
               StrokeThickness="0"
-              HorizontalAlignment="Stretch"
-              VerticalAlignment="Stretch" />
+              HorizontalAlignment="Left"
+              VerticalAlignment="Top" />
 
         <!-- Content centered at top edge inside the active notch width -->
         <Grid x:Name="ContentHost"

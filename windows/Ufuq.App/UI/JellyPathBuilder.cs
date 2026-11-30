@@ -92,42 +92,6 @@ internal static class JellyPathBuilder
         geometry.Figures.Add(fig);
         return geometry;
     }
-
-    /// <summary>Samples the notch outline as DIP polygon points for DWM blur region clipping.</summary>
-    public static List<Point> SamplePolygonPoints(
-        double canvasWidth,
-        double bodyWidth,
-        double bodyHeight,
-        double bottomRadius,
-        double earRadius)
-    {
-        var pts = new List<Point>(32);
-        if (bodyWidth <= 1 || bodyHeight <= 1) return pts;
-
-        var r = Math.Min(Math.Max(0, bottomRadius), Math.Min(bodyHeight / 2.0, bodyWidth / 2.0));
-        var ear = earRadius > 0
-            ? Math.Min(earRadius, Math.Min(Math.Max(0, (bodyHeight - r) * 0.75), Math.Max(0, bodyWidth / 4.0)))
-            : 0;
-        var midX = canvasWidth / 2.0;
-        var x0 = midX - bodyWidth / 2.0;
-        var x1 = midX + bodyWidth / 2.0;
-
-        pts.Add(new Point(x0 - ear, 0));
-        pts.Add(new Point(x1 + ear, 0));
-        if (ear > 0.5) pts.Add(new Point(x1, ear));
-        for (var i = 0; i <= 6; i++)
-        {
-            var a = (Math.PI / 2.0) * (i / 6.0);
-            pts.Add(new Point((x1 - r) + (r * Math.Cos(a)), (bodyHeight - r) + (r * Math.Sin(a))));
-        }
-        for (var i = 0; i <= 6; i++)
-        {
-            var a = (Math.PI / 2.0) + ((Math.PI / 2.0) * (i / 6.0));
-            pts.Add(new Point((x0 + r) + (r * Math.Cos(a)), (bodyHeight - r) + (r * Math.Sin(a))));
-        }
-        if (ear > 0.5) pts.Add(new Point(x0, ear));
-        return pts;
-    }
 }
 
 /// <summary>Second-order spring solver matching SwiftUI `.spring(response:dampingFraction:)`.</summary>
