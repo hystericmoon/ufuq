@@ -120,6 +120,7 @@ internal sealed partial class NotchWindow : Window
         controller.StateChanged += OnControllerStateChanged;
 
         CompositionTarget.Rendering += OnCompositionRendering;
+        Activated += (_, _) => NativeWin32.ConfigureBorderlessDwm(_hwnd);
         Closed += (_, _) => Cleanup();
 
         ApplySnapshot(_latest, immediate: true);
@@ -1391,6 +1392,9 @@ internal sealed partial class NotchWindow : Window
     {
         switch (msg)
         {
+            case NativeWin32.WM_NCCALCSIZE:
+                if (wParam != IntPtr.Zero) return IntPtr.Zero;
+                break;
             case NativeWin32.WM_ACTIVATE:
                 if ((wParam.ToInt64() & 0xFFFF) == NativeWin32.WA_INACTIVE)
                 {

@@ -20,10 +20,23 @@ internal static class NativeWin32
     public const int WS_EX_APPWINDOW = 0x00040000;
     public const int WS_EX_NOACTIVATE = 0x08000000;
 
+    private const int DWMWA_NCRENDERING_POLICY = 2;
+    private const uint DWMNCRP_DISABLED = 1;
+    private const int DWMWA_USE_HOSTBACKDROPBRUSH = 17;
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     private const uint DWMWCP_DONOTROUND = 1;
     private const int DWMWA_BORDER_COLOR = 34;
     private const uint DWMWA_COLOR_NONE = 0xFFFFFFFE;
+    private const int DWMWA_VISIBLE_FRAME_BORDER_THICKNESS = 35;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MARGINS
+    {
+        public int cxLeftWidth;
+        public int cxRightWidth;
+        public int cyTopHeight;
+        public int cyBottomHeight;
+    }
 
     public static readonly IntPtr HWND_TOPMOST = new(-1);
     public const uint SWP_NOSIZE = 0x0001;
@@ -31,6 +44,7 @@ internal static class NativeWin32
     public const uint SWP_NOACTIVATE = 0x0010;
     public const uint SWP_FRAMECHANGED = 0x0020;
 
+    public const int WM_NCCALCSIZE = 0x0083;
     public const int WM_ACTIVATE = 0x0006;
     public const int WA_INACTIVE = 0;
     public const int WM_CLIPBOARDUPDATE = 0x031D;
@@ -133,6 +147,7 @@ internal static class NativeWin32
     [DllImport("kernel32.dll")] public static extern IntPtr GlobalLock(IntPtr hMem);
     [DllImport("kernel32.dll")] public static extern bool GlobalUnlock(IntPtr hMem);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref uint pvAttribute, int cbAttribute);
+    [DllImport("dwmapi.dll")] private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS pMarInset);
     [DllImport("user32.dll")] public static extern bool LockWorkStation();
     [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadImageW(IntPtr hInst, string name, uint type, int cx, int cy, uint fuLoad);
@@ -153,15 +168,35 @@ internal static class NativeWin32
 
     public static void ConfigureBorderlessDwm(IntPtr hwnd)
     {
+        var style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
+        style &= ~(WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+        SetWindowLongPtr(hwnd, GWL_STYLE, new IntPtr(style));
+
+        uint ncrp = DWMNCRP_DISABLED;
+        DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, ref ncrp, sizeof(uint));
+
         uint corner = DWMWCP_DONOTROUND;
         DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(uint));
 
         uint borderNone = DWMWA_COLOR_NONE;
         DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderNone, sizeof(uint));
+
+        uint borderThickness = 0;
+        DwmSetWindowAttribute(hwnd, DWMWA_VISIBLE_FRAME_BORDER_THICKNESS, ref borderThickness, sizeof(uint));
+
+        uint hostBackdrop = 1;
+        DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, ref hostBackdrop, sizeof(uint));
+
+        var margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
+        DwmExtendFrameIntoClientArea(hwnd, ref margins);
     }
 
     public static void ConfigureNotchToolWindow(IntPtr hwnd, bool focusable)
     {
+        var style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
+        style &= ~(WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+        SetWindowLongPtr(hwnd, GWL_STYLE, new IntPtr(style));
+
         var exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
         exStyle |= WS_EX_TOOLWINDOW;
         exStyle &= ~WS_EX_APPWINDOW;
