@@ -183,4 +183,47 @@ class SyncControllerTest {
         assertEquals(listOf(2_000L, 4_000L, 8_000L, 16_000L, 32_000L, 60_000L, 60_000L), (1..7).map(SyncController::backoff))
         assertTrue(SyncController.backoff(100) <= 60_000)
     }
+
+    @Test fun multiHostKeepsEnvironmentsSeparateAndTagsPeeks() = runTest {
+        val mac = payload
+        val win = payload.copy(deviceId = "win-2", host = "192.168.1.44", name = "Windows PC")
+        val macSnap = SyncFixtures.snapshot(agents = listOf(SyncFixtures.agent("a-mac", "running", "Mac Task")))
+        val winSnap = SyncFixtures.snapshot(agents = listOf(SyncFixtures.agent("a-win", "running", "Win Task")))
+        val winWaitSnap = SyncFixtures.snapshot(agents = listOf(SyncFixtures.agent("a-win", "waiting", "Win Task")))
+
+        val macClient = FakeClient(mutableListOf(UsageResult.Available(macSnap)), mutableListOf(emptyEvents))
+        val winClient = FakeClient(mutableListOf(UsageResult.Available(winSnap), UsageResult.Available(winWaitSnap)), mutableListOf(emptyEvents))
+
+        val multiSource = object : PairingSource {
+            override val pairing = MutableStateFlow<PairingPayload?>(mac)
+            override val pairings = MutableStateFlow(listOf(mac, win))
+        }
+        val c = SyncController(
+            multiSource,
+            backgroundScope,
+            TestSyncStrings,
+            clientFactory = { p -> if (p.deviceId == mac.deviceId) macClient else winClient },
+            clock = clock,
+        )
+        val seen = mutableListOf<PeekEvent>()
+        backgroundScope.launch { c.peeks.collect { seen += it } }
+        runCurrent()
+        c.acquire()
+        runCurrent()
+
+        // Active host is Mac; only Mac's agent is in active state.
+        val activeMac = assertIs<SyncState.Live>(c.state.value)
+        assertEquals(listOf("a-mac"), activeMac.data.snapshot.agents.map { it.id })
+
+        // Switch active host to Windows -> instant state swap without mixing Mac & Windows.
+        multiSource.pairing.value = win
+        runCurrent()
+        val activeWin = assertIs<SyncState.Live>(c.state.value)
+        assertEquals(listOf("a-win"), activeWin.data.snapshot.agents.map { it.id })
+
+        // Switch back to Mac, and let Windows transition to waiting -> tagged peek arrives.
+        multiSource.pairing.value = mac
+        advanceTimeBy(30_001)
+        assertTrue(seen.any { it.title.contains("Windows PC") })
+    }
 }

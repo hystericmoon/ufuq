@@ -1,12 +1,16 @@
 using System.Runtime.InteropServices.WindowsRuntime;
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Shapes;
 using QRCoder;
 using Ufuq.App.Platform;
 using Ufuq.App.Services;
 using Ufuq.App.Sync;
 using Windows.Storage.Streams;
+using Windows.UI;
 using WinUIEx;
 
 namespace Ufuq.App.UI;
@@ -28,7 +32,12 @@ internal sealed partial class PairingWindow : Window
         this.SetWindowSize(480, 620);
 
         _sync.StateChanged += OnSyncStateChanged;
-        Closed += (_, _) => _sync.StateChanged -= OnSyncStateChanged;
+        _sync.Peers.PeersChanged += OnSyncStateChanged;
+        Closed += (_, _) =>
+        {
+            _sync.StateChanged -= OnSyncStateChanged;
+            _sync.Peers.PeersChanged -= OnSyncStateChanged;
+        };
 
         if (!_controller.Settings.SyncEnabled)
         {
@@ -84,6 +93,106 @@ internal sealed partial class PairingWindow : Window
         else
         {
             StatusText.Text = "Waiting for phone to scan QR code";
+        }
+
+        RenderPeers();
+    }
+
+    private void RenderPeers()
+    {
+        PeersPanel.Children.Clear();
+        var peers = _sync.Peers.Peers;
+        if (peers.Count == 0)
+        {
+            PeersPanel.Children.Add(new TextBlock
+            {
+                Text = "No linked computers yet.",
+                Opacity = 0.65,
+                FontSize = 12,
+            });
+            return;
+        }
+
+        foreach (var peer in peers)
+        {
+            var row = new Grid
+            {
+                Padding = new Thickness(10, 8, 10, 8),
+                CornerRadius = new CornerRadius(10),
+                Background = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255)),
+                ColumnSpacing = 10,
+            };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var dotColor = peer.Status == PeerLinkStatus.Live
+                ? Color.FromArgb(255, 79, 209, 165)
+                : Color.FromArgb(255, 255, 179, 64);
+            var dot = new Ellipse
+            {
+                Width = 8,
+                Height = 8,
+                Fill = new SolidColorBrush(dotColor),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(dot, 0);
+            row.Children.Add(dot);
+
+            var info = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            info.Children.Add(new TextBlock { Text = peer.DisplayName, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            var detail = peer.Status switch
+            {
+                PeerLinkStatus.Live => "Connected",
+                PeerLinkStatus.Connecting => "Connecting…",
+                PeerLinkStatus.PairAgain => "Pair again",
+                _ => peer.StatusDetail ?? "Offline",
+            };
+            info.Children.Add(new TextBlock { Text = detail, FontSize = 11, Opacity = 0.7 });
+            Grid.SetColumn(info, 1);
+            row.Children.Add(info);
+
+            var disconnect = new Button { Content = "Disconnect" };
+            var deviceId = peer.Id;
+            disconnect.Click += (_, _) => _sync.Peers.DisconnectPeer(deviceId);
+            Grid.SetColumn(disconnect, 2);
+            row.Children.Add(disconnect);
+
+            PeersPanel.Children.Add(row);
+        }
+    }
+
+    private async void OnLinkPeerClicked(object sender, RoutedEventArgs e)
+    {
+        var raw = PeerLinkBox.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(raw)) return;
+
+        LinkPeerButton.IsEnabled = false;
+        LinkPeerButton.Content = "Linking…";
+        PeerFeedbackText.Visibility = Visibility.Collapsed;
+
+        if (!_controller.Settings.SyncEnabled)
+        {
+            _controller.UpdateSettings(_controller.Settings with { SyncEnabled = true });
+        }
+
+        var (ok, message, _) = await _sync.Peers.LinkComputerAsync(
+            raw,
+            _sync.EnsureDeviceId(),
+            () => _sync.BuildPairingPayload());
+
+        LinkPeerButton.IsEnabled = true;
+        LinkPeerButton.Content = "Link";
+        PeerFeedbackText.Text = message;
+        PeerFeedbackText.Foreground = new SolidColorBrush(ok
+            ? Color.FromArgb(255, 79, 209, 165)
+            : Color.FromArgb(255, 255, 107, 94));
+        PeerFeedbackText.Visibility = Visibility.Visible;
+
+        if (ok)
+        {
+            PeerLinkBox.Text = string.Empty;
+            RenderPeers();
         }
     }
 

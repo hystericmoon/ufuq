@@ -143,6 +143,7 @@ public sealed class SyncRouter
     private readonly Func<Task<SyncSnapshot>> _snapshotProvider;
     private readonly Func<SyncBeamPayload, Task>? _onBeamReceived;
     private readonly Func<SyncCommand, Task<SyncCommandAck>>? _onCommand;
+    private readonly Func<PairingPayload, Task<SyncPeerAck>>? _onPeerReceived;
     private readonly Action<string?>? _onClientAuthenticated;
 
     public SyncRouter(
@@ -153,7 +154,8 @@ public sealed class SyncRouter
         Func<SyncBeamPayload, Task>? onBeamReceived = null,
         Func<SyncCommand, Task<SyncCommandAck>>? onCommand = null,
         Action<string?>? onClientAuthenticated = null,
-        Func<DateTimeOffset>? clock = null)
+        Func<DateTimeOffset>? clock = null,
+        Func<PairingPayload, Task<SyncPeerAck>>? onPeerReceived = null)
     {
         if (key.Length != SyncSealer.KeyLength) throw new ArgumentException("Key must be 32 bytes.", nameof(key));
         _key = [.. key];
@@ -164,6 +166,7 @@ public sealed class SyncRouter
         _onCommand = onCommand;
         _onClientAuthenticated = onClientAuthenticated;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
+        _onPeerReceived = onPeerReceived;
     }
 
     public async Task<SyncHttpResponse> HandleAsync(SyncHttpRequest request, CancellationToken ct = default)
@@ -185,6 +188,7 @@ public sealed class SyncRouter
                 "/v1/beam" => await HandleBeamAsync(request, now),
                 "/v1/beam/file" => HandleBeamFile(request),
                 "/v1/command" => await HandleCommandAsync(request, now),
+                "/v1/peer" => await HandlePeerAsync(request, now),
                 _ => SyncHttpResponse.Empty(404),
             };
         }
@@ -314,6 +318,33 @@ public sealed class SyncRouter
         var ack = _onCommand is not null
             ? await _onCommand(cmd)
             : new SyncCommandAck { GeneratedAt = _clock(), Ok = false, Message = "Not supported" };
+        return SealJson(ack);
+    }
+
+    private async Task<SyncHttpResponse> HandlePeerAsync(SyncHttpRequest req, DateTimeOffset now)
+    {
+        if (req.Method != "POST") return SyncHttpResponse.Empty(405);
+        var plain = SyncSealer.Open(_key, req.Body);
+        if (plain is null) return SyncHttpResponse.Empty(400);
+
+        SyncPeerRequest? peerReq;
+        try
+        {
+            peerReq = JsonSerializer.Deserialize<SyncPeerRequest>(plain, SyncProtocol.JsonOptions);
+        }
+        catch
+        {
+            return SyncHttpResponse.Empty(400);
+        }
+
+        if (peerReq?.Payload is null || !PairingPayload.TryParse(peerReq.Payload.ToJson(), out var validPayload) || validPayload is null)
+            return SyncHttpResponse.Empty(400);
+        if (Math.Abs((now - peerReq.CreatedAt).TotalSeconds) > SyncProtocol.ClockSkewSeconds)
+            return SyncHttpResponse.Empty(400);
+
+        var ack = _onPeerReceived is not null
+            ? await _onPeerReceived(validPayload)
+            : new SyncPeerAck { Accepted = false, DeviceId = string.Empty, GeneratedAt = _clock() };
         return SealJson(ack);
     }
 

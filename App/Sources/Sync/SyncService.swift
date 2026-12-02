@@ -55,6 +55,8 @@ final class SyncService: ObservableObject {
         self.isRunning = isRunning
     }
 
+    var selfDeviceID: String { deviceID }
+
     private var deviceID: String {
         if let id = UserDefaults.standard.string(forKey: Self.deviceIDKey) { return id }
         let id = UUID().uuidString.lowercased()
@@ -93,6 +95,11 @@ final class SyncService: ObservableObject {
                     return SyncCommandResult(ok: false, message: "Remote command handler unavailable")
                 }
                 return await commandHandler(command)
+            },
+            onPeerReceived: { payload in
+                await MainActor.run {
+                    SyncPeerManager.shared.acceptIncomingPeer(payload, selfDeviceId: service.deviceID)
+                }
             })
         let savedPort = UserDefaults.standard.integer(forKey: Self.preferredPortKey)
         let preferredPort = (1...65535).contains(savedPort) ? UInt16(savedPort) : nil
@@ -107,12 +114,14 @@ final class SyncService: ObservableObject {
         do {
             try server.start()
             self.server = server
+            SyncPeerManager.shared.startAll()
         } catch {
             NSLog("Ufuq sync: could not start: \(error)")
         }
     }
 
     func stop() {
+        SyncPeerManager.shared.stopAll()
         server?.stop()
         server = nil
         port = nil
@@ -168,6 +177,7 @@ final class SyncService: ObservableObject {
         let store = beamStore
         Task { await store.add(item, fileURL: url) }
         publish(PeekEvent(id: "beam-\(id)", moduleID: "beam", title: "Beamed from Mac", message: filename, priority: .normal))
+        Task { await SyncPeerManager.shared.sendFileToOneWayPeers(url: url, item: item) }
         return true
     }
 
@@ -190,6 +200,11 @@ final class SyncService: ObservableObject {
             message: preview,
             priority: .normal
         ))
+        let payload = SyncBeamPayload(
+            id: id, kind: .clipboard, title: preview, mimeType: "text/plain",
+            text: text, createdAt: item.createdAt
+        )
+        Task { _ = await SyncPeerManager.shared.sendBeam(payload) }
     }
 
     func beamLink(_ urlString: String) {
@@ -203,6 +218,11 @@ final class SyncService: ObservableObject {
         let store = beamStore
         Task { await store.add(item) }
         publish(PeekEvent(id: "beam-\(id)", moduleID: "beam", title: "Beamed from Mac", message: trimmed, priority: .normal))
+        let payload = SyncBeamPayload(
+            id: id, kind: .link, title: trimmed, mimeType: "text/uri-list",
+            text: trimmed, createdAt: item.createdAt
+        )
+        Task { _ = await SyncPeerManager.shared.sendBeam(payload) }
     }
 
     func beamNote(title: String, body: String) {
@@ -216,6 +236,11 @@ final class SyncService: ObservableObject {
         let store = beamStore
         Task { await store.add(item) }
         publish(PeekEvent(id: "beam-\(id)", moduleID: "beam", title: "Beamed from Mac", message: effectiveTitle, priority: .normal))
+        let payload = SyncBeamPayload(
+            id: id, kind: .note, title: effectiveTitle, mimeType: "text/plain",
+            text: body, createdAt: item.createdAt
+        )
+        Task { _ = await SyncPeerManager.shared.sendBeam(payload) }
     }
 
     private func markSeen(name: String?, at: Date, revision: Int) {

@@ -20,6 +20,13 @@ internal sealed record TimerSnapshot(bool Running, TimeSpan Remaining, TimeSpan 
     public string Formatted => $"{(int)Remaining.TotalMinutes}:{Remaining.Seconds:D2}";
 }
 
+internal sealed record LinkedPeerView(
+    string DeviceId,
+    string DisplayName,
+    bool IsLive,
+    IReadOnlyList<AiUsageSample> Usage,
+    IReadOnlyList<AgentSession> Agents);
+
 internal sealed class IslandViewSnapshot
 {
     public required NotchStateKind Mode { get; init; }
@@ -52,6 +59,7 @@ internal sealed class IslandViewSnapshot
     public required DesktopSettings Settings { get; init; }
     public required bool IsEditMode { get; init; }
     public required bool IsPhoneSyncRunning { get; init; }
+    public required IReadOnlyList<LinkedPeerView> LinkedPeers { get; init; }
 }
 
 internal sealed class IslandController : IDisposable
@@ -73,6 +81,7 @@ internal sealed class IslandController : IDisposable
     private readonly TrayDragMonitor _dragMonitor = new();
 
     private readonly List<string> _clipboard = [];
+    private string? _lastRemoteClipboardText;
     private readonly Dictionary<string, DateTimeOffset> _firedPrayerPeeks = [];
     private readonly Dictionary<string, AgentSessionState> _prevAgentStates = [];
     private readonly Dictionary<string, GitHubBuildState> _prevBuildStates = [];
@@ -135,8 +144,28 @@ internal sealed class IslandController : IDisposable
             () => Settings,
             UpdateSettings,
             BuildSyncSnapshotAsync,
-            HandleIncomingBeamAsync,
+            payload =>
+            {
+                Sync.Peers.MarkInboundBeamSeen(payload.Id);
+                return HandleIncomingBeamAsync(payload, "Linked Device");
+            },
             HandleRemoteCommandAsync);
+
+        Sync.Peers.PeerBeamReceived += (payload, peerName) => HandleIncomingBeamAsync(payload, peerName);
+        Sync.Peers.PeerPeek += peek =>
+        {
+            lock (_lock)
+            {
+                _peeks.Enqueue(peek, DateTimeOffset.Now);
+                Current = BuildSnapshot(DateTimeOffset.Now);
+            }
+            StateChanged?.Invoke();
+        };
+        Sync.Peers.PeersChanged += () =>
+        {
+            lock (_lock) Current = BuildSnapshot(DateTimeOffset.Now);
+            StateChanged?.Invoke();
+        };
 
         _speech.Changed += () =>
         {
@@ -433,7 +462,7 @@ internal sealed class IslandController : IDisposable
         Sync.AddOutgoingFile(item.Path);
         lock (_lock)
         {
-            _peeks.Enqueue(new PeekEvent($"beam.out.{Guid.NewGuid():N}", "beam", "Sent to phone", item.Name), DateTimeOffset.Now);
+            _peeks.Enqueue(new PeekEvent($"beam.out.{Guid.NewGuid():N}", "beam", "Sent to devices", item.Name), DateTimeOffset.Now);
             Current = BuildSnapshot(DateTimeOffset.Now);
         }
         StateChanged?.Invoke();
@@ -534,18 +563,34 @@ internal sealed class IslandController : IDisposable
         StateChanged?.Invoke();
     }
 
-    public void RecordClipboard(string? text)
+    public void RecordClipboard(string? text, bool fromRemote = false)
     {
         if (string.IsNullOrWhiteSpace(text)) return;
-        var normalized = text.Trim();
+        var raw = text;
+        var normalized = raw.Trim();
         if (normalized.Length > 400) normalized = normalized[..400];
+
+        bool shouldBeam = false;
         lock (_lock)
         {
             _clipboard.RemoveAll(s => s == normalized);
             _clipboard.Insert(0, normalized);
             if (_clipboard.Count > 10) _clipboard.RemoveRange(10, _clipboard.Count - 10);
+
+            if (!fromRemote && _settings.SyncEnabled && _settings.AutoSyncClipboard && Sync.IsRunning)
+            {
+                if (string.Equals(raw, _lastRemoteClipboardText, StringComparison.Ordinal))
+                {
+                    _lastRemoteClipboardText = null;
+                }
+                else if (System.Text.Encoding.UTF8.GetByteCount(raw) <= 65_536)
+                {
+                    shouldBeam = true;
+                }
+            }
             Current = BuildSnapshot(DateTimeOffset.Now);
         }
+        if (shouldBeam) Sync.AddOutgoingClipboard(raw, autoSynced: true);
         StateChanged?.Invoke();
     }
 
@@ -753,14 +798,21 @@ internal sealed class IslandController : IDisposable
         var readings = new List<SyncUsageReading>();
         foreach (var u in snap.Usage)
         {
+            var (kind, group) = u.Window switch
+            {
+                "Week" => ("weekly", (string?)null),
+                null or "" or "5-hour" => ("session5h", (string?)null),
+                var custom => ("modelGroup", custom),
+            };
             readings.Add(new SyncUsageReading
             {
                 AccountId = u.Provider.ToLowerInvariant().Replace(' ', '-'),
                 AccountName = u.Provider,
                 CapturedAt = snap.UsageUpdatedAt ?? now,
                 Fraction = u.IsTokenCount ? Math.Min(1.0, (u.Tokens ?? 0) / 100_000.0) : Math.Clamp(u.Fraction, 0, 1),
+                Group = group,
                 IsEstimated = u.IsBetaSource || u.IsTokenCount,
-                Kind = "session5h",
+                Kind = kind,
                 Provider = u.Kind switch
                 {
                     UsageProvider.Claude => "claude",
@@ -832,7 +884,7 @@ internal sealed class IslandController : IDisposable
         };
     }
 
-    private Task HandleIncomingBeamAsync(SyncBeamPayload payload)
+    private Task HandleIncomingBeamAsync(SyncBeamPayload payload, string sourceLabel = "Linked Device")
     {
         var now = DateTimeOffset.Now;
         if (payload.Kind == "file" && !string.IsNullOrWhiteSpace(payload.FileBase64))
@@ -844,24 +896,40 @@ internal sealed class IslandController : IDisposable
                 Directory.CreateDirectory(docs);
                 var safeName = string.Join("_", payload.Title.Split(Path.GetInvalidFileNameChars()));
                 if (string.IsNullOrWhiteSpace(safeName)) safeName = $"beamed-{payload.Id}";
-                var path = Path.Combine(docs, safeName);
+                var path = UniqueDestinationPath(docs, safeName);
                 File.WriteAllBytes(path, bytes);
                 AddTrayPaths([path]);
-                lock (_lock) _peeks.Enqueue(new PeekEvent($"beam.in.{payload.Id}", "beam", "Beamed from phone", safeName), now);
+                lock (_lock) _peeks.Enqueue(new PeekEvent($"beam.in.{payload.Id}", "beam", $"Beamed from {sourceLabel}", Path.GetFileName(path)), now);
             }
             catch { }
         }
         else if (!string.IsNullOrWhiteSpace(payload.Text))
         {
-            RecordClipboard(payload.Text);
+            _lastRemoteClipboardText = payload.Text;
+            NativeWin32.TryWriteClipboardText(payload.Text);
+            RecordClipboard(payload.Text, fromRemote: true);
             if (payload.Kind == "link" && Uri.TryCreate(payload.Text, UriKind.Absolute, out var u) && u.Scheme is "http" or "https")
             {
                 TrayHookHelpers.OpenPath(u.ToString());
             }
-            lock (_lock) _peeks.Enqueue(new PeekEvent($"beam.in.{payload.Id}", "beam", "Received from phone", payload.Title), now);
+            lock (_lock) _peeks.Enqueue(new PeekEvent($"beam.in.{payload.Id}", "beam", $"Beamed from {sourceLabel}", payload.Title), now);
         }
         StateChanged?.Invoke();
         return Task.CompletedTask;
+    }
+
+    private static string UniqueDestinationPath(string dir, string filename)
+    {
+        var candidate = Path.Combine(dir, filename);
+        if (!File.Exists(candidate)) return candidate;
+        var stem = Path.GetFileNameWithoutExtension(filename);
+        var ext = Path.GetExtension(filename);
+        for (var i = 2; i <= 999; i++)
+        {
+            candidate = Path.Combine(dir, $"{stem} {i}{ext}");
+            if (!File.Exists(candidate)) return candidate;
+        }
+        return Path.Combine(dir, $"{Guid.NewGuid():N}-{filename}");
     }
 
     private async Task<SyncCommandAck> HandleRemoteCommandAsync(SyncCommand cmd)
@@ -1104,6 +1172,12 @@ internal sealed class IslandController : IDisposable
             Settings = _settings,
             IsEditMode = _editMode,
             IsPhoneSyncRunning = Sync.IsRunning,
+            LinkedPeers = Sync.Peers.Peers.Select(p => new LinkedPeerView(
+                p.Id,
+                p.DisplayName,
+                p.Status == PeerLinkStatus.Live,
+                SyncPeerManager.MapUsageSamples(p.Snapshot, now),
+                SyncPeerManager.MapAgentSessions(p.Snapshot))).ToList(),
         };
     }
 

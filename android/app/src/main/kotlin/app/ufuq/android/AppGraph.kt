@@ -128,19 +128,20 @@ class AppGraph(val context: Context) {
             }
         }
         scope.launch(Dispatchers.IO) {
-            sync.freshBeamItems.collect { item ->
+            sync.taggedFreshBeamItems.collect { beam ->
                 runCatching {
-                    val hostName = pairings.current()?.let { p -> p.name?.takeIf { it.isNotBlank() } ?: p.host } ?: "Desktop"
-                    CompanionAlerts.postBeamReceived(context, item.title, item.kind, item.id, hostName)
+                    CompanionAlerts.postBeamReceived(context, beam.item.title, beam.item.kind, beam.item.id, beam.hostName)
                 }
             }
         }
         scope.launch(Dispatchers.IO) {
-            sync.beamItems.collect { item ->
+            sync.taggedBeamItems.collect { beam ->
+                val item = beam.item
+                val sourceLabel = beam.hostName
                 runCatching {
                     when (item.kind) {
                         "file" -> {
-                            val bytes = (sync.fetchBeamFile(item.id) as? UsageResult.Available)?.value ?: return@runCatching
+                            val bytes = (sync.fetchBeamFile(item.id, targetDeviceId = beam.deviceId) as? UsageResult.Available)?.value ?: return@runCatching
                             val dir = File(context.cacheDir, "beam").apply { mkdirs() }
                             val safeName = item.title.replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "beamed-file" }
                             val file = File(dir, "${item.id}-$safeName")
@@ -151,7 +152,7 @@ class AppGraph(val context: Context) {
                                 mimeType = item.mimeType ?: "application/octet-stream",
                                 uriString = uri.toString(),
                                 byteSize = item.byteSize,
-                                sourceLabel = "Desktop",
+                                sourceLabel = sourceLabel,
                             )
                         }
                         "link" -> {
@@ -161,13 +162,13 @@ class AppGraph(val context: Context) {
                                 mimeType = "text/uri-list",
                                 textContent = url,
                                 byteSize = url.length.toLong(),
-                                sourceLabel = "Desktop",
+                                sourceLabel = sourceLabel,
                             )
-                            companionRepository.addClipboardClip(url, originLabel = "Desktop")
+                            companionRepository.addClipboardClip(url, originLabel = sourceLabel)
                         }
                         "clipboard" -> {
                             val text = item.text ?: item.title
-                            companionRepository.addClipboardClip(text, originLabel = "Desktop")
+                            companionRepository.addClipboardClip(text, originLabel = sourceLabel)
                             if (item.id.startsWith("auto-clip-")) {
                                 withContext(Dispatchers.Main) {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager

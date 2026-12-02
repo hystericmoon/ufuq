@@ -126,3 +126,77 @@ public struct HTTPResponse: Equatable, Sendable {
         return Data(head.utf8) + body
     }
 }
+
+public enum HTTPResponseParseResult: Equatable, Sendable {
+    case incomplete
+    case response(HTTPResponse)
+    case invalid
+}
+
+/// Parses an HTTP/1.1 response from a peer sync server (`Connection: close`, optional `Content-Length`).
+public enum HTTPResponseParser {
+    public static let maxHeadBytes = 16 * 1024
+    public static let maxBodyBytes = 32 * 1024 * 1024
+
+    public static func parse(_ data: Data, streamClosed: Bool = false) -> HTTPResponseParseResult {
+        let terminator = Data("\r\n\r\n".utf8)
+        guard let end = data.range(of: terminator) else {
+            return (data.count > maxHeadBytes || streamClosed) ? .invalid : .incomplete
+        }
+        guard end.lowerBound <= maxHeadBytes,
+              let head = String(data: data[data.startIndex..<end.lowerBound], encoding: .utf8) else {
+            return .invalid
+        }
+        let lines = head.components(separatedBy: "\r\n")
+        guard let statusLine = lines.first else { return .invalid }
+        let parts = statusLine.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
+        guard parts.count >= 2, parts[0].hasPrefix("HTTP/1."), let status = Int(parts[1]) else {
+            return .invalid
+        }
+
+        var contentLength: Int?
+        for line in lines.dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let name = line[line.startIndex..<colon].lowercased()
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            if name == "content-length", let len = Int(value) {
+                guard len >= 0, len <= maxBodyBytes else { return .invalid }
+                contentLength = len
+            }
+        }
+
+        let bodyStart = end.upperBound
+        let available = data.count - bodyStart
+        if let contentLength {
+            if available < contentLength {
+                return streamClosed ? .invalid : .incomplete
+            }
+            return .response(HTTPResponse(status: status, body: Data(data[bodyStart..<(bodyStart + contentLength)])))
+        }
+        if !streamClosed {
+            return .incomplete
+        }
+        guard available <= maxBodyBytes else { return .invalid }
+        return .response(HTTPResponse(status: status, body: Data(data[bodyStart..<data.endIndex])))
+    }
+
+    public static func serializeRequest(
+        method: String,
+        target: String,
+        host: String,
+        headers: [String: String],
+        body: Data? = nil
+    ) -> Data {
+        var head = "\(method) \(target) HTTP/1.1\r\nHost: \(host)\r\nConnection: close\r\n"
+        for (name, value) in headers.sorted(by: { $0.key < $1.key }) {
+            head += "\(name): \(value)\r\n"
+        }
+        if let body {
+            head += "Content-Type: application/octet-stream\r\nContent-Length: \(body.count)\r\n"
+        }
+        head += "\r\n"
+        var out = Data(head.utf8)
+        if let body { out.append(body) }
+        return out
+    }
+}

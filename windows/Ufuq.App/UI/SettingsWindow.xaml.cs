@@ -47,6 +47,11 @@ internal sealed partial class SettingsWindow : Window
             _ => 0,
         };
         SyncSwitch.IsOn = s.SyncEnabled;
+        AutoClipSwitch.IsOn = s.AutoSyncClipboard;
+        var peers = _controller.Sync.Peers.Peers;
+        LinkedPeersSummaryText.Text = peers.Count == 0
+            ? "No linked computers yet."
+            : $"Linked computers: {string.Join(", ", peers.Select(p => p.DisplayName))}";
         MeetingsSwitch.IsOn = s.CalendarMeetingsEnabled;
         IcsUrlBox.Text = s.CalendarIcsUrl ?? string.Empty;
         HudSwitch.IsOn = s.HudEnabled;
@@ -136,6 +141,11 @@ internal sealed partial class SettingsWindow : Window
     private void OnSyncToggled(object sender, RoutedEventArgs e)
     {
         if (!_loading) _controller.UpdateSettings(_controller.Settings with { SyncEnabled = SyncSwitch.IsOn });
+    }
+
+    private void OnAutoClipToggled(object sender, RoutedEventArgs e)
+    {
+        if (!_loading) _controller.UpdateSettings(_controller.Settings with { AutoSyncClipboard = AutoClipSwitch.IsOn });
     }
 
     private void OnPairPhoneClicked(object sender, RoutedEventArgs e) => _controller.RequestOpenPairing();

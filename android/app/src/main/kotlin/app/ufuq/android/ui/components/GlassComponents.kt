@@ -34,15 +34,23 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AllInbox
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -61,7 +69,11 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import app.ufuq.android.sync.SyncState
+import app.ufuq.core.sync.PairingPayload
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -217,10 +229,15 @@ fun HostStatusTopBar(
     onToggleDnd: () -> Unit,
     onToggleFocus: () -> Unit,
     onOpenSettings: () -> Unit = {},
+    savedHosts: List<PairingPayload> = emptyList(),
+    activeHostId: String? = null,
+    hostStates: Map<String, SyncState> = emptyMap(),
+    onSelectHost: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val ufuq = LocalUfuqColors.current
     val scheme = MaterialTheme.colorScheme
+    var hostMenuExpanded by remember { mutableStateOf(false) }
 
     val (dotColor, statusText) = when (syncState) {
         CompanionSyncUiState.Unpaired -> scheme.primary to "Pair Desktop"
@@ -249,46 +266,114 @@ fun HostStatusTopBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Surface(
-                    onClick = {
-                        if (syncState is CompanionSyncUiState.Unpaired || syncState is CompanionSyncUiState.PairAgain) {
-                            onOpenPairing()
-                        } else {
-                            onRefreshSync()
-                        }
-                    },
-                    shape = RoundedCornerShape(999.dp),
-                    color = scheme.surfaceContainerHigh,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .minimumInteractiveComponentSize()
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = "Desktop sync status: $statusText"
-                        }
-                        .testTag("host_status_pill"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                Box {
+                    Surface(
+                        onClick = {
+                            if (savedHosts.isNotEmpty()) {
+                                hostMenuExpanded = true
+                            } else if (syncState is CompanionSyncUiState.Unpaired || syncState is CompanionSyncUiState.PairAgain) {
+                                onOpenPairing()
+                            } else {
+                                onRefreshSync()
+                            }
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = scheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "Desktop sync status: $statusText"
+                            }
+                            .testTag("host_status_pill"),
                     ) {
-                        StatusDot(color = dotColor, pulse = false, size = 6.dp)
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (syncState is CompanionSyncUiState.Live) {
-                            Icon(
-                                imageVector = Icons.Filled.Lock,
-                                contentDescription = null,
-                                tint = scheme.tertiary,
-                                modifier = Modifier.size(12.dp),
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            StatusDot(color = dotColor, pulse = false, size = 6.dp)
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (syncState is CompanionSyncUiState.Live) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = null,
+                                    tint = scheme.tertiary,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            }
+                            if (savedHosts.isNotEmpty()) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Switch computer",
+                                    tint = scheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = hostMenuExpanded,
+                        onDismissRequest = { hostMenuExpanded = false },
+                    ) {
+                        savedHosts.forEach { host ->
+                            val isSelected = host.deviceId == activeHostId
+                            val hState = hostStates[host.deviceId]
+                            val hDot = when (hState) {
+                                is SyncState.Live -> scheme.tertiary
+                                SyncState.PairAgain -> scheme.error
+                                else -> ufuq.warning
+                            }
+                            val hLabel = host.name?.takeIf { it.isNotBlank() } ?: host.host
+                            val hSub = when (hState) {
+                                is SyncState.Live -> "Live"
+                                SyncState.PairAgain -> "Pair again"
+                                is SyncState.Unreachable, is SyncState.Problem -> "Offline"
+                                else -> "Connecting…"
+                            }
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    StatusDot(color = hDot, pulse = false, size = 8.dp)
+                                },
+                                text = {
+                                    Column {
+                                        Text(hLabel, style = MaterialTheme.typography.bodyMedium)
+                                        Text(hSub, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                                    }
+                                },
+                                trailingIcon = if (isSelected) {
+                                    { Icon(Icons.Rounded.Check, contentDescription = "Active", tint = scheme.primary) }
+                                } else null,
+                                onClick = {
+                                    hostMenuExpanded = false
+                                    onSelectHost(host.deviceId)
+                                },
                             )
                         }
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                            text = { Text("Refresh active") },
+                            onClick = {
+                                hostMenuExpanded = false
+                                onRefreshSync()
+                            },
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.QrCodeScanner, contentDescription = null) },
+                            text = { Text("Pair another computer") },
+                            onClick = {
+                                hostMenuExpanded = false
+                                onOpenPairing()
+                            },
+                        )
                     }
                 }
             }

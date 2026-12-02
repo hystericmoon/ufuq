@@ -13,9 +13,11 @@
             <ComboBox x:Name="MethodBox" Header="Calculation method" HorizontalAlignment="Stretch" SelectionChanged="OnMethodChanged" />
 
             <MenuFlyoutSeparator />
-            <TextBlock Text="Phone pairing (LAN sync)" Style="{ThemeResource SubtitleTextBlockStyle}" />
-            <ToggleSwitch x:Name="SyncSwitch" Header="Share with phone on this network" Toggled="OnSyncToggled" />
-            <Button Content="Pair phone (QR code)..." Click="OnPairPhoneClicked" />
+            <TextBlock Text="Phone &amp; Device Sync" Style="{ThemeResource SubtitleTextBlockStyle}" />
+            <ToggleSwitch x:Name="SyncSwitch" Header="Share on local network" Toggled="OnSyncToggled" />
+            <ToggleSwitch x:Name="AutoClipSwitch" Header="Auto-sync clipboard with linked devices" Toggled="OnAutoClipToggled" />
+            <TextBlock x:Name="LinkedPeersSummaryText" Style="{ThemeResource CaptionTextBlockStyle}" />
+            <Button Content="Pair phone &amp; link computers..." Click="OnPairPhoneClicked" />
 
             <MenuFlyoutSeparator />
             <TextBlock Text="AI usage &amp; agents" Style="{ThemeResource SubtitleTextBlockStyle}" />

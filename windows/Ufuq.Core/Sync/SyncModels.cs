@@ -12,6 +12,8 @@ public static class SyncProtocol
     public const int Version = 1;
     public const string MdnsType = "_ufuq._tcp";
     public static readonly byte[] AssociatedData = Encoding.ASCII.GetBytes("ufuq-sync-v1");
+    public const string AuthHeaderName = "X-Ufuq-Auth";
+    public const string ClientHeaderName = "X-Ufuq-Client";
     public const string AuthPrefix = "ufuq-sync-auth:";
     public const int ClockSkewSeconds = 300;
     public const int MaxClientNameLength = 64;
@@ -315,6 +317,21 @@ public sealed record SyncCommandAck
     [JsonPropertyName("mac")] public SyncMacStatus? Mac { get; init; }
     [JsonPropertyName("message")] public string? Message { get; init; }
     [JsonPropertyName("ok")] public required bool Ok { get; init; }
+    [JsonPropertyName("version")] public int Version { get; init; } = SyncProtocol.Version;
+}
+
+public sealed record SyncPeerRequest
+{
+    [JsonPropertyName("createdAt")] public required DateTimeOffset CreatedAt { get; init; }
+    [JsonPropertyName("payload")] public required PairingPayload Payload { get; init; }
+}
+
+public sealed record SyncPeerAck
+{
+    [JsonPropertyName("accepted")] public required bool Accepted { get; init; }
+    [JsonPropertyName("deviceId")] public required string DeviceId { get; init; }
+    [JsonPropertyName("generatedAt")] public required DateTimeOffset GeneratedAt { get; init; }
+    [JsonPropertyName("name")] public string? Name { get; init; }
     [JsonPropertyName("version")] public int Version { get; init; } = SyncProtocol.Version;
 }
 

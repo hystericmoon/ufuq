@@ -19,6 +19,7 @@ internal sealed class SyncService : IDisposable
 
     public SyncEventLog EventLog { get; } = new();
     public SyncBeamStore BeamStore { get; } = new();
+    public SyncPeerManager Peers { get; } = new();
     public bool IsRunning => _server is not null;
     public int? Port => _server?.Port;
     public event Action? StateChanged;
@@ -67,7 +68,8 @@ internal sealed class SyncService : IDisposable
             _snapshotProvider,
             _onBeamReceived,
             _onCommand,
-            OnClientAuthenticated);
+            OnClientAuthenticated,
+            onPeerReceived: payload => Task.FromResult(Peers.AcceptIncomingPeer(payload, deviceId)));
 
         var server = new SyncServer(router);
         var port = server.Start(_getSettings().SyncPreferredPort);
@@ -80,11 +82,13 @@ internal sealed class SyncService : IDisposable
 
         _mdns = new MdnsAdvertiser($"ufuq-{deviceId}", port);
         _mdns.Start();
+        Peers.StartAll();
         StateChanged?.Invoke();
     }
 
     public void Stop()
     {
+        Peers.StopAll();
         _mdns?.Dispose();
         _mdns = null;
         _server?.Dispose();
@@ -139,8 +143,48 @@ internal sealed class SyncService : IDisposable
             };
             BeamStore.AddItem(item, filePath);
             EventLog.Append($"beam-{id}", "beam", "File beamed from PC", info.Name, "normal", DateTimeOffset.UtcNow);
+            _ = Peers.SendFileToOneWayPeersAsync(filePath, item);
         }
         catch { }
+    }
+
+    public void AddOutgoingClipboard(string text, bool autoSynced = false)
+    {
+        var trimmed = text.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return;
+        var guid = Guid.NewGuid().ToString("N");
+        var id = autoSynced ? $"auto-clip-{guid}" : $"win-clip-{guid}";
+        var preview = trimmed.Length > 80 ? trimmed[..80] : trimmed;
+        var now = DateTimeOffset.UtcNow;
+        var item = new SyncBeamItem
+        {
+            Id = id,
+            Kind = "clipboard",
+            Title = preview,
+            MimeType = "text/plain",
+            Text = text,
+            ByteSize = System.Text.Encoding.UTF8.GetByteCount(text),
+            Source = "windows",
+            CreatedAt = now,
+        };
+        BeamStore.AddItem(item);
+        EventLog.Append($"beam-{id}", "beam", autoSynced ? "Clipboard synced" : "Beamed from PC", preview, "normal", now);
+        var payload = new SyncBeamPayload
+        {
+            Id = id,
+            Kind = "clipboard",
+            Title = preview,
+            MimeType = "text/plain",
+            Text = text,
+            CreatedAt = now,
+        };
+        _ = Peers.SendBeamToAllAsync(payload);
+    }
+
+    public void Dispose()
+    {
+        Stop();
+        Peers.Dispose();
     }
 
     private void OnClientAuthenticated(string? clientName)
@@ -151,6 +195,4 @@ internal sealed class SyncService : IDisposable
         _saveSettings(s with { SyncConnectedPhone = nextName, SyncLastSeenUnixSec = nowSec });
         StateChanged?.Invoke();
     }
-
-    public void Dispose() => Stop();
 }

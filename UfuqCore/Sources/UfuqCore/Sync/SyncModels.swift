@@ -415,3 +415,39 @@ public struct SyncBeamAck: Codable, Equatable, Sendable {
         self.id = id
     }
 }
+
+// MARK: - Peer Linking (Mac <-> Windows)
+
+/// `POST /v1/peer`: shares this computer's pairing payload back over an already-authenticated link.
+public struct SyncPeerRequest: Codable, Equatable, Sendable {
+    public var createdAt: Date
+    public var payload: PairingPayload
+
+    public init(createdAt: Date = Date(), payload: PairingPayload) {
+        self.createdAt = createdAt
+        self.payload = payload
+    }
+}
+
+/// `POST /v1/peer` response.
+public struct SyncPeerAck: Codable, Equatable, Sendable {
+    public var accepted: Bool
+    public var deviceId: String
+    public var generatedAt: Date
+    public var name: String?
+    public var version: Int
+
+    public init(
+        accepted: Bool,
+        deviceId: String,
+        generatedAt: Date,
+        name: String? = nil,
+        version: Int = SyncProtocol.version
+    ) {
+        self.accepted = accepted
+        self.deviceId = deviceId
+        self.generatedAt = generatedAt
+        self.name = name
+        self.version = version
+    }
+}

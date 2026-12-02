@@ -2,6 +2,9 @@ package app.ufuq.android.sync
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.ufuq.core.sync.PairingException
 import app.ufuq.core.sync.PairingPayload
@@ -77,5 +80,39 @@ class PairingStoreTest {
         assertEquals(PairingError.UNSUPPORTED, (PairingOutcome.of(json.replace("\"v\":1", "\"v\":2")) as PairingOutcome.Failed).error)
         assertTrue(PairingOutcome.of("  $json\n") is PairingOutcome.Ok)
         assertFailsWith<PairingException> { PairingPayload.parse("{}") }
+    }
+
+    @Test fun savingMultipleHostsPreservesAllAndSwitchesActive() = runBlocking {
+        val store = PairingStore(dataStore(), FakeKeyWrapper())
+        val mac = PairingPayload.parse(json)
+        val win = mac.copy(deviceId = "win-1111", host = "192.168.1.99", name = "Windows PC")
+        store.save(mac)
+        store.save(win)
+
+        assertEquals(listOf("6f1d2c3a-0b4e-4f5a-9c7d-1a2b3c4d5e6f", "win-1111"), store.all().map { it.deviceId })
+        assertEquals("win-1111", store.current()?.deviceId)
+
+        store.select(mac.deviceId)
+        assertEquals(mac.deviceId, store.current()?.deviceId)
+
+        store.forget(mac.deviceId)
+        assertEquals(listOf("win-1111"), store.all().map { it.deviceId })
+        assertEquals("win-1111", store.current()?.deviceId)
+    }
+
+    @Test fun migratesLegacySingleHostKeysToSavedList() = runBlocking {
+        val ds = dataStore()
+        val wrapper = FakeKeyWrapper()
+        val mac = PairingPayload.parse(json)
+        ds.edit { p ->
+            p[stringPreferencesKey("device_id")] = mac.deviceId
+            p[stringPreferencesKey("host")] = mac.host
+            p[intPreferencesKey("port")] = mac.port
+            p[stringPreferencesKey("name")] = mac.name!!
+            p[stringPreferencesKey("wrapped_key")] = android.util.Base64.encodeToString(wrapper.wrap(mac.keyBytes), android.util.Base64.NO_WRAP)
+        }
+        val store = PairingStore(ds, wrapper)
+        assertEquals(mac, store.current())
+        assertEquals(listOf(mac), store.all())
     }
 }

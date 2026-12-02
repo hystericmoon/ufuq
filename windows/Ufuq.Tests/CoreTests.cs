@@ -8,6 +8,7 @@ using Org.BouncyCastle.Security;
 using Ufuq.Core.Notch;
 using Ufuq.Core.Prayer;
 using Ufuq.Core.Settings;
+using Ufuq.Core.Sync;
 using Ufuq.Core.Update;
 using Ufuq.Core.Usage;
 using Xunit;
@@ -262,5 +263,107 @@ public sealed class NotchAndBentoTests
         var pubB64 = Convert.ToBase64String(pub.GetEncoded());
         Assert.True(Ed25519Verifier.VerifyRawPublicKey(pubB64, payload, sig));
         Assert.False(Ed25519Verifier.VerifyRawPublicKey(pubB64, "tampered"u8.ToArray(), sig));
+    }
+}
+
+public sealed class SyncPeerTests
+{
+    private sealed class MockTransport(Func<byte[], Task<SyncHttpResponse>> handler) : ISyncPeerTransport
+    {
+        public Task<SyncHttpResponse> SendAsync(string host, int port, byte[] requestBytes, int readTimeoutMs, CancellationToken ct = default) =>
+            handler(requestBytes);
+    }
+
+    [Fact]
+    public void PeerStoreRoundTripAndRemoveWork()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"ufuq-peers-{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new SyncPeerStore(tmp);
+            Assert.Empty(store.LoadPeers());
+            var key = SyncProtocol.Base64UrlEncode(Enumerable.Range(0, 32).Select(i => (byte)i).ToArray());
+            var p1 = new PairingPayload { DeviceId = "mac-1", Host = "mac.local", Port = 50001, Key = key, Name = "Mac mini" };
+            var p2 = new PairingPayload { DeviceId = "win-2", Host = "pc2.local", Port = 50002, Key = key, Name = "Studio PC" };
+            store.Upsert(p1);
+            store.Upsert(p2);
+            Assert.Equal(["mac-1", "win-2"], store.LoadPeers().Select(p => p.DeviceId).ToArray());
+            store.Remove("mac-1");
+            Assert.Single(store.LoadPeers());
+            Assert.Equal("win-2", store.LoadPeers()[0].DeviceId);
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+    }
+
+    [Fact]
+    public async Task PeerClientSnapshotAndMutualRegistrationRoundTrip()
+    {
+        var keyBytes = Enumerable.Range(0, 32).Select(i => (byte)i).ToArray();
+        var keyB64 = SyncProtocol.Base64UrlEncode(keyBytes);
+        var now = DateTimeOffset.UtcNow;
+        PairingPayload? registered = null;
+
+        var router = new SyncRouter(
+            keyBytes,
+            new SyncEventLog(),
+            new SyncBeamStore(),
+            () => Task.FromResult(new SyncSnapshot
+            {
+                GeneratedAt = now,
+                Readings =
+                [
+                    new SyncUsageReading
+                    {
+                        AccountId = "claude-mac",
+                        AccountName = "Claude Mac",
+                        CapturedAt = now,
+                        Fraction = 0.55,
+                        IsEstimated = false,
+                        Kind = "session5h",
+                        Provider = "claude",
+                    }
+                ],
+                Agents = [],
+            }),
+            clock: () => now,
+            onPeerReceived: payload =>
+            {
+                registered = payload;
+                return Task.FromResult(new SyncPeerAck
+                {
+                    Accepted = true,
+                    DeviceId = "mac-1",
+                    GeneratedAt = now,
+                    Name = "Mac mini",
+                });
+            });
+
+        var transport = new MockTransport(async wire =>
+        {
+            var sep = wire.AsSpan().IndexOf("\r\n\r\n"u8);
+            Assert.True(sep > 0);
+            var (req, err) = HttpRequestParser.ParseHead(wire.AsSpan(0, sep), out var contentLen);
+            Assert.Equal(0, err);
+            Assert.NotNull(req);
+            var body = contentLen > 0 ? wire[(sep + 4)..(sep + 4 + contentLen)] : [];
+            return await router.HandleAsync(req! with { Body = body });
+        });
+
+        var remote = new PairingPayload { DeviceId = "mac-1", Host = "mac.local", Port = 50001, Key = keyB64, Name = "Mac mini" };
+        var mine = new PairingPayload { DeviceId = "win-1", Host = "192.168.1.99", Port = 50002, Key = keyB64, Name = "Windows PC" };
+        var client = new SyncPeerClient(remote, clientName: "Windows PC", transport: transport, clock: () => now);
+
+        var snap = await client.GetSnapshotAsync();
+        Assert.True(snap.IsAvailable);
+        Assert.Single(snap.Value!.Readings);
+        Assert.Equal("Claude Mac", snap.Value.Readings[0].AccountName);
+
+        var ack = await client.RegisterPeerAsync(mine);
+        Assert.True(ack.IsAvailable);
+        Assert.True(ack.Value!.Accepted);
+        Assert.Equal("win-1", registered?.DeviceId);
     }
 }

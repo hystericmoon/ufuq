@@ -35,6 +35,34 @@
                 <Button x:Name="CopyLinkButton" Content="Copy pairing link" Click="OnCopyLinkClicked" />
                 <Button x:Name="ForgetButton" Content="Forget phone" Click="OnForgetClicked" />
             </StackPanel>
+
+            <MenuFlyoutSeparator Margin="0,6,0,2" />
+
+            <TextBlock Text="Linked Computers" Style="{ThemeResource SubtitleTextBlockStyle}" />
+            <TextBlock Text="Paste a pairing link from Ufuq on Mac or another PC to sync File Beam, clipboard, and tagged alerts in 1 step."
+                       Style="{ThemeResource CaptionTextBlockStyle}"
+                       TextWrapping="Wrap" />
+
+            <StackPanel x:Name="PeersPanel" Spacing="8" />
+
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="PeerLinkBox"
+                         Grid.Column="0"
+                         PlaceholderText="Paste ufuq://pair#... link" />
+                <Button x:Name="LinkPeerButton"
+                        Grid.Column="1"
+                        Content="Link"
+                        Click="OnLinkPeerClicked" />
+            </Grid>
+
+            <TextBlock x:Name="PeerFeedbackText"
+                       Style="{ThemeResource CaptionTextBlockStyle}"
+                       TextWrapping="Wrap"
+                       Visibility="Collapsed" />
         </StackPanel>
     </ScrollViewer>
 </Window>

@@ -307,6 +307,51 @@ final class SyncRouterTests: XCTestCase {
         XCTAssertTrue(ack.ok)
         XCTAssertEqual(ack.mac?.volume, 0.35)
     }
+
+    func testPeerRouteAndHTTPResponseParser() async throws {
+        let sealer = FakeSealer(key: 0x5A)
+        let peerPayload = PairingPayload(
+            host: "192.168.1.42",
+            port: 51234,
+            deviceId: "win-pc-1",
+            keyData: Data(0..<32),
+            name: "Desktop PC"
+        )
+        let recorder = PeerRecorder()
+        let r = SyncRouter(
+            sealer: sealer,
+            log: SyncEventLog(pollInterval: .milliseconds(10)),
+            content: { SyncSnapshotContent() },
+            now: { self.now },
+            onPeerReceived: { payload in
+                recorder.add(payload)
+                return SyncPeerAck(accepted: true, deviceId: "mac-1", generatedAt: self.now, name: "Mac mini")
+            }
+        )
+
+        var req = try request("/v1/peer")
+        req.method = "POST"
+        req.body = try sealer.seal(try SyncCoding.encode(SyncPeerRequest(createdAt: now, payload: peerPayload)))
+        let resp = await r.handle(req)
+        XCTAssertEqual(resp.status, 200)
+        let ack = try SyncCoding.decode(SyncPeerAck.self, from: try sealer.open(resp.body))
+        XCTAssertTrue(ack.accepted)
+        XCTAssertEqual(ack.deviceId, "mac-1")
+        XCTAssertEqual(recorder.items, [peerPayload])
+
+        // Verify wire round-trip of HTTPResponseParser.
+        let wire = resp.serialized()
+        let half = wire.prefix(12)
+        XCTAssertEqual(HTTPResponseParser.parse(Data(half)), .incomplete)
+        XCTAssertEqual(HTTPResponseParser.parse(wire), .response(resp))
+    }
+}
+
+private final class PeerRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [PairingPayload] = []
+    func add(_ item: PairingPayload) { lock.lock(); defer { lock.unlock() }; stored.append(item) }
+    var items: [PairingPayload] { lock.lock(); defer { lock.unlock() }; return stored }
 }
 
 private final class BeamRecorder: @unchecked Sendable {

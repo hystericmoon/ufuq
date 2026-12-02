@@ -65,6 +65,7 @@ public sealed record DesktopSettings
     public long LastUpdateCheckUnixMs { get; init; }
     public bool HasCompletedOnboarding { get; init; }
     public bool SyncEnabled { get; init; }
+    public bool AutoSyncClipboard { get; init; } = true;
     public string? SyncDeviceId { get; init; }
     public int SyncPreferredPort { get; init; }
     public string? SyncConnectedPhone { get; init; }

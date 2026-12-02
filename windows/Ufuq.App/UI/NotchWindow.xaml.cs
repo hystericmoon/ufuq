@@ -59,6 +59,8 @@ internal sealed partial class NotchWindow : Window
 
     private string? _cachedArtKey;
     private BitmapImage? _cachedArtImage;
+    private string? _selectedAiPeerId;
+    private string? _selectedAgentsPeerId;
 
     private CancellationTokenSource? _hoverOpenCts;
     private CancellationTokenSource? _hoverCloseCts;
@@ -575,8 +577,30 @@ internal sealed partial class NotchWindow : Window
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
+        var livePeers = snap.LinkedPeers.Where(p => p.IsLive).ToList();
+        var activePeer = _selectedAiPeerId is not null
+            ? livePeers.FirstOrDefault(p => p.DeviceId == _selectedAiPeerId)
+            : null;
+        if (activePeer is null) _selectedAiPeerId = null;
+
         var header = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-        header.Children.Add(MakeTileTitle("AI USAGE"));
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        titleRow.Children.Add(MakeTileTitle("AI USAGE"));
+        if (livePeers.Count > 0)
+        {
+            titleRow.Children.Add(BuildEnvironmentSwitcher(
+                "This PC",
+                livePeers,
+                _selectedAiPeerId,
+                accentHex,
+                id =>
+                {
+                    _selectedAiPeerId = id;
+                    ApplySnapshot(_latest);
+                }));
+        }
+        header.Children.Add(titleRow);
+
         var refreshBtn = new Button
         {
             Content = new FontIcon { Glyph = "\uE72C", FontSize = 11, Foreground = BrushFromHex(0xA1A1A6) },
@@ -589,12 +613,15 @@ internal sealed partial class NotchWindow : Window
         header.Children.Add(refreshBtn);
         root.Children.Add(header);
 
+        var usageSamples = activePeer is not null ? activePeer.Usage : snap.Usage;
         var rows = new StackPanel { Spacing = 10 };
-        if (snap.Usage.Count == 0)
+        if (usageSamples.Count == 0)
         {
             rows.Children.Add(new TextBlock
             {
-                Text = "No Claude, Codex, or Antigravity logs found yet.",
+                Text = activePeer is not null
+                    ? $"No AI usage reported from {activePeer.DisplayName}."
+                    : "No Claude, Codex, or Antigravity logs found yet.",
                 Foreground = BrushFromHex(0xA1A1A6),
                 FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,
@@ -602,7 +629,7 @@ internal sealed partial class NotchWindow : Window
         }
         else
         {
-            foreach (var sample in snap.Usage)
+            foreach (var sample in usageSamples)
             {
                 rows.Children.Add(BuildAiRow(sample, accentHex));
             }
@@ -655,17 +682,40 @@ internal sealed partial class NotchWindow : Window
         return panel;
     }
 
-    private static UIElement BuildAgentsTile(IslandViewSnapshot snap, uint accentHex)
+    private UIElement BuildAgentsTile(IslandViewSnapshot snap, uint accentHex)
     {
+        var livePeers = snap.LinkedPeers.Where(p => p.IsLive).ToList();
+        var activePeer = _selectedAgentsPeerId is not null
+            ? livePeers.FirstOrDefault(p => p.DeviceId == _selectedAgentsPeerId)
+            : null;
+        if (activePeer is null) _selectedAgentsPeerId = null;
+
         var panel = new StackPanel { Spacing = 5 };
-        panel.Children.Add(MakeTileTitle("AGENTS"));
-        if (snap.Agents.Count == 0)
+        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        header.Children.Add(MakeTileTitle("AGENTS"));
+        if (livePeers.Count > 0)
+        {
+            header.Children.Add(BuildEnvironmentSwitcher(
+                "This PC",
+                livePeers,
+                _selectedAgentsPeerId,
+                accentHex,
+                id =>
+                {
+                    _selectedAgentsPeerId = id;
+                    ApplySnapshot(_latest);
+                }));
+        }
+        panel.Children.Add(header);
+
+        var agents = activePeer is not null ? activePeer.Agents : snap.Agents;
+        if (agents.Count == 0)
         {
             panel.Children.Add(new TextBlock { Text = "No active sessions", Foreground = BrushFromHex(0x8E8E93), FontSize = 11 });
             return panel;
         }
         var now = DateTimeOffset.Now;
-        foreach (var a in snap.Agents.Take(3))
+        foreach (var a in agents.Take(3))
         {
             var dot = a.State switch
             {
@@ -685,6 +735,41 @@ internal sealed partial class NotchWindow : Window
             panel.Children.Add(row);
         }
         return panel;
+    }
+
+    private static UIElement BuildEnvironmentSwitcher(
+        string localTitle,
+        IReadOnlyList<LinkedPeerView> peers,
+        string? selectedPeerId,
+        uint accentHex,
+        Action<string?> onSelect)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        void AddPill(string title, string? peerId)
+        {
+            var selected = string.Equals(selectedPeerId, peerId, StringComparison.Ordinal);
+            var btn = new Button
+            {
+                Content = new TextBlock
+                {
+                    Text = title,
+                    FontSize = 10,
+                    Foreground = BrushFromHex(selected ? 0xFFFFFFu : 0xA1A1A6u),
+                    FontWeight = selected ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                },
+                Padding = new Thickness(7, 2, 7, 2),
+                CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(0),
+                Background = selected
+                    ? new SolidColorBrush(Color.FromArgb(72, (byte)(accentHex >> 16), (byte)(accentHex >> 8), (byte)accentHex))
+                    : new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)),
+            };
+            btn.Click += (_, _) => onSelect(peerId);
+            row.Children.Add(btn);
+        }
+        AddPill(localTitle, null);
+        foreach (var peer in peers) AddPill(peer.DisplayName, peer.DeviceId);
+        return row;
     }
 
     private static UIElement BuildActionsTile(IslandViewSnapshot snap, uint accentHex)
@@ -1096,7 +1181,7 @@ internal sealed partial class NotchWindow : Window
             mOpen.Click += (_, _) => _controller.OpenTrayItem(item.Id);
             var mRev = new MenuFlyoutItem { Text = "Reveal in Explorer" };
             mRev.Click += (_, _) => _controller.RevealTrayItem(item.Id);
-            var mBeam = new MenuFlyoutItem { Text = "Beam to phone" };
+            var mBeam = new MenuFlyoutItem { Text = "Beam to devices" };
             mBeam.Click += (_, _) => _controller.BeamTrayItemToPhone(item.Id);
             var mPng = new MenuFlyoutItem { Text = "Convert to PNG" };
             mPng.Click += (_, _) => _ = _controller.ConvertTrayImageAsync(item.Id, toPng: true);

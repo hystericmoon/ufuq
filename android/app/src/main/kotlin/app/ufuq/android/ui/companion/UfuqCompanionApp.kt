@@ -158,6 +158,8 @@ fun UfuqCompanionApp(
     val settings by graph.settings.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
     val rawSyncState by graph.sync.state.collectAsStateWithLifecycle()
     val pairing by graph.pairings.pairing.collectAsStateWithLifecycle(initialValue = null)
+    val savedHosts by graph.pairings.pairings.collectAsStateWithLifecycle(initialValue = emptyList())
+    val hostStates by graph.sync.hostStates.collectAsStateWithLifecycle()
     val syncUiState = remember(rawSyncState, pairing) { rawSyncState.toCompanionUi(pairing) }
 
     val rawMedia by graph.media.state.collectAsStateWithLifecycle()
@@ -771,6 +773,10 @@ fun UfuqCompanionApp(
                             onToggleDnd = toggleDnd,
                             onToggleFocus = toggleFocusTimerAction,
                             onOpenSettings = { selectedTab = CompanionTab.SETTINGS },
+                            savedHosts = savedHosts,
+                            activeHostId = pairing?.deviceId,
+                            hostStates = hostStates,
+                            onSelectHost = { id -> scope.launch { graph.pairings.select(id) } },
                         )
                     },
                     bottomBar = {
@@ -1021,6 +1027,10 @@ fun UfuqCompanionApp(
                                     onToggleBackgroundSync = { enabled ->
                                         scope.launch { graph.settings.update { it.copy(backgroundSyncEnabled = enabled) } }
                                     },
+                                    savedHosts = savedHosts,
+                                    hostStates = hostStates,
+                                    onSelectHost = { id -> scope.launch { graph.pairings.select(id) } },
+                                    onForgetHost = { id -> scope.launch { graph.pairings.forget(id) } },
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .verticalScroll(rememberScrollState())
