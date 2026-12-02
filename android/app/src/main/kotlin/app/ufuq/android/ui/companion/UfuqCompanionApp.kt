@@ -14,6 +14,8 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -42,6 +45,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AllInbox
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -52,6 +56,7 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
@@ -81,10 +86,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -110,6 +119,7 @@ import app.ufuq.android.ui.OtherAppsPage
 import app.ufuq.android.ui.OverlayExplainScreen
 import app.ufuq.android.ui.SettingsActions
 import app.ufuq.android.ui.SilencePage
+import app.ufuq.android.ui.components.LiveIslandStageHero
 import app.ufuq.android.ui.components.UfuqGlassTabBar
 import app.ufuq.android.ui.components.HostStatusTopBar
 import app.ufuq.android.ui.theme.UfuqCompanionTheme
@@ -1099,81 +1109,174 @@ private fun WelcomeOnboardingScreen(
     onContinue: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    Scaffold(containerColor = scheme.surface) { padding ->
+    Scaffold(
+        containerColor = scheme.surface,
+        contentWindowInsets = WindowInsets.safeDrawing,
+    ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            scheme.primaryContainer.copy(alpha = 0.28f),
+                            scheme.surface,
+                            scheme.surface,
+                        ),
+                    ),
+                )
+                .padding(padding),
         ) {
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = "Welcome to Ufuq",
-                style = MaterialTheme.typography.headlineLarge,
-                color = scheme.onSurface,
-            )
-            Text(
-                text = "Your Mac, Windows & Android companion for AI usage, coding agent alerts, instant file beam, media controls, and a Dynamic Island overlay.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = scheme.onSurfaceVariant,
-            )
-
-            Card(
-                colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
-                shape = RoundedCornerShape(20.dp),
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .toggleable(
-                            value = prayerEnabled,
-                            role = Role.Switch,
-                            onValueChange = onTogglePrayer,
-                        )
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.NightsStay,
-                        contentDescription = null,
-                        tint = scheme.primary,
+                LiveIslandStageHero()
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Your desk, right on your notch.",
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                        modifier = Modifier.semantics { heading() },
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Show Prayer Times (Optional)",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = scheme.onSurface,
-                        )
-                        Text(
-                            text = "Off by default. Turn on to show a prayer countdown on Home and connect with Adhan.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onSurfaceVariant,
-                        )
+                    Text(
+                        text = "Encrypted local Wi-Fi bridge for Mac & Windows—quotas, coding agents, File Beam & media.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        color = scheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(scheme.primaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Devices,
+                                    contentDescription = null,
+                                    tint = scheme.onPrimaryContainer,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Mac & Windows Multi-Host",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = scheme.onSurface,
+                                )
+                                Text(
+                                    text = "Switch computers in 1 tap · AES-256-GCM",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
-                    Switch(checked = prayerEnabled, onCheckedChange = null)
+
+                    Surface(
+                        color = scheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (prayerEnabled) scheme.primary.copy(alpha = 0.65f) else scheme.outlineVariant.copy(alpha = 0.55f),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .toggleable(
+                                    value = prayerEnabled,
+                                    role = Role.Switch,
+                                    onValueChange = onTogglePrayer,
+                                )
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(scheme.tertiaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NightsStay,
+                                    contentDescription = null,
+                                    tint = scheme.onTertiaryContainer,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Show Prayer Times",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = scheme.onSurface,
+                                )
+                                Text(
+                                    text = "Optional · Horizon countdown on Home",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(checked = prayerEnabled, onCheckedChange = null)
+                        }
+                    }
                 }
             }
 
-            Spacer(Modifier.weight(1f))
-
-            OutlinedButton(
-                onClick = onPairMac,
-                modifier = Modifier.fillMaxWidth(),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.size(8.dp))
-                Text("Pair with Desktop")
-            }
+                Button(
+                    onClick = onPairMac,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .testTag("welcome_pair_button"),
+                ) {
+                    Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("Pair with Desktop", style = MaterialTheme.typography.labelLarge)
+                }
 
-            Button(
-                onClick = onContinue,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Get Started")
+                FilledTonalButton(
+                    onClick = onContinue,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("welcome_continue_button"),
+                ) {
+                    Text("Get Started", style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
     }

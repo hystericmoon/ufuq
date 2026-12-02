@@ -2,22 +2,29 @@ package app.ufuq.android.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import app.ufuq.android.ui.components.OnboardingExplainScaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,33 +103,45 @@ fun OtherAppsSection(
 @Composable
 fun OtherAppsExplainScreen(accessGranted: Boolean, onContinue: () -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    Column(
-        modifier
-            .fillMaxSize()
-            .background(scheme.surface)
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+    OnboardingExplainScaffold(
+        title = stringResource(R.string.other_title),
+        lead = stringResource(R.string.other_read),
+        bullets = listOf(
+            stringResource(R.string.other_beta),
+            stringResource(R.string.other_not_read),
+            stringResource(R.string.other_stored),
+            stringResource(R.string.other_choose),
+        ),
+        primaryLabel = stringResource(if (accessGranted) R.string.other_turn_on else R.string.other_continue),
+        secondaryLabel = stringResource(R.string.overlay_cancel),
+        onPrimary = onContinue,
+        onSecondary = onCancel,
+        modifier = modifier,
     ) {
-        Text(
-            stringResource(R.string.other_title),
-            color = scheme.onSurface,
-            fontSize = 26.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.semantics { heading() },
-        )
-        Text(stringResource(R.string.other_beta), color = scheme.tertiary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Text(stringResource(R.string.other_read), color = scheme.onSurface, fontSize = 17.sp)
-        Text(stringResource(R.string.other_not_read), color = scheme.onSurfaceVariant, fontSize = 16.sp)
-        Text(stringResource(R.string.other_stored), color = scheme.onSurfaceVariant, fontSize = 16.sp)
-        Text(stringResource(R.string.other_choose), color = scheme.onSurfaceVariant, fontSize = 16.sp)
-        Button(
-            onClick = onContinue,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        ) { Text(stringResource(if (accessGranted) R.string.other_turn_on else R.string.other_continue)) }
-        TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text(stringResource(R.string.overlay_cancel))
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = scheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(scheme.tertiaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = scheme.onTertiaryContainer)
+                }
+                Column {
+                    Text("Live Progress Pills", style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
+                    Text("Deliveries, rides, timers · You pick the apps", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                }
+            }
         }
     }
 }

@@ -2,57 +2,71 @@ package app.ufuq.android.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.ufuq.android.R
+import app.ufuq.android.ui.components.OnboardingExplainScaffold
 
 /** Explains notification access (media sessions only) before sending the user to Android's screen for it. */
 @Composable
 fun ListenerExplainScreen(onContinue: () -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    Column(
-        modifier
-            .fillMaxSize()
-            .background(scheme.surface)
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+    OnboardingExplainScaffold(
+        title = stringResource(R.string.listener_title),
+        lead = stringResource(R.string.listener_what),
+        bullets = listOf(
+            stringResource(R.string.listener_reads),
+            stringResource(R.string.listener_privacy),
+        ),
+        primaryLabel = stringResource(R.string.listener_continue),
+        secondaryLabel = stringResource(R.string.listener_cancel),
+        onPrimary = onContinue,
+        onSecondary = onCancel,
+        modifier = modifier,
     ) {
-        Text(
-            stringResource(R.string.listener_title),
-            color = scheme.onSurface,
-            fontSize = 26.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.semantics { heading() },
-        )
-        Text(stringResource(R.string.listener_what), color = scheme.onSurface, fontSize = 17.sp)
-        Text(stringResource(R.string.listener_reads), color = scheme.onSurfaceVariant, fontSize = 16.sp)
-        Text(stringResource(R.string.listener_privacy), color = scheme.onSurfaceVariant, fontSize = 16.sp)
-        Button(
-            onClick = onContinue,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        ) { Text(stringResource(R.string.listener_continue)) }
-        TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text(stringResource(R.string.listener_cancel))
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = scheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(scheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = scheme.onPrimaryContainer)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Now Playing & Lyrics", style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
+                    Text("Track title & playback controls only", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                }
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = scheme.primary)
+            }
         }
     }
 }
