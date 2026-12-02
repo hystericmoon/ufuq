@@ -285,17 +285,19 @@ internal sealed class SyncPeerManager : IDisposable
     public static IReadOnlyList<AgentSession> MapAgentSessions(SyncSnapshot? snap)
     {
         if (snap is null || snap.Agents.Count == 0) return [];
-        return snap.Agents.Select(a => new AgentSession(
-            Id: a.Id,
-            Title: a.Title,
-            Cwd: a.ProjectName ?? string.Empty,
-            State: a.State switch
+        return snap.Agents.Select(a => new AgentSession
+        {
+            Id = a.Id,
+            Title = a.Title,
+            Cwd = a.ProjectName ?? string.Empty,
+            State = a.State switch
             {
                 "waiting" => AgentSessionState.Waiting,
                 "done" => AgentSessionState.Done,
                 _ => AgentSessionState.Running,
             },
-            UpdatedAt: a.UpdatedAt)).ToList();
+            UpdatedAt = a.UpdatedAt,
+        }).ToList();
     }
 
     private void UpsertPeer(PairingPayload payload, SyncSnapshot? initialSnapshot)

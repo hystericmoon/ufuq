@@ -144,14 +144,10 @@ internal sealed class IslandController : IDisposable
             () => Settings,
             UpdateSettings,
             BuildSyncSnapshotAsync,
-            payload =>
-            {
-                Sync.Peers.MarkInboundBeamSeen(payload.Id);
-                return HandleIncomingBeamAsync(payload, "Linked Device");
-            },
+            payload => HandleIncomingBeamAsync(payload, "Linked Device", fromPeerLoop: false),
             HandleRemoteCommandAsync);
 
-        Sync.Peers.PeerBeamReceived += (payload, peerName) => HandleIncomingBeamAsync(payload, peerName);
+        Sync.Peers.PeerBeamReceived += (payload, peerName) => HandleIncomingBeamAsync(payload, peerName, fromPeerLoop: true);
         Sync.Peers.PeerPeek += peek =>
         {
             lock (_lock)
@@ -884,8 +880,12 @@ internal sealed class IslandController : IDisposable
         };
     }
 
-    private Task HandleIncomingBeamAsync(SyncBeamPayload payload, string sourceLabel = "Linked Device")
+    private Task HandleIncomingBeamAsync(SyncBeamPayload payload, string sourceLabel = "Linked Device", bool fromPeerLoop = false)
     {
+        if (!fromPeerLoop)
+        {
+            Sync.Peers.MarkInboundBeamSeen(payload.Id);
+        }
         var now = DateTimeOffset.Now;
         if (payload.Kind == "file" && !string.IsNullOrWhiteSpace(payload.FileBase64))
         {

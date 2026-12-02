@@ -36,7 +36,7 @@
                 <Button x:Name="ForgetButton" Content="Forget phone" Click="OnForgetClicked" />
             </StackPanel>
 
-            <MenuFlyoutSeparator Margin="0,6,0,2" />
+            <Border Height="1" Background="#22FFFFFF" Margin="0,6,0,2" />
 
             <TextBlock Text="Linked Computers" Style="{ThemeResource SubtitleTextBlockStyle}" />
             <TextBlock Text="Paste a pairing link from Ufuq on Mac or another PC to sync File Beam, clipboard, and tagged alerts in 1 step."

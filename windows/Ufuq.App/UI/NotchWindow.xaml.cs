@@ -596,7 +596,7 @@ internal sealed partial class NotchWindow : Window
                 id =>
                 {
                     _selectedAiPeerId = id;
-                    ApplySnapshot(_latest);
+                    ApplySnapshot(_latest, immediate: true);
                 }));
         }
         header.Children.Add(titleRow);
@@ -703,7 +703,7 @@ internal sealed partial class NotchWindow : Window
                 id =>
                 {
                     _selectedAgentsPeerId = id;
-                    ApplySnapshot(_latest);
+                    ApplySnapshot(_latest, immediate: true);
                 }));
         }
         panel.Children.Add(header);
