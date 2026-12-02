@@ -56,12 +56,24 @@ data class LiveUpdateContent(val progress: PrayerProgress, val zone: ZoneId, val
 object LiveUpdate {
     const val CHANNEL = "next_prayer"
     const val NOTIFICATION_ID = 1
+    const val ISLAND_CHANNEL = "island_active"
+    const val ISLAND_NOTIFICATION_ID = 2
 
     fun ensureChannel(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, context.getString(R.string.channel_live_update), NotificationManager.IMPORTANCE_LOW).apply {
                 description = context.getString(R.string.channel_live_update_description)
+                setShowBadge(false)
+            },
+        )
+    }
+
+    fun ensureIslandChannel(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(ISLAND_CHANNEL, context.getString(R.string.channel_island_active), NotificationManager.IMPORTANCE_MIN).apply {
+                description = context.getString(R.string.channel_island_active_description)
                 setShowBadge(false)
             },
         )
@@ -118,16 +130,18 @@ object LiveUpdate {
         return builder.build()
     }
 
-    /** Shown by the island service when there is no prayer to show (no location yet). */
-    fun fallback(context: Context): Notification =
-        NotificationCompat.Builder(context, CHANNEL)
+    /** Minimal quiet foreground notification required by Android while the Island overlay runs. */
+    fun fallback(context: Context, subtitle: String? = null): Notification =
+        NotificationCompat.Builder(context, ISLAND_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(ContextCompat.getColor(context, R.color.notification_accent))
             .setContentTitle(context.getString(R.string.island_notification_title))
-            .setContentText(context.getString(R.string.island_notification_text))
+            .setContentText(subtitle ?: context.getString(R.string.island_notification_text))
             .setContentIntent(openIntent(context))
+            .setShowWhen(false)
             .setOngoing(true)
             .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
 }

@@ -72,7 +72,7 @@ final class ClipboardMonitor: ObservableObject {
         items = history.items
     }
 
-    func acceptRemoteClipboard(_ text: String) {
+    func acceptRemoteClipboard(_ text: String, sourceLabel: String = "Phone") {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         lastRemoteClipboardText = text
@@ -81,7 +81,7 @@ final class ClipboardMonitor: ObservableObject {
         pb.setString(text, forType: .string)
         lastWrittenChangeCount = pb.changeCount
         lastChangeCount = pb.changeCount
-        if history.record(text: text, sourceApp: "Phone", at: Date()) {
+        if history.record(text: text, sourceApp: sourceLabel, at: Date()) {
             items = history.items
         }
     }

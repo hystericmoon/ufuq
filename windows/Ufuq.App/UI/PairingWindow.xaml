@@ -1,0 +1,68 @@
+<Window
+    x:Class="Ufuq.App.UI.PairingWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Pair Phone — Ufuq">
+
+    <ScrollViewer Padding="24,20">
+        <StackPanel Spacing="14" MaxWidth="420">
+            <TextBlock Text="Pair Phone on LAN" Style="{ThemeResource TitleTextBlockStyle}" />
+            <TextBlock Text="Scan this QR code in Ufuq for Android to view live AI usage, prayer times, media controls, and beam files over your local network."
+                       Style="{ThemeResource CaptionTextBlockStyle}"
+                       TextWrapping="Wrap" />
+
+            <ToggleSwitch x:Name="ShareToggle"
+                          Header="Share with phone on this network"
+                          Toggled="OnShareToggled" />
+
+            <Border x:Name="QrCard"
+                    Background="#FFFFFFFF"
+                    CornerRadius="16"
+                    Padding="16"
+                    HorizontalAlignment="Center">
+                <Image x:Name="QrImage" Width="220" Height="220" Stretch="Uniform" />
+            </Border>
+
+            <TextBlock x:Name="StatusText"
+                       HorizontalAlignment="Center"
+                       TextAlignment="Center"
+                       Style="{ThemeResource BodyStrongTextBlockStyle}" />
+            <TextBlock x:Name="EndpointText"
+                       HorizontalAlignment="Center"
+                       Style="{ThemeResource CaptionTextBlockStyle}" />
+
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                <Button x:Name="CopyLinkButton" Content="Copy pairing link" Click="OnCopyLinkClicked" />
+                <Button x:Name="ForgetButton" Content="Forget phone" Click="OnForgetClicked" />
+            </StackPanel>
+
+            <Border Height="1" Background="#22FFFFFF" Margin="0,6,0,2" />
+
+            <TextBlock Text="Linked Computers" Style="{ThemeResource SubtitleTextBlockStyle}" />
+            <TextBlock Text="Paste a pairing link from Ufuq on Mac or another PC to sync File Beam, clipboard, and tagged alerts in 1 step."
+                       Style="{ThemeResource CaptionTextBlockStyle}"
+                       TextWrapping="Wrap" />
+
+            <StackPanel x:Name="PeersPanel" Spacing="8" />
+
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="PeerLinkBox"
+                         Grid.Column="0"
+                         PlaceholderText="Paste ufuq://pair#... link" />
+                <Button x:Name="LinkPeerButton"
+                        Grid.Column="1"
+                        Content="Link"
+                        Click="OnLinkPeerClicked" />
+            </Grid>
+
+            <TextBlock x:Name="PeerFeedbackText"
+                       Style="{ThemeResource CaptionTextBlockStyle}"
+                       TextWrapping="Wrap"
+                       Visibility="Collapsed" />
+        </StackPanel>
+    </ScrollViewer>
+</Window>

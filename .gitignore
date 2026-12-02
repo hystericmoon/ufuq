@@ -31,3 +31,12 @@ App/Info.plist
 
 # mediaremote-adapter, built by CI
 App/Resources/MediaRemoteAdapter/
+
+# Windows (.NET / WinUI 3 / WiX)
+windows/**/bin/
+windows/**/obj/
+windows/publish/
+windows/installer/obj/
+*.msi
+*.sig
+dist/

@@ -169,7 +169,7 @@ fun HubScreen(
                     )
                     QuickToggleCard(
                         icon = Icons.Rounded.DoNotDisturbOn,
-                        title = if (isMacRemote) "Silence Mac" else "Silence",
+                        title = if (isMacRemote) "Silence Desktop" else "Silence",
                         status = when {
                             !effectiveDndReady -> if (isMacRemote) "Set Shortcut" else "Grant DND"
                             effectiveDndActive -> "DND On"
@@ -1125,7 +1125,7 @@ private fun CompactShelfRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = "Staged for Mac · ${formatRelativeTime(item.createdAtMillis)}",
+                text = "Staged for Desktop · ${formatRelativeTime(item.createdAtMillis)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = scheme.onSurfaceVariant,
             )

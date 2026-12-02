@@ -126,7 +126,7 @@ fun FloatingNowPlayingBar(
                 )
                 Text(
                     text = if (media.isRemoteMac) {
-                        listOf(media.artist, "Mac").filter { it.isNotBlank() }.joinToString(" · ")
+                        listOf(media.artist, "Desktop").filter { it.isNotBlank() }.joinToString(" · ")
                     } else {
                         media.artist
                     },

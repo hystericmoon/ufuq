@@ -76,7 +76,7 @@ sealed interface CompanionSyncUiState {
 }
 
 fun SyncState.toCompanionUi(pairing: PairingPayload?): CompanionSyncUiState {
-    val hostName = pairing?.name?.takeIf { it.isNotBlank() } ?: pairing?.host ?: "Mac"
+    val hostName = pairing?.name?.takeIf { it.isNotBlank() } ?: pairing?.host ?: "Desktop"
     return when (this) {
         SyncState.Unpaired -> CompanionSyncUiState.Unpaired
         is SyncState.Connecting -> CompanionSyncUiState.Connecting(hostName, data?.snapshot)
@@ -264,7 +264,7 @@ fun SyncNowPlaying.toCompanionMedia(
         hasMediaAccess = hasMediaAccess,
         isActive = true,
         isRemoteMac = true,
-        sourceLabel = appName?.takeIf { it.isNotBlank() }?.let { "Mac · $it" } ?: "Mac",
+        sourceLabel = appName?.takeIf { it.isNotBlank() }?.let { "Desktop · $it" } ?: "Desktop",
         title = title,
         artist = artist.orEmpty(),
         album = album.orEmpty(),

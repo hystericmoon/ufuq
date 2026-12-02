@@ -1,0 +1,63 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <RootNamespace>Ufuq.App</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>Ufuq</AssemblyName>
+    <ApplicationIcon>Assets\Ufuq.ico</ApplicationIcon>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <UfuqVersion>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\..\VERSION').Trim())</UfuqVersion>
+    <UfuqUpdatePublicKey Condition="'$(UFUQ_UPDATE_PUBLIC_KEY)' != ''">$(UFUQ_UPDATE_PUBLIC_KEY)</UfuqUpdatePublicKey>
+  </PropertyGroup>
+
+  <Target Name="GenerateBuildInfo" BeforeTargets="MarkupCompilePass1;BeforeCompile">
+    <PropertyGroup>
+      <_BuildInfoPath>$(IntermediateOutputPath)BuildInfo.g.cs</_BuildInfoPath>
+    </PropertyGroup>
+    <ItemGroup>
+      <_BuildInfoLine Include="namespace Ufuq.App%3B" />
+      <_BuildInfoLine Include="internal static class BuildInfo" />
+      <_BuildInfoLine Include="{" />
+      <_BuildInfoLine Include="    public const string Version = &quot;$(UfuqVersion)&quot;%3B" />
+      <_BuildInfoLine Include="    public const string UpdatePublicKey = &quot;$(UfuqUpdatePublicKey)&quot;%3B" />
+      <_BuildInfoLine Include="}" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_BuildInfoPath)" Lines="@(_BuildInfoLine)" Overwrite="true" />
+    <ItemGroup>
+      <Compile Include="$(_BuildInfoPath)" />
+    </ItemGroup>
+  </Target>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.241114003" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.1742" />
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+    <PackageReference Include="WinUIEx" Version="2.5.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\Ufuq.ico" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ufuq.Core\Ufuq.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Manifest Include="$(ApplicationManifest)" />
+  </ItemGroup>
+</Project>

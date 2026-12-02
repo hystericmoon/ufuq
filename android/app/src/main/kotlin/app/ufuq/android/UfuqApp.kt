@@ -2,9 +2,11 @@ package app.ufuq.android
 
 import android.app.Application
 import app.ufuq.android.island.IslandService
+import app.ufuq.android.sync.BackgroundSyncService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -15,13 +17,16 @@ class UfuqApp : Application() {
     override fun onCreate() {
         super.onCreate()
         graph.bindOtherApps(scope)
-        // Every settings change reaches the prayer module, the Live Update chip and the island.
+        // Keep prayer module, optional Live Update, Island overlay, and opt-in background sync in step.
         scope.launch {
-            graph.settings.settings.distinctUntilChanged().collect { s ->
-                graph.apply(s)
-                graph.liveUpdate.refresh(s)
-                IslandService.sync(this@UfuqApp, s.overlayEnabled)
-            }
+            combine(graph.settings.settings, graph.pairings.pairing) { s, pairing -> s to (pairing != null) }
+                .distinctUntilChanged()
+                .collect { (s, isPaired) ->
+                    graph.apply(s)
+                    graph.liveUpdate.refresh(s)
+                    IslandService.sync(this@UfuqApp, s.overlayEnabled)
+                    BackgroundSyncService.sync(this@UfuqApp, s.backgroundSyncEnabled && !s.overlayEnabled && isPaired)
+                }
         }
     }
 }

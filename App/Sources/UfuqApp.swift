@@ -137,7 +137,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
         let controller = NotchController(registry: registry)
         SyncService.shared.onBeamReceived = { [weak controller] payload in
-            Self.handleIncomingBeam(payload, controller: controller)
+            SyncPeerManager.shared.markInboundBeamSeen(id: payload.id)
+            Self.handleIncomingBeam(payload, sourceLabel: "Linked Device", controller: controller)
+        }
+        SyncPeerManager.shared.onPeerBeamReceived = { [weak controller] payload, peerName in
+            Self.handleIncomingBeam(payload, sourceLabel: peerName, controller: controller)
+        }
+        SyncPeerManager.shared.onPeerPeek = { [weak controller] event in
+            controller?.showLocalPeek(event)
         }
         controller.start()
         self.controller = controller
@@ -339,7 +346,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     @MainActor
-    private static func handleIncomingBeam(_ payload: SyncBeamPayload, controller: NotchController?) {
+    private static func handleIncomingBeam(
+        _ payload: SyncBeamPayload,
+        sourceLabel: String = "Linked Device",
+        controller: NotchController?
+    ) {
         switch payload.kind {
         case .file:
             guard let b64 = payload.fileBase64,
@@ -358,7 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 controller?.showLocalPeek(PeekEvent(
                     id: "beam-in-\(payload.id)",
                     moduleID: "beam",
-                    title: "Beamed from Phone",
+                    title: "Beamed from \(sourceLabel)",
                     message: destURL.lastPathComponent,
                     priority: .normal
                 ))
@@ -368,7 +379,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         case .clipboard, .link, .note:
             let content = payload.text ?? payload.title
             if payload.kind == .clipboard {
-                ClipboardMonitor.shared.acceptRemoteClipboard(content)
+                ClipboardMonitor.shared.acceptRemoteClipboard(content, sourceLabel: sourceLabel)
             } else {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(content, forType: .string)
@@ -378,7 +389,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             controller?.showLocalPeek(PeekEvent(
                 id: "beam-in-\(payload.id)",
                 moduleID: "beam",
-                title: "Beamed from Phone",
+                title: "Beamed from \(sourceLabel)",
                 message: preview,
                 priority: .normal
             ))

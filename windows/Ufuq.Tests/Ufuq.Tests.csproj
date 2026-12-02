@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Ufuq.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ufuq.Core\Ufuq.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\android\core\src\test\resources\kemenag_reference.tsv" Link="Fixtures\kemenag_reference.tsv" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\android\core\src\test\resources\kemenag_official.tsv" Link="Fixtures\kemenag_official.tsv" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

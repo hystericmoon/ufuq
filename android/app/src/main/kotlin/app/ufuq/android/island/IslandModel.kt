@@ -250,23 +250,50 @@ object PillMapper {
         layout: WingLayout,
         now: Instant,
         thresholds: UsageThresholds = UsageThresholds.DEFAULT,
+        defaultLeft: String? = null,
+        fallback: PillModel? = null,
     ): PillModel? {
         val left = layout.left
         val right = layout.right ?: layout.rotating
-        if (left == null && right == null) return null
+        if (left == null && right == null) return fallback
         val countdown = left?.deadline?.takeIf { !left.isAlert }
             ?.let { app.ufuq.android.prayer.Countdown.format(Duration.between(now, it)) }
+        val leftText = countdown ?: left?.text ?: defaultLeft.orEmpty()
         val rightText = right?.text.orEmpty()
         val level = right?.takeIf { it.source == ActivitySource.AI_USAGE }?.usageFraction?.let(thresholds::level) ?: UsageLevel.NORMAL
-        val description = listOfNotNull(left?.accessibilityLabel, right?.accessibilityLabel).joinToString(". ")
+        val description = listOfNotNull(left?.accessibilityLabel ?: defaultLeft, right?.accessibilityLabel).joinToString(". ")
         return PillModel(
-            left = countdown ?: left?.text.orEmpty(),
+            left = leftText,
             right = rightText,
             rightLevel = level,
             isAlert = left?.isAlert == true || right?.isAlert == true,
             description = description,
         )
     }
+
+    /** Companion pill shown when Prayer is off and no media/AI activity is active yet. */
+    fun companionFallback(
+        isPaired: Boolean,
+        isLive: Boolean,
+        waitingAgents: Int = 0,
+        appName: String = "Ufuq",
+    ): PillModel {
+        val (right, level, isAlert, summary) = when {
+            !isPaired -> Quad("Pair", UsageLevel.NORMAL, false, "Ufuq Island. Tap to pair with your desktop.")
+            waitingAgents > 0 -> Quad("$waitingAgents wait", UsageLevel.WARNING, true, "Ufuq Island. $waitingAgents coding agent waiting.")
+            isLive -> Quad("Live", UsageLevel.NORMAL, false, "Ufuq Island. Connected to desktop.")
+            else -> Quad("Idle", UsageLevel.NORMAL, false, "Ufuq Island. Tap to expand.")
+        }
+        return PillModel(
+            left = appName,
+            right = right,
+            rightLevel = level,
+            isAlert = isAlert,
+            description = summary,
+        )
+    }
+
+    private data class Quad(val right: String, val level: UsageLevel, val isAlert: Boolean, val summary: String)
 }
 
 /** How wide the collapsed pill's camera gap is, from the cutout (null on a phone without one). */

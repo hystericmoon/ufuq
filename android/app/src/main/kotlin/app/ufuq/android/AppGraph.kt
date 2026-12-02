@@ -26,6 +26,7 @@ import app.ufuq.android.travel.TravelController
 import android.net.ConnectivityManager
 import app.ufuq.android.island.AndroidIslandStrings
 import app.ufuq.android.sync.AndroidSyncStrings
+import app.ufuq.android.sync.CompanionAlerts
 import app.ufuq.android.sync.NsdMacLocator
 import app.ufuq.android.sync.PairingStore
 import app.ufuq.android.sync.SyncAgentModule
@@ -119,12 +120,28 @@ class AppGraph(val context: Context) {
                 runCatching { companionRepository.recordSyncEvent(event) }
             }
         }
+        scope.launch {
+            sync.peeks.collect { event ->
+                runCatching {
+                    CompanionAlerts.postIfEnabled(context, event, currentSettings())
+                }
+            }
+        }
         scope.launch(Dispatchers.IO) {
-            sync.beamItems.collect { item ->
+            sync.taggedFreshBeamItems.collect { beam ->
+                runCatching {
+                    CompanionAlerts.postBeamReceived(context, beam.item.title, beam.item.kind, beam.item.id, beam.hostName)
+                }
+            }
+        }
+        scope.launch(Dispatchers.IO) {
+            sync.taggedBeamItems.collect { beam ->
+                val item = beam.item
+                val sourceLabel = beam.hostName
                 runCatching {
                     when (item.kind) {
                         "file" -> {
-                            val bytes = (sync.fetchBeamFile(item.id) as? UsageResult.Available)?.value ?: return@runCatching
+                            val bytes = (sync.fetchBeamFile(item.id, targetDeviceId = beam.deviceId) as? UsageResult.Available)?.value ?: return@runCatching
                             val dir = File(context.cacheDir, "beam").apply { mkdirs() }
                             val safeName = item.title.replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "beamed-file" }
                             val file = File(dir, "${item.id}-$safeName")
@@ -135,7 +152,7 @@ class AppGraph(val context: Context) {
                                 mimeType = item.mimeType ?: "application/octet-stream",
                                 uriString = uri.toString(),
                                 byteSize = item.byteSize,
-                                sourceLabel = "Mac",
+                                sourceLabel = sourceLabel,
                             )
                         }
                         "link" -> {
@@ -145,17 +162,17 @@ class AppGraph(val context: Context) {
                                 mimeType = "text/uri-list",
                                 textContent = url,
                                 byteSize = url.length.toLong(),
-                                sourceLabel = "Mac",
+                                sourceLabel = sourceLabel,
                             )
-                            companionRepository.addClipboardClip(url, originLabel = "Mac")
+                            companionRepository.addClipboardClip(url, originLabel = sourceLabel)
                         }
                         "clipboard" -> {
                             val text = item.text ?: item.title
-                            companionRepository.addClipboardClip(text, originLabel = "Mac")
+                            companionRepository.addClipboardClip(text, originLabel = sourceLabel)
                             if (item.id.startsWith("auto-clip-")) {
                                 withContext(Dispatchers.Main) {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(ClipData.newPlainText("Ufuq Mac Clipboard", text))
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Ufuq Desktop Clipboard", text))
                                 }
                             }
                         }

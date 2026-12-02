@@ -22,12 +22,15 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -55,7 +58,9 @@ import app.ufuq.android.prayer.PrayerProgress
 import app.ufuq.android.sync.SyncMapper
 import app.ufuq.android.sync.SyncState
 import app.ufuq.android.ui.MainActivity
+import app.ufuq.android.ui.companion.resolvedState
 import app.ufuq.core.PeekEvent
+import app.ufuq.core.sync.SyncAgentState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -88,6 +93,7 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
     private var pages by mutableStateOf<List<IslandPageModel>>(emptyList())
     private var peek by mutableStateOf<PeekEvent?>(null)
     private var expanded by mutableStateOf(false)
+    private var closingWindow by mutableStateOf(false)
     private var gapDp = 0
     private var placement = IslandGeometry.Placement(IslandGeometry.PILL_PADDING_DP, IslandGeometry.DEFAULT_PILL_DP)
     private var startedAt: Instant = Instant.now()
@@ -128,8 +134,20 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
             graph.sync.acquire()
             syncHeld = true
             s.launch { graph.sync.state.collect { tick() } }
-            // The window is as wide as the screen while open and wraps the pill otherwise.
-            s.launch { snapshotFlow { expanded || peek != null }.collect { applyLayout() } }
+            s.launch {
+                graph.pairings.pairing.collect { pairing ->
+                    val subtitle = pairing?.let {
+                        val label = it.name?.takeIf { n -> n.isNotBlank() } ?: it.host
+                        "Paired with $label · Turn off in Settings."
+                    }
+                    val nm = androidx.core.app.NotificationManagerCompat.from(this@IslandService)
+                    if (nm.areNotificationsEnabled()) {
+                        runCatching { nm.notify(LiveUpdate.ISLAND_NOTIFICATION_ID, LiveUpdate.fallback(this@IslandService, subtitle)) }
+                    }
+                }
+            }
+            // The window stays full-width while open AND during the collapse jelly spring so nothing clips.
+            s.launch { snapshotFlow { expanded || peek != null || closingWindow }.collect { applyLayout() } }
             s.launch { graph.island.expandRequests.collect { expand() } }
             // A track change or play/pause updates the page and the pill at once.
             s.launch { graph.media.state.collect { tick() } }
@@ -161,11 +179,7 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
 
     override fun onDestroy() {
         graph.island.isShowing = false
-        // Keep the card: the Live Update setting decides whether it stays (reposted without the
-        // per-minute countdown) or goes.
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
-        val app = graph
-        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch { app.liveUpdate.post(app.currentSettings()) }
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         if (syncHeld) graph.sync.release()
         syncHeld = false
         scope?.cancel()
@@ -183,16 +197,29 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
         muted = settings.adhanMuted
         val now = Instant.now()
         graph.peeks.tick(now)
-        pill = PillMapper.from(graph.arbiter.layout(graph.registry.activities(now), now), now)
+        val syncState = graph.sync.state.value
+        val waitingAgents = (syncState as? SyncState.Live)?.data?.snapshot?.agents?.count { it.resolvedState == SyncAgentState.WAITING } ?: 0
+        val fallbackPill = if (settings.prayerEnabled) null else PillMapper.companionFallback(
+            isPaired = syncState != SyncState.Unpaired,
+            isLive = syncState is SyncState.Live,
+            waitingAgents = waitingAgents,
+        )
+        pill = PillMapper.from(
+            graph.arbiter.layout(graph.registry.activities(now), now),
+            now,
+            defaultLeft = if (settings.prayerEnabled) null else "Ufuq",
+            fallback = fallbackPill,
+        )
         val progress = if (settings.prayerEnabled) PrayerProgress.at(now, graph.prayer) else null
-        // The notification's countdown is in whole minutes: repost it when that text changes.
-        val minuteKey = progress?.let { "${it.name}|${LiveUpdateContent.inWords(it.remaining)}" }
+        // The notification's countdown is in whole minutes: repost only if Prayer Live Update is enabled.
+        val minuteKey = if (settings.prayerEnabled && settings.liveUpdateEnabled) {
+            progress?.let { "${it.name}|${LiveUpdateContent.inWords(it.remaining)}" }
+        } else null
         if (minuteKey != lastMinuteKey) {
             lastMinuteKey = minuteKey
             graph.liveUpdate.post(settings, now)
         }
-        // Page B shows the Mac's usage (or its pairing / offline state) from the sync link.
-        val syncState = graph.sync.state.value
+        // Page B shows the Desktop's usage (or its pairing / offline state) from the sync link.
         pages = IslandPages.visible(SyncMapper.withPageB(
             IslandPages.all(
                 progress, muted, usage = null, strings = strings,
@@ -204,6 +231,9 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
         if (current?.id != lastPeekId) {
             lastPeekId = current?.id
             if (current != null) onPeekShown(current)
+        }
+        if (peek != null && current == null && !expanded) {
+            closingWindow = true
         }
         peek = current
         return progress?.remaining?.let { it < Duration.ofMinutes(10) } == true
@@ -235,9 +265,53 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
                         else -> IslandMode.Collapsed
                     }
                     val open = mode != IslandMode.Collapsed
-                    // The open card sits under the status bar (option C); a peek keeps hugging the top edge.
-                    val top = if (mode == IslandMode.Expanded) maxOf(WindowInsets.statusBars.asPaddingValues().calculateTopPadding(), (placement.topDp + placement.heightDp).dp) + 6.dp else 8.dp
-                    Box(if (open) Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = top) else Modifier) {
+                    val fullSpan = open || closingWindow
+                    LaunchedEffect(open) {
+                        if (open) closingWindow = false
+                    }
+                    LaunchedEffect(closingWindow, open) {
+                        if (closingWindow && !open) {
+                            delay(550L)
+                            closingWindow = false
+                        }
+                    }
+                    val expandedTop = maxOf(
+                        WindowInsets.statusBars.asPaddingValues().calculateTopPadding(),
+                        (placement.topDp + placement.heightDp).dp,
+                    ) + 6.dp
+                    val targetTop = when (mode) {
+                        IslandMode.Expanded -> expandedTop
+                        is IslandMode.Peek -> 8.dp
+                        IslandMode.Collapsed -> 0.dp
+                    }
+                    val reduceMotion = LocalReduceMotion.current
+                    val animatedTop by animateDpAsState(
+                        targetValue = targetTop,
+                        animationSpec = if (reduceMotion) {
+                            androidx.compose.animation.core.snap()
+                        } else {
+                            spring(dampingRatio = 0.62f, stiffness = 360f)
+                        },
+                        label = "islandTop",
+                    )
+                    val targetSidePad = if (open) 10.dp else 0.dp
+                    val animatedSidePad by animateDpAsState(
+                        targetValue = targetSidePad,
+                        animationSpec = if (reduceMotion) {
+                            androidx.compose.animation.core.snap()
+                        } else {
+                            spring(dampingRatio = 0.66f, stiffness = 380f)
+                        },
+                        label = "islandSidePad",
+                    )
+                    Box(
+                        modifier = if (fullSpan) {
+                            Modifier.fillMaxWidth().padding(start = animatedSidePad, end = animatedSidePad, top = animatedTop)
+                        } else {
+                            Modifier
+                        },
+                        contentAlignment = androidx.compose.ui.Alignment.TopCenter,
+                    ) {
                         IslandContent(
                             mode = mode,
                             pill = pill,
@@ -246,11 +320,18 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
                             onPillClick = ::expand,
                             onAction = ::onAction,
                             onClose = ::collapse,
-                            onPeekDismiss = { graph.peeks.dismissCurrent(Instant.now()); peek = graph.peeks.current },
+                            onPeekDismiss = {
+                                if (!expanded) closingWindow = true
+                                graph.peeks.dismissCurrent(Instant.now())
+                                peek = graph.peeks.current
+                            },
                             onPeekHold = { graph.peeks.setHovering(it, Instant.now()) },
                             onInteract = ::armCollapse,
                             onSeek = ::onSeek,
                             placement = placement,
+                            onTransitionSettled = { settled ->
+                                if (settled == IslandMode.Collapsed) closingWindow = false
+                            },
                         )
                     }
                 }
@@ -282,8 +363,10 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
     private fun applyLayout() {
         val v = view ?: return
         val p = params ?: return
-        val open = expanded || peek != null
-        p.width = if (open) WindowManager.LayoutParams.MATCH_PARENT else WindowManager.LayoutParams.WRAP_CONTENT
+        val fullSpan = expanded || peek != null || closingWindow
+        val targetWidth = if (fullSpan) WindowManager.LayoutParams.MATCH_PARENT else WindowManager.LayoutParams.WRAP_CONTENT
+        if (p.width == targetWidth) return
+        p.width = targetWidth
         p.y = 0
         runCatching { getSystemService(WindowManager::class.java).updateViewLayout(v, p) }
     }
@@ -308,12 +391,14 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
         if (Build.VERSION.SDK_INT < 30) null else wm.currentWindowMetrics.windowInsets.displayCutout?.boundingRectTop?.width()?.takeIf { it > 0 }
 
     private fun expand() {
+        closingWindow = false
         expanded = true
         armCollapse()
         scope?.launch { tick() }
     }
 
     private fun collapse() {
+        if (expanded && peek == null) closingWindow = true
         expanded = false
         collapseJob?.cancel()
     }
@@ -325,7 +410,7 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
         if (am?.isTouchExplorationEnabled == true) return
         collapseJob = scope?.launch {
             delay(EXPANDED_SECONDS * 1000L)
-            expanded = false
+            collapse()
         }
     }
 
@@ -378,24 +463,17 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
     }
 
     /**
-     * The island's foreground notification is the next-prayer notification itself (one Ufuq
-     * card). It starts from the prayer module as it stands; the first tick reposts it with the
-     * user's settings applied.
+     * Android requires a foreground notification while the overlay service runs. Use a quiet
+     * IMPORTANCE_MIN companion notice instead of an always-on prayer card.
      */
     private fun startInForeground() {
-        LiveUpdate.ensureChannel(this)
-        // The old separate "Island" channel (0.1.2 and earlier) is no longer used.
+        LiveUpdate.ensureIslandChannel(this)
         getSystemService(NotificationManager::class.java).deleteNotificationChannel(OLD_CHANNEL)
-        val notification: Notification = runCatching {
-            val now = Instant.now()
-            val zone = graph.prayer.snapshot(now)?.zone
-            val progress = if (graph.prayer.isEnabled) PrayerProgress.at(now, graph.prayer) else null
-            if (zone != null && progress != null) LiveUpdate.build(this, LiveUpdateContent(progress, zone, ticking = true)) else null
-        }.getOrNull() ?: LiveUpdate.fallback(this)
+        val notification = LiveUpdate.fallback(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(LiveUpdate.NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            startForeground(LiveUpdate.ISLAND_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
-            startForeground(LiveUpdate.NOTIFICATION_ID, notification)
+            startForeground(LiveUpdate.ISLAND_NOTIFICATION_ID, notification)
         }
     }
 

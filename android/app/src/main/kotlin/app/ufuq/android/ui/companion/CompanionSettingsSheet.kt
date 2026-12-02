@@ -38,6 +38,8 @@ import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Wallpaper
+import app.ufuq.android.sync.SyncState
+import app.ufuq.android.ui.components.StatusDot
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -96,6 +98,7 @@ fun CompanionSettingsSheet(
     onDismiss: () -> Unit,
     onTogglePrayerEnabled: (Boolean) -> Unit = {},
     onOpenAdhan: () -> Unit = {},
+    onToggleBackgroundSync: (Boolean) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -124,6 +127,7 @@ fun CompanionSettingsSheet(
             onSelectTheme = onSelectTheme,
             onSelectColorTheme = onSelectColorTheme,
             onToggleAlerts = onToggleAlerts,
+            onToggleBackgroundSync = onToggleBackgroundSync,
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
@@ -155,6 +159,11 @@ fun CompanionSettingsContent(
     modifier: Modifier = Modifier,
     onTogglePrayerEnabled: (Boolean) -> Unit = {},
     onOpenAdhan: () -> Unit = {},
+    onToggleBackgroundSync: (Boolean) -> Unit = {},
+    savedHosts: List<PairingPayload> = listOfNotNull(pairing),
+    hostStates: Map<String, SyncState> = emptyMap(),
+    onSelectHost: (String) -> Unit = {},
+    onForgetHost: (String) -> Unit = { onForgetDesktop() },
     showHeader: Boolean = false,
 ) {
     val ufuq = LocalUfuqColors.current
@@ -193,7 +202,12 @@ fun CompanionSettingsContent(
                         .toggleable(
                             value = settings.overlayEnabled,
                             role = Role.Switch,
-                            onValueChange = onToggleOverlay,
+                            onValueChange = { enabled ->
+                                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                                onToggleOverlay(enabled)
+                            },
                         )
                         .padding(horizontal = 4.dp, vertical = 10.dp)
                         .testTag("toggle_island_overlay"),
@@ -220,42 +234,6 @@ fun CompanionSettingsContent(
                         }
                     }
                     LiquidGlassSwitch(checked = settings.overlayEnabled, onCheckedChange = null)
-                }
-
-                Spacer(Modifier.height(8.dp))
-                HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
-                Spacer(Modifier.height(8.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .toggleable(
-                            value = settings.liveUpdateEnabled,
-                            role = Role.Switch,
-                            onValueChange = onToggleLiveUpdate,
-                        )
-                        .padding(horizontal = 4.dp, vertical = 10.dp)
-                        .testTag("toggle_live_update"),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f).padding(end = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = scheme.primary)
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(stringResource(R.string.settings_live_update), style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = stringResource(R.string.settings_live_update_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    LiquidGlassSwitch(checked = settings.liveUpdateEnabled, onCheckedChange = null)
                 }
 
                 Spacer(Modifier.height(8.dp))
@@ -369,6 +347,45 @@ fun CompanionSettingsContent(
                 if (settings.prayerEnabled) {
                     Spacer(Modifier.height(8.dp))
                     HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
+                    Spacer(Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .toggleable(
+                                value = settings.liveUpdateEnabled,
+                                role = Role.Switch,
+                                onValueChange = { enabled ->
+                                    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    onToggleLiveUpdate(enabled)
+                                },
+                            )
+                            .padding(horizontal = 4.dp, vertical = 10.dp)
+                            .testTag("toggle_live_update"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f).padding(end = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = scheme.primary)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(stringResource(R.string.settings_live_update), style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = stringResource(R.string.settings_live_update_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        LiquidGlassSwitch(checked = settings.liveUpdateEnabled, onCheckedChange = null)
+                    }
+
                     Spacer(Modifier.height(8.dp))
                     Surface(
                         onClick = onOpenAdhan,
@@ -494,10 +511,10 @@ fun CompanionSettingsContent(
                 }
             }
 
-            // 4. Paired Desktop Section
-            SectionHeader(title = "Paired Ufuq Desktop")
+            // 4. Paired Desktops Section
+            SectionHeader(title = if (savedHosts.size > 1) "Paired Computers" else "Paired Ufuq Desktop")
             GlassCard(accentGlow = if (syncState is CompanionSyncUiState.Live) scheme.primary else null) {
-                if (pairing == null) {
+                if (savedHosts.isEmpty()) {
                     Text("No desktop paired yet", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -519,35 +536,80 @@ fun CompanionSettingsContent(
                             .testTag("settings_pair_button"),
                     )
                 } else {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(Icons.Rounded.Computer, contentDescription = null, tint = scheme.primary)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(pairing.name ?: pairing.host, style = MaterialTheme.typography.titleMedium)
-                            Text("${pairing.host}:${pairing.port}", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = ufuq.glassControl,
-                        border = BorderStroke(0.8.dp, ufuq.glassBorder),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(14.dp))
-                            Text(
-                                text = "Device ${pairing.deviceId.take(8)}… · AES-256-GCM",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = scheme.onSurfaceVariant,
-                            )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        savedHosts.forEach { host ->
+                            val isActive = pairing?.deviceId == host.deviceId
+                            val hState = hostStates[host.deviceId]
+                            val dotColor = when (hState) {
+                                is SyncState.Live -> scheme.tertiary
+                                SyncState.PairAgain -> scheme.error
+                                else -> ufuq.warning
+                            }
+                            val statusLabel = when (hState) {
+                                is SyncState.Live -> "Live"
+                                SyncState.PairAgain -> "Pair again"
+                                is SyncState.Unreachable, is SyncState.Problem -> "Offline"
+                                else -> "Connecting…"
+                            }
+                            Surface(
+                                onClick = { onSelectHost(host.deviceId) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isActive) scheme.primaryContainer.copy(alpha = 0.35f) else ufuq.glassControl,
+                                border = BorderStroke(
+                                    width = if (isActive) 1.2.dp else 0.8.dp,
+                                    color = if (isActive) scheme.primary else ufuq.glassBorder,
+                                ),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    StatusDot(color = dotColor, pulse = false, size = 8.dp)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(
+                                                text = host.name?.takeIf { it.isNotBlank() } ?: host.host,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (isActive) {
+                                                Text(
+                                                    text = "Active",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = scheme.primary,
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "$statusLabel · ${host.host}:${host.port} · ${host.deviceId.take(8)}…",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = scheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Surface(
+                                        onClick = { onForgetHost(host.deviceId) },
+                                        shape = CircleShape,
+                                        color = scheme.errorContainer.copy(alpha = 0.55f),
+                                        modifier = Modifier.testTag("settings_forget_${host.deviceId}"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteForever,
+                                            contentDescription = "Forget ${host.name ?: host.host}",
+                                            tint = scheme.error,
+                                            modifier = Modifier.padding(6.dp).size(16.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     Spacer(Modifier.height(14.dp))
@@ -556,8 +618,9 @@ fun CompanionSettingsContent(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         UfuqCapsuleButton(
-                            label = "Pair New",
-                            primary = false,
+                            label = "Add Computer",
+                            icon = Icons.Rounded.QrCodeScanner,
+                            primary = true,
                             onClick = {
                                 onDismiss()
                                 onOpenPairing()
@@ -566,16 +629,18 @@ fun CompanionSettingsContent(
                                 .weight(1f)
                                 .testTag("settings_repair_button"),
                         )
-                        UfuqCapsuleButton(
-                            label = "Forget",
-                            icon = Icons.Rounded.DeleteForever,
-                            primary = true,
-                            accentColor = scheme.error,
-                            onClick = onForgetDesktop,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("settings_forget_button"),
-                        )
+                        if (savedHosts.size == 1) {
+                            UfuqCapsuleButton(
+                                label = "Forget",
+                                icon = Icons.Rounded.DeleteForever,
+                                primary = false,
+                                accentColor = scheme.error,
+                                onClick = onForgetDesktop,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_forget_button"),
+                            )
+                        }
                     }
                 }
             }
@@ -643,6 +708,38 @@ fun CompanionSettingsContent(
                         )
                     }
                     LiquidGlassSwitch(checked = settings.usageAlertsEnabled, onCheckedChange = null)
+                }
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .toggleable(
+                            value = settings.backgroundSyncEnabled,
+                            role = Role.Switch,
+                            onValueChange = { enabled ->
+                                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                                onToggleBackgroundSync(enabled)
+                            },
+                        )
+                        .padding(horizontal = 4.dp, vertical = 8.dp)
+                        .testTag("toggle_background_sync"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Background Desktop Sync", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "Keep alerts & File Beam active when the app and Island are closed",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    LiquidGlassSwitch(checked = settings.backgroundSyncEnabled, onCheckedChange = null)
                 }
             }
 

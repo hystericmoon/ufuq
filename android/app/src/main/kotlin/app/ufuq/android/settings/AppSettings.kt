@@ -33,8 +33,8 @@ data class AppSettings(
     val asrMethod: AsrMethod = AsrMethod.STANDARD,
     /** The island overlay is OFF by default; it needs the "display over other apps" permission. */
     val overlayEnabled: Boolean = false,
-    /** The Live Update chip is the accessible default. */
-    val liveUpdateEnabled: Boolean = true,
+    /** Prayer Live Update chip is off by default; notifications are event-driven. */
+    val liveUpdateEnabled: Boolean = false,
     val adhanLeadMinutes: Int = DEFAULT_LEAD_MINUTES,
     /** The island's mute-adhan button. */
     val adhanMuted: Boolean = false,
@@ -56,6 +56,8 @@ data class AppSettings(
     val prayerAlertsEnabled: Boolean = true,
     val agentAlertsEnabled: Boolean = true,
     val usageAlertsEnabled: Boolean = true,
+    /** Opt-in: keep LAN sync alive in background when both app and Island are closed. */
+    val backgroundSyncEnabled: Boolean = false,
 ) {
     val location: PrayerLocation
         get() = PrayerLocation(placeName, latitude, longitude, runCatching { ZoneId.of(zoneId) }.getOrDefault(ZoneId.systemDefault()))

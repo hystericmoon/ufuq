@@ -313,14 +313,15 @@ struct SettingsView: View {
                 LaunchAtLoginToggle()
             }
             FeedbackSection()
-            Section("Phone Sync") {
-                Toggle("Share with phone on this network", isOn: $shareWithPhone)
+            Section("Phone & Device Sync") {
+                Toggle("Share on local network", isOn: $shareWithPhone)
                     .onChange(of: shareWithPhone) { _, _ in SyncService.shared.apply() }
                 if shareWithPhone {
-                    Toggle("Auto-sync clipboard with phone", isOn: $autoSyncClipboard)
+                    Toggle("Auto-sync clipboard with linked devices", isOn: $autoSyncClipboard)
                     PhoneStatusRow(service: sync)
                 }
-                Text("Off by default. Choose Pair phone… in the menu bar to link a phone; data is encrypted and never leaves your network.")
+                LinkedComputersSummaryRow()
+                Text("Off by default. Choose Pair phone… in the menu bar to link your phone or another Mac/PC; data stays encrypted on your Wi-Fi.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }

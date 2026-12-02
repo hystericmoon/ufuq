@@ -1,0 +1,1319 @@
+using Ufuq.App.Platform;
+using Ufuq.App.Sync;
+using Ufuq.Core.Agents;
+using Ufuq.Core.GitHub;
+using Ufuq.Core.HUD;
+using Ufuq.Core.Meetings;
+using Ufuq.Core.Notch;
+using Ufuq.Core.Prayer;
+using Ufuq.Core.Settings;
+using Ufuq.Core.Sync;
+using Ufuq.Core.Tray;
+using Ufuq.Core.Usage;
+
+namespace Ufuq.App.Services;
+
+internal sealed record BatteryInfo(bool Present, int Percent, bool Charging, string StatusText);
+
+internal sealed record TimerSnapshot(bool Running, TimeSpan Remaining, TimeSpan Duration)
+{
+    public string Formatted => $"{(int)Remaining.TotalMinutes}:{Remaining.Seconds:D2}";
+}
+
+internal sealed record LinkedPeerView(
+    string DeviceId,
+    string DisplayName,
+    bool IsLive,
+    IReadOnlyList<AiUsageSample> Usage,
+    IReadOnlyList<AgentSession> Agents);
+
+internal sealed class IslandViewSnapshot
+{
+    public required NotchStateKind Mode { get; init; }
+    public required ExpandOrigin? ExpandOrigin { get; init; }
+    public required WingLayout Wings { get; init; }
+    public required PeekEvent? Peek { get; init; }
+    public required HudReading? Hud { get; init; }
+    public required PrayerSnapshot? Prayer { get; init; }
+    public required float PrayerProgress { get; init; }
+    public required HijriDate Hijri { get; init; }
+    public required IReadOnlyList<AiUsageSample> Usage { get; init; }
+    public required DateTimeOffset? UsageUpdatedAt { get; init; }
+    public required IReadOnlyList<AgentSession> Agents { get; init; }
+    public required IReadOnlyList<GitHubBuild> Builds { get; init; }
+    public required MeetingEvent? NextMeeting { get; init; }
+    public required MediaDeviceSnapshot MediaDevices { get; init; }
+    public required bool TranscribeRecording { get; init; }
+    public required string Transcript { get; init; }
+    public required string? TranscribeStatus { get; init; }
+    public required TimerSnapshot Timer { get; init; }
+    public required NowPlayingInfo? NowPlaying { get; init; }
+    public required double CpuPercent { get; init; }
+    public required double RamPercent { get; init; }
+    public required bool StayAwake { get; init; }
+    public required BatteryInfo Battery { get; init; }
+    public required IReadOnlyList<string> ClipboardItems { get; init; }
+    public required IReadOnlyList<TrayItem> TrayItems { get; init; }
+    public required bool IsTrayRowShown { get; init; }
+    public required BentoGridPlan BentoPlan { get; init; }
+    public required DesktopSettings Settings { get; init; }
+    public required bool IsEditMode { get; init; }
+    public required bool IsPhoneSyncRunning { get; init; }
+    public required IReadOnlyList<LinkedPeerView> LinkedPeers { get; init; }
+}
+
+internal sealed class IslandController : IDisposable
+{
+    private readonly object _lock = new();
+    private readonly SettingsStore _settingsStore;
+    private readonly PrayerCalculator _prayerCalc = new();
+    private readonly NotchStateMachine _machine = new();
+    private readonly PeekQueue _peeks = new();
+    private readonly ActivityArbiter _arbiter = new();
+    private readonly MediaService _media = new();
+    private readonly AgentStateStore _agentStore = AgentStateStore.Default();
+    private readonly GitHubTokenStore _ghTokens = GitHubTokenStore.Default();
+    private readonly GitHubActionsPoller _ghPoller;
+    private readonly MeetingsService _meetings = new();
+    private readonly SpeechService _speech = new();
+    private readonly TrayStore _trayStore = TrayStore.Default();
+    private readonly SystemHudMonitor _hudMonitor = new();
+    private readonly TrayDragMonitor _dragMonitor = new();
+
+    private readonly List<string> _clipboard = [];
+    private string? _lastRemoteClipboardText;
+    private readonly Dictionary<string, DateTimeOffset> _firedPrayerPeeks = [];
+    private readonly Dictionary<string, AgentSessionState> _prevAgentStates = [];
+    private readonly Dictionary<string, GitHubBuildState> _prevBuildStates = [];
+    private readonly HashSet<string> _autoRepos = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _firedMeetingPeeks = [];
+
+    private DesktopSettings _settings;
+    private TrayDocument _trayDoc;
+    private bool _trayRevealed;
+
+    private IReadOnlyList<AiUsageSample> _usage = [];
+    private DateTimeOffset? _usageUpdatedAt;
+    private bool _usageDue = true;
+    private DateTimeOffset _lastUsageFetch = DateTimeOffset.MinValue;
+
+    private IReadOnlyList<AgentSession> _agents = [];
+    private IReadOnlyList<GitHubBuild> _builds = [];
+    private MeetingEvent? _nextMeeting;
+    private MediaDeviceSnapshot _mediaDevices = new(false, false, false, false);
+    private NowPlayingInfo? _nowPlaying;
+    private double _cpu;
+    private double _ram;
+    private ulong _prevIdle;
+    private ulong _prevTotal;
+    private bool _stayAwake;
+    private BatteryInfo _battery = new(false, 100, false, "AC");
+    private bool _editMode;
+
+    private HudReading? _activeHud;
+    private DateTimeOffset _hudUntil = DateTimeOffset.MinValue;
+
+    // Timer state
+    private TimeSpan _timerDuration = TimeSpan.FromMinutes(25);
+    private TimeSpan _timerRemaining = TimeSpan.FromMinutes(25);
+    private bool _timerRunning;
+    private DateTimeOffset? _timerLastTick;
+
+    private readonly CancellationTokenSource _cts = new();
+
+    public SyncService Sync { get; }
+    public IslandViewSnapshot Current { get; private set; }
+
+    public event Action? StateChanged;
+    public event Action? BeforeOpen;
+    public event Action? AfterClose;
+    public event Action? OpenSettingsRequested;
+    public event Action? OpenPairingRequested;
+    public event Action? ToggleFloatingPlayerRequested;
+    public event Action<int, int>? ShakeTrayRequested;
+
+    public IslandController(SettingsStore settingsStore)
+    {
+        _settingsStore = settingsStore;
+        _settings = settingsStore.Load();
+        _trayDoc = _trayStore.Load();
+        _ghPoller = new GitHubActionsPoller(_ghTokens);
+
+        Sync = new SyncService(
+            SyncKeyStore.Default(),
+            () => Settings,
+            UpdateSettings,
+            BuildSyncSnapshotAsync,
+            payload => HandleIncomingBeamAsync(payload, "Linked Device", fromPeerLoop: false),
+            HandleRemoteCommandAsync);
+
+        Sync.Peers.PeerBeamReceived += (payload, peerName) => HandleIncomingBeamAsync(payload, peerName, fromPeerLoop: true);
+        Sync.Peers.PeerPeek += peek =>
+        {
+            lock (_lock)
+            {
+                _peeks.Enqueue(peek, DateTimeOffset.Now);
+                Current = BuildSnapshot(DateTimeOffset.Now);
+            }
+            StateChanged?.Invoke();
+        };
+        Sync.Peers.PeersChanged += () =>
+        {
+            lock (_lock) Current = BuildSnapshot(DateTimeOffset.Now);
+            StateChanged?.Invoke();
+        };
+
+        _speech.Changed += () =>
+        {
+            lock (_lock) Current = BuildSnapshot(DateTimeOffset.Now);
+            StateChanged?.Invoke();
+        };
+
+        _hudMonitor.HudTriggered += reading =>
+        {
+            lock (_lock)
+            {
+                if (!_settings.HudEnabled) return;
+                _activeHud = reading;
+                _hudUntil = DateTimeOffset.Now + HudStateTracker.DisplayDuration;
+                Current = BuildSnapshot(DateTimeOffset.Now);
+            }
+            StateChanged?.Invoke();
+        };
+
+        _dragMonitor.ShakeDetected += (x, y) => ShakeTrayRequested?.Invoke(x, y);
+
+        Current = BuildSnapshot(DateTimeOffset.Now);
+    }
+
+    public DesktopSettings Settings
+    {
+        get { lock (_lock) return _settings; }
+    }
+
+    public void UpdateSettings(DesktopSettings next)
+    {
+        bool loginChanged;
+        bool syncChanged;
+        lock (_lock)
+        {
+            loginChanged = next.LaunchAtLogin != _settings.LaunchAtLogin;
+            syncChanged = next.SyncEnabled != _settings.SyncEnabled;
+            _settings = next;
+            _settingsStore.Save(next);
+            _usageDue = true;
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        if (loginChanged) LaunchAtLogin.Set(next.LaunchAtLogin);
+        if (syncChanged) Sync.Apply();
+        StateChanged?.Invoke();
+    }
+
+    public void ToggleWithHotkey()
+    {
+        bool opened;
+        lock (_lock)
+        {
+            if (_machine.IsExpanded)
+            {
+                _machine.ToggleWithHotkey();
+                _editMode = false;
+                opened = false;
+            }
+            else
+            {
+                BeforeOpen?.Invoke();
+                _machine.Open(ExpandOrigin.Hotkey);
+                opened = true;
+            }
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        if (!opened) AfterClose?.Invoke();
+        StateChanged?.Invoke();
+    }
+
+    public void PillClicked()
+    {
+        lock (_lock)
+        {
+            if (_machine.IsExpanded) return;
+            BeforeOpen?.Invoke();
+            _machine.Open(ExpandOrigin.Click);
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        StateChanged?.Invoke();
+    }
+
+    public void HoverEntered()
+    {
+        lock (_lock)
+        {
+            if (!_settings.HoverToOpen || _machine.IsExpanded) return;
+            BeforeOpen?.Invoke();
+            _machine.MouseEntered(hoverEnabled: true);
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        StateChanged?.Invoke();
+    }
+
+    public void HoverExited()
+    {
+        lock (_lock)
+        {
+            if (!_machine.IsExpanded || _machine.Origin != ExpandOrigin.Hover || _editMode) return;
+            _machine.MouseExited();
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        StateChanged?.Invoke();
+    }
+
+    public void ClickedOutside()
+    {
+        lock (_lock)
+        {
+            if (!_machine.IsExpanded) return;
+            _machine.Collapse();
+            _editMode = false;
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        StateChanged?.Invoke();
+    }
+
+    public void Escape()
+    {
+        bool restore = false;
+        lock (_lock)
+        {
+            if (_editMode)
+            {
+                _editMode = false;
+                Current = BuildSnapshot(DateTimeOffset.Now);
+                StateChanged?.Invoke();
+                return;
+            }
+            var now = DateTimeOffset.Now;
+            switch (_machine.Escape())
+            {
+                case EscapeResult.Collapsed:
+                    restore = true;
+                    break;
+                case EscapeResult.DismissedPeek:
+                    _peeks.DismissCurrent(now);
+                    break;
+            }
+            Current = BuildSnapshot(now);
+        }
+        if (restore) AfterClose?.Invoke();
+        StateChanged?.Invoke();
+    }
+
+    public void PeekDismiss()
+    {
+        lock (_lock)
+        {
+            var now = DateTimeOffset.Now;
+            _peeks.DismissCurrent(now);
+            Current = BuildSnapshot(now);
+        }
+        StateChanged?.Invoke();
+    }
+
+    public void PeekHold(bool hold)
+    {
+        lock (_lock) _peeks.SetHovering(hold, DateTimeOffset.Now);
+    }
+
+    public void SwipeCollapsed(int direction)
+    {
+        lock (_lock)
+        {
+            if (_machine.IsExpanded) return;
+            _arbiter.AdvanceRotation();
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        StateChanged?.Invoke();
+    }
+
+    public void ToggleEditMode()
+    {
+        lock (_lock)
+        {
+            _editMode = !_editMode;
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        StateChanged?.Invoke();
+    }
+
+    public void ToggleTrayRow()
+    {
+        lock (_lock)
+        {
+            _trayRevealed = !_trayRevealed;
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        StateChanged?.Invoke();
+    }
+
+    public void AddTrayPaths(IEnumerable<string> paths)
+    {
+        var changed = false;
+        lock (_lock)
+        {
+            var list = new List<TrayItem>(_trayDoc.Items);
+            foreach (var raw in paths)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                var full = Path.GetFullPath(raw.Trim());
+                var isDir = Directory.Exists(full);
+                var isFile = File.Exists(full);
+                if (!isDir && !isFile) continue;
+                if (list.Any(i => string.Equals(i.Path, full, StringComparison.OrdinalIgnoreCase))) continue;
+
+                long? size = isFile ? new FileInfo(full).Length : null;
+                var name = Path.GetFileName(full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                if (string.IsNullOrWhiteSpace(name)) name = full;
+                list.Insert(0, new TrayItem(Guid.NewGuid(), full, name, size, DateTimeOffset.Now, isDir ? TrayItemKind.Folder : TrayItemKind.File));
+                changed = true;
+            }
+            if (changed)
+            {
+                _trayDoc = _trayDoc with { Items = list };
+                _trayStore.Save(_trayDoc);
+                _trayRevealed = true;
+                Current = BuildSnapshot(DateTimeOffset.Now);
+            }
+        }
+        if (changed) StateChanged?.Invoke();
+    }
+
+    public void OpenTrayItem(Guid id)
+    {
+        TrayItem? item;
+        lock (_lock) item = _trayDoc.Items.FirstOrDefault(i => i.Id == id);
+        if (item is not null) TrayHookHelpers.OpenPath(item.Path);
+    }
+
+    public void RevealTrayItem(Guid id)
+    {
+        TrayItem? item;
+        lock (_lock) item = _trayDoc.Items.FirstOrDefault(i => i.Id == id);
+        if (item is not null) TrayHookHelpers.RevealInExplorer(item.Path);
+    }
+
+    public void RemoveTrayItem(Guid id)
+    {
+        lock (_lock)
+        {
+            var next = _trayDoc.Items.Where(i => i.Id != id).ToList();
+            _trayDoc = _trayDoc with { Items = next };
+            _trayStore.Save(_trayDoc);
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        StateChanged?.Invoke();
+    }
+
+    public void ClearTray()
+    {
+        lock (_lock)
+        {
+            _trayDoc = _trayDoc with { Items = [] };
+            _trayStore.Save(_trayDoc);
+            _trayRevealed = false;
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        StateChanged?.Invoke();
+    }
+
+    public void ZipTray()
+    {
+        List<string> paths;
+        lock (_lock) paths = _trayDoc.Items.Select(i => i.Path).ToList();
+        var zip = TrayArchiveHelper.ZipItems(paths);
+        if (zip is not null)
+        {
+            AddTrayPaths([zip]);
+            TrayHookHelpers.RevealInExplorer(zip);
+        }
+    }
+
+    public async Task ConvertTrayImageAsync(Guid id, bool toPng)
+    {
+        TrayItem? item;
+        lock (_lock) item = _trayDoc.Items.FirstOrDefault(i => i.Id == id);
+        if (item is null) return;
+        var outPath = await TrayHookHelpers.ConvertImageAsync(item.Path, toPng);
+        if (outPath is not null) AddTrayPaths([outPath]);
+    }
+
+    public void BeamTrayItemToPhone(Guid id)
+    {
+        TrayItem? item;
+        lock (_lock) item = _trayDoc.Items.FirstOrDefault(i => i.Id == id);
+        if (item is null) return;
+        if (!_settings.SyncEnabled)
+        {
+            OpenPairingRequested?.Invoke();
+            return;
+        }
+        Sync.AddOutgoingFile(item.Path);
+        lock (_lock)
+        {
+            _peeks.Enqueue(new PeekEvent($"beam.out.{Guid.NewGuid():N}", "beam", "Sent to devices", item.Name), DateTimeOffset.Now);
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        StateChanged?.Invoke();
+    }
+
+    public void ToggleWidgetHidden(BentoWidgetId id)
+    {
+        UpdateSettings(_settings with { Widgets = _settings.Widgets.ToggleHidden(id) });
+    }
+
+    public void CycleWidgetSpan(BentoWidgetId id)
+    {
+        UpdateSettings(_settings with { Widgets = _settings.Widgets.CycleSpan(id) });
+    }
+
+    public void MoveWidgetBy(BentoWidgetId id, int delta)
+    {
+        var visible = Current.BentoPlan.Placements.Select(p => p.Widget).ToList();
+        UpdateSettings(_settings with { Widgets = _settings.Widgets.MoveBy(id, delta, visible) });
+    }
+
+    public void ShowAllWidgets() => UpdateSettings(_settings with { Widgets = _settings.Widgets.ShowAll() });
+    public void ResetWidgets() => UpdateSettings(_settings with { Widgets = new BentoWidgetPreferences() });
+
+    public void RequestOpenSettings() => OpenSettingsRequested?.Invoke();
+    public void RequestOpenPairing() => OpenPairingRequested?.Invoke();
+    public void RequestToggleFloatingPlayer() => ToggleFloatingPlayerRequested?.Invoke();
+    public void RequestRefreshUsage() { lock (_lock) _usageDue = true; }
+
+    public void ToggleMicMute()
+    {
+        _meetings.ToggleMicMute();
+        lock (_lock)
+        {
+            _mediaDevices = _meetings.ReadDevices();
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        StateChanged?.Invoke();
+    }
+
+    public Task ToggleTranscribeAsync() => _speech.ToggleRecordingAsync();
+    public void CopyTranscript() => _speech.CopyTranscript();
+    public void ClearTranscribe() => _speech.Clear();
+
+    public void ToggleStayAwake()
+    {
+        lock (_lock)
+        {
+            _stayAwake = !_stayAwake;
+            NativeWin32.SetStayAwake(_stayAwake);
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        StateChanged?.Invoke();
+    }
+
+    public void SetTimerPreset(TimeSpan duration)
+    {
+        lock (_lock)
+        {
+            _timerDuration = duration;
+            _timerRemaining = duration;
+            _timerRunning = false;
+            _timerLastTick = null;
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        StateChanged?.Invoke();
+    }
+
+    public void ToggleTimer()
+    {
+        lock (_lock)
+        {
+            if (_timerRunning)
+            {
+                _timerRunning = false;
+                _timerLastTick = null;
+            }
+            else
+            {
+                if (_timerRemaining <= TimeSpan.Zero) _timerRemaining = _timerDuration;
+                _timerRunning = true;
+                _timerLastTick = DateTimeOffset.Now;
+            }
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        StateChanged?.Invoke();
+    }
+
+    public void ResetTimer()
+    {
+        lock (_lock)
+        {
+            _timerRunning = false;
+            _timerRemaining = _timerDuration;
+            _timerLastTick = null;
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        StateChanged?.Invoke();
+    }
+
+    public void RecordClipboard(string? text, bool fromRemote = false)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        var raw = text;
+        var normalized = raw.Trim();
+        if (normalized.Length > 400) normalized = normalized[..400];
+
+        bool shouldBeam = false;
+        lock (_lock)
+        {
+            _clipboard.RemoveAll(s => s == normalized);
+            _clipboard.Insert(0, normalized);
+            if (_clipboard.Count > 10) _clipboard.RemoveRange(10, _clipboard.Count - 10);
+
+            if (!fromRemote && _settings.SyncEnabled && _settings.AutoSyncClipboard && Sync.IsRunning)
+            {
+                if (string.Equals(raw, _lastRemoteClipboardText, StringComparison.Ordinal))
+                {
+                    _lastRemoteClipboardText = null;
+                }
+                else if (System.Text.Encoding.UTF8.GetByteCount(raw) <= 65_536)
+                {
+                    shouldBeam = true;
+                }
+            }
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        if (shouldBeam) Sync.AddOutgoingClipboard(raw, autoSynced: true);
+        StateChanged?.Invoke();
+    }
+
+    public async Task ToggleMediaPlayPauseAsync()
+    {
+        await _media.TogglePlayPauseAsync();
+        _nowPlaying = await _media.PollAsync();
+        lock (_lock) Current = BuildSnapshot(DateTimeOffset.Now);
+        StateChanged?.Invoke();
+    }
+
+    public async Task NextMediaAsync()
+    {
+        await _media.NextAsync();
+        _nowPlaying = await _media.PollAsync();
+        lock (_lock) Current = BuildSnapshot(DateTimeOffset.Now);
+        StateChanged?.Invoke();
+    }
+
+    public async Task PrevMediaAsync()
+    {
+        await _media.PreviousAsync();
+        _nowPlaying = await _media.PollAsync();
+        lock (_lock) Current = BuildSnapshot(DateTimeOffset.Now);
+        StateChanged?.Invoke();
+    }
+
+    public async Task SeekMediaAsync(double seconds)
+    {
+        await _media.SeekAsync(seconds);
+        _nowPlaying = await _media.PollAsync();
+        lock (_lock) Current = BuildSnapshot(DateTimeOffset.Now);
+        StateChanged?.Invoke();
+    }
+
+    public void StartLoop()
+    {
+        Sync.Apply();
+        _hudMonitor.Start();
+        _dragMonitor.Start();
+        _ = Task.Run(() => LoopAsync(_cts.Token));
+    }
+
+    private async Task LoopAsync(CancellationToken ct)
+    {
+        var tickCount = 0;
+        while (!ct.IsCancellationRequested)
+        {
+            var now = DateTimeOffset.Now;
+
+            bool due;
+            DesktopSettings settingsSnapshot;
+            bool expanded;
+            lock (_lock)
+            {
+                due = _usageDue || (now - _lastUsageFetch) >= TimeSpan.FromMinutes(1);
+                settingsSnapshot = _settings;
+                expanded = _machine.IsExpanded;
+            }
+
+            if (due)
+            {
+                _lastUsageFetch = now;
+                var loaded = await Task.Run(() => LoadUsage(settingsSnapshot, now), ct);
+                lock (_lock)
+                {
+                    EnqueueThresholdPeeks(_usage, loaded, now);
+                    _usage = loaded;
+                    _usageUpdatedAt = now;
+                    _usageDue = false;
+                }
+            }
+
+            var activeAgents = await Task.Run(() => _agentStore.LoadActive(now), ct);
+            foreach (var a in activeAgents)
+            {
+                if (!string.IsNullOrWhiteSpace(a.Cwd) && TrayHookHelpers.ResolveGitHubRepo(a.Cwd) is { } repo)
+                {
+                    lock (_lock) _autoRepos.Add(repo);
+                }
+            }
+
+            if (_ghPoller.ShouldPoll(now))
+            {
+                List<string> repos;
+                lock (_lock) repos = settingsSnapshot.GithubManualRepos.Concat(_autoRepos).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                var builds = await _ghPoller.PollAsync(repos, now, ct);
+                lock (_lock)
+                {
+                    CheckBuildPeeks(builds, now);
+                    _builds = builds;
+                }
+            }
+
+            if (settingsSnapshot.CalendarMeetingsEnabled)
+            {
+                await _meetings.RefreshCalendarAsync(settingsSnapshot.CalendarIcsUrl, now);
+            }
+
+            if (expanded || tickCount % 5 == 0)
+            {
+                var devices = _meetings.ReadDevices();
+                lock (_lock) _mediaDevices = devices;
+            }
+
+            if (tickCount % 2 == 0)
+            {
+                var media = await _media.PollAsync();
+                var (cpu, ram) = NativeWin32.ReadSystemStats(ref _prevIdle, ref _prevTotal);
+                var batt = ReadBattery();
+                lock (_lock)
+                {
+                    _nowPlaying = media;
+                    _cpu = cpu;
+                    _ram = ram;
+                    _battery = batt;
+                }
+            }
+
+            lock (_lock)
+            {
+                CheckAgentPeeks(activeAgents, now);
+                _agents = activeAgents;
+                _nextMeeting = settingsSnapshot.CalendarMeetingsEnabled ? _meetings.NextMeeting(now) : null;
+                CheckMeetingPeeks(_nextMeeting, now);
+                AdvanceTimer(now);
+                CheckPrayerPeeks(now);
+                Current = BuildSnapshot(now);
+            }
+            StateChanged?.Invoke();
+
+            tickCount++;
+            try { await Task.Delay(1000, ct); }
+            catch (OperationCanceledException) { break; }
+        }
+    }
+
+    private void CheckAgentPeeks(IReadOnlyList<AgentSession> curr, DateTimeOffset now)
+    {
+        foreach (var a in curr)
+        {
+            _prevAgentStates.TryGetValue(a.Id, out var prevState);
+            if (a.State == AgentSessionState.Waiting && prevState != AgentSessionState.Waiting)
+            {
+                EmitPeekAndSync(new PeekEvent($"agent.wait.{a.Id}.{now.ToUnixTimeSeconds()}", "agents", "Claude needs input", a.Title, PeekPriority.Critical), now);
+            }
+            else if (a.State == AgentSessionState.Done && prevState == AgentSessionState.Running)
+            {
+                var dur = a.RunningSince is { } rs ? now - rs : TimeSpan.Zero;
+                if (dur >= AgentStateMachine.DonePeekThreshold)
+                {
+                    EmitPeekAndSync(new PeekEvent($"agent.done.{a.Id}.{now.ToUnixTimeSeconds()}", "agents", "Task done", a.Title), now);
+                }
+            }
+            _prevAgentStates[a.Id] = a.State;
+        }
+    }
+
+    private void CheckBuildPeeks(IReadOnlyList<GitHubBuild> builds, DateTimeOffset now)
+    {
+        foreach (var b in builds)
+        {
+            if (_prevBuildStates.TryGetValue(b.Id, out var prev) && prev != b.State)
+            {
+                if (b.State == GitHubBuildState.Failed)
+                {
+                    EmitPeekAndSync(new PeekEvent($"ci.fail.{b.Id}", "actions", "CI failed", $"{b.RepoName} · {b.Branch}", PeekPriority.Critical, ActionUrl: b.Url), now);
+                }
+                else if (b.State == GitHubBuildState.Passed && b.IsMine && (now - b.StartedAt) >= TimeSpan.FromSeconds(60))
+                {
+                    EmitPeekAndSync(new PeekEvent($"ci.pass.{b.Id}", "actions", "CI passed", $"{b.RepoName} · {b.Branch}", ActionUrl: b.Url), now);
+                }
+            }
+            _prevBuildStates[b.Id] = b.State;
+        }
+    }
+
+    private void CheckMeetingPeeks(MeetingEvent? meeting, DateTimeOffset now)
+    {
+        if (meeting is null || string.IsNullOrWhiteSpace(meeting.JoinUrl)) return;
+        var rem = meeting.StartDate - now;
+        if (rem <= TimeSpan.FromMinutes(5) && rem > TimeSpan.Zero && _firedMeetingPeeks.Add(meeting.Id))
+        {
+            EmitPeekAndSync(new PeekEvent(
+                $"meeting.{meeting.Id}", "meetings", meeting.Title,
+                $"Starts in {Math.Max(1, (int)Math.Ceiling(rem.TotalMinutes))}m",
+                Duration: TimeSpan.FromSeconds(8),
+                ActionTitle: "Join",
+                ActionUrl: meeting.JoinUrl), now);
+        }
+    }
+
+    private void EmitPeekAndSync(PeekEvent ev, DateTimeOffset now)
+    {
+        _peeks.Enqueue(ev, now);
+        Sync.EventLog.Append(ev.Id, ev.ModuleId, ev.Title, ev.Message, ev.Priority == PeekPriority.Critical ? "critical" : "normal", now);
+    }
+
+    private Task<SyncSnapshot> BuildSyncSnapshotAsync()
+    {
+        IslandViewSnapshot snap;
+        lock (_lock) snap = Current;
+        var now = DateTimeOffset.UtcNow;
+
+        var readings = new List<SyncUsageReading>();
+        foreach (var u in snap.Usage)
+        {
+            var (kind, group) = u.Window switch
+            {
+                "Week" => ("weekly", (string?)null),
+                null or "" or "5-hour" => ("session5h", (string?)null),
+                var custom => ("modelGroup", custom),
+            };
+            readings.Add(new SyncUsageReading
+            {
+                AccountId = u.Provider.ToLowerInvariant().Replace(' ', '-'),
+                AccountName = u.Provider,
+                CapturedAt = snap.UsageUpdatedAt ?? now,
+                Fraction = u.IsTokenCount ? Math.Min(1.0, (u.Tokens ?? 0) / 100_000.0) : Math.Clamp(u.Fraction, 0, 1),
+                Group = group,
+                IsEstimated = u.IsBetaSource || u.IsTokenCount,
+                Kind = kind,
+                Provider = u.Kind switch
+                {
+                    UsageProvider.Claude => "claude",
+                    UsageProvider.Codex => "codex",
+                    _ => "antigravity",
+                },
+                ResetsAt = u.ResetsIn is { } r ? now + r : null,
+            });
+        }
+
+        var agents = snap.Agents.Select(a => new SyncAgentStatus
+        {
+            Id = a.Id,
+            Title = a.Title,
+            ProjectName = Path.GetFileName(a.Cwd),
+            State = a.State switch
+            {
+                AgentSessionState.Waiting => "waiting",
+                AgentSessionState.Done => "done",
+                _ => "running",
+            },
+            UpdatedAt = a.UpdatedAt,
+        }).ToList();
+
+        return Task.FromResult(new SyncSnapshot
+        {
+            GeneratedAt = now,
+            Readings = readings,
+            Agents = agents,
+            Mac = BuildSyncMacStatus(snap, now),
+        });
+    }
+
+    private static SyncMacStatus BuildSyncMacStatus(IslandViewSnapshot snap, DateTimeOffset now)
+    {
+        var (vol, muted) = AudioEndpointService.ReadSpeaker();
+        SyncNowPlaying? np = snap.NowPlaying is { } p
+            ? new SyncNowPlaying
+            {
+                Title = p.Title,
+                Artist = string.IsNullOrWhiteSpace(p.Artist) ? null : p.Artist,
+                Album = p.Album,
+                AppName = p.AppName,
+                ArtworkBase64 = p.ArtworkBytes is { Length: > 0 } b ? Convert.ToBase64String(b) : null,
+                DurationSeconds = p.DurationSeconds,
+                ElapsedSeconds = p.CurrentElapsed(now),
+                IsPlaying = p.IsPlaying,
+                Timestamp = p.Timestamp ?? now,
+            }
+            : null;
+
+        var timerStatus = snap.Timer.Running ? "running" :
+            (snap.Timer.Remaining < snap.Timer.Duration && snap.Timer.Remaining > TimeSpan.Zero ? "paused" : "idle");
+
+        return new SyncMacStatus
+        {
+            Volume = vol,
+            IsMuted = muted,
+            HasDndShortcut = false,
+            NowPlaying = np,
+            Timer = new SyncTimerStatus
+            {
+                Mode = "countdown",
+                Status = timerStatus,
+                RemainingSeconds = snap.Timer.Remaining.TotalSeconds,
+                TotalSeconds = snap.Timer.Duration.TotalSeconds,
+                TargetDate = snap.Timer.Running ? now + snap.Timer.Remaining : null,
+            },
+        };
+    }
+
+    private Task HandleIncomingBeamAsync(SyncBeamPayload payload, string sourceLabel = "Linked Device", bool fromPeerLoop = false)
+    {
+        if (!fromPeerLoop)
+        {
+            Sync.Peers.MarkInboundBeamSeen(payload.Id);
+        }
+        var now = DateTimeOffset.Now;
+        if (payload.Kind == "file" && !string.IsNullOrWhiteSpace(payload.FileBase64))
+        {
+            try
+            {
+                var bytes = Convert.FromBase64String(payload.FileBase64);
+                var docs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Ufuq", "Beamed");
+                Directory.CreateDirectory(docs);
+                var safeName = string.Join("_", payload.Title.Split(Path.GetInvalidFileNameChars()));
+                if (string.IsNullOrWhiteSpace(safeName)) safeName = $"beamed-{payload.Id}";
+                var path = UniqueDestinationPath(docs, safeName);
+                File.WriteAllBytes(path, bytes);
+                AddTrayPaths([path]);
+                lock (_lock) _peeks.Enqueue(new PeekEvent($"beam.in.{payload.Id}", "beam", $"Beamed from {sourceLabel}", Path.GetFileName(path)), now);
+            }
+            catch { }
+        }
+        else if (!string.IsNullOrWhiteSpace(payload.Text))
+        {
+            _lastRemoteClipboardText = payload.Text;
+            NativeWin32.TryWriteClipboardText(payload.Text);
+            RecordClipboard(payload.Text, fromRemote: true);
+            if (payload.Kind == "link" && Uri.TryCreate(payload.Text, UriKind.Absolute, out var u) && u.Scheme is "http" or "https")
+            {
+                TrayHookHelpers.OpenPath(u.ToString());
+            }
+            lock (_lock) _peeks.Enqueue(new PeekEvent($"beam.in.{payload.Id}", "beam", $"Beamed from {sourceLabel}", payload.Title), now);
+        }
+        StateChanged?.Invoke();
+        return Task.CompletedTask;
+    }
+
+    private static string UniqueDestinationPath(string dir, string filename)
+    {
+        var candidate = Path.Combine(dir, filename);
+        if (!File.Exists(candidate)) return candidate;
+        var stem = Path.GetFileNameWithoutExtension(filename);
+        var ext = Path.GetExtension(filename);
+        for (var i = 2; i <= 999; i++)
+        {
+            candidate = Path.Combine(dir, $"{stem} {i}{ext}");
+            if (!File.Exists(candidate)) return candidate;
+        }
+        return Path.Combine(dir, $"{Guid.NewGuid():N}-{filename}");
+    }
+
+    private async Task<SyncCommandAck> HandleRemoteCommandAsync(SyncCommand cmd)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var ok = true;
+        string? msg = null;
+
+        switch (cmd.Kind)
+        {
+            case "setVolume" when cmd.Value is double v:
+                ok = AudioEndpointService.SetSpeakerVolume(v);
+                msg = ok ? "Volume updated" : "Audio device unavailable";
+                break;
+            case "toggleMute":
+                ok = AudioEndpointService.ToggleSpeakerMute();
+                msg = ok ? "Mute toggled" : "Audio device unavailable";
+                break;
+            case "mediaPlayPause":
+                await ToggleMediaPlayPauseAsync();
+                msg = "Playback toggled";
+                break;
+            case "mediaNext":
+                await NextMediaAsync();
+                msg = "Skipped next";
+                break;
+            case "mediaPrevious":
+                await PrevMediaAsync();
+                msg = "Skipped previous";
+                break;
+            case "mediaSeek" when cmd.Value is double sec:
+                await SeekMediaAsync(sec);
+                msg = "Seeked";
+                break;
+            case "timerToggle":
+                ToggleTimer();
+                msg = "Timer toggled";
+                break;
+            case "timerReset":
+                ResetTimer();
+                msg = "Timer reset";
+                break;
+            case "lockScreen":
+                ok = NativeWin32.LockWorkStation();
+                msg = ok ? "Locked PC" : "Lock failed";
+                break;
+            default:
+                ok = false;
+                msg = $"Unsupported on Windows: {cmd.Kind}";
+                break;
+        }
+
+        IslandViewSnapshot snap;
+        lock (_lock) snap = Current;
+        return new SyncCommandAck
+        {
+            GeneratedAt = now,
+            Ok = ok,
+            Message = msg,
+            Mac = BuildSyncMacStatus(snap, now),
+        };
+    }
+
+    private void AdvanceTimer(DateTimeOffset now)
+    {
+        if (!_timerRunning) return;
+        var prev = _timerLastTick ?? now;
+        var dt = now - prev;
+        _timerLastTick = now;
+        _timerRemaining -= dt;
+        if (_timerRemaining <= TimeSpan.Zero)
+        {
+            _timerRemaining = TimeSpan.Zero;
+            _timerRunning = false;
+            _timerLastTick = null;
+            EmitPeekAndSync(new PeekEvent(
+                $"timer.done.{now.ToUnixTimeSeconds()}",
+                "timer",
+                "Timer finished",
+                $"{(int)_timerDuration.TotalMinutes} min session complete",
+                PeekPriority.Critical), now);
+        }
+    }
+
+    private void CheckPrayerPeeks(DateTimeOffset now)
+    {
+        var snap = PrayerSnapshots.At(now, _settings.Location, _settings.Calculation, _prayerCalc);
+        if (snap is null) return;
+        var rem = snap.Next.Remaining(now);
+        var zone = _settings.Location.TimeZone;
+        if (rem > TimeSpan.Zero && rem <= TimeSpan.FromMinutes(10))
+        {
+            var preId = $"prayer.pre.{snap.Next.Prayer.Key()}.{snap.Date}";
+            if (_firedPrayerPeeks.TryAdd(preId, now))
+            {
+                EmitPeekAndSync(new PeekEvent(
+                    preId, "prayer", snap.Next.DisplayName,
+                    $"in {PrayerFormat.Spoken(rem)}, at {PrayerFormat.Clock(snap.Next.Time, zone)}"), now);
+            }
+        }
+        else if (rem == TimeSpan.Zero && (now - snap.Next.Time) <= TimeSpan.FromSeconds(60))
+        {
+            var adhanId = $"prayer.adhan.{snap.Next.Prayer.Key()}.{snap.Date}";
+            if (_firedPrayerPeeks.TryAdd(adhanId, now))
+            {
+                EmitPeekAndSync(new PeekEvent(
+                    adhanId, "prayer", snap.Next.DisplayName,
+                    $"Time for {snap.Next.DisplayName}, {PrayerFormat.Clock(snap.Next.Time, zone)}",
+                    PeekPriority.Critical), now);
+            }
+        }
+    }
+
+    private void EnqueueThresholdPeeks(IReadOnlyList<AiUsageSample> prev, IReadOnlyList<AiUsageSample> curr, DateTimeOffset now)
+    {
+        var before = prev.Where(s => !s.IsTokenCount).ToDictionary(s => $"{s.Provider}|{s.Window}");
+        foreach (var s in curr.Where(x => !x.IsTokenCount))
+        {
+            if (!before.TryGetValue($"{s.Provider}|{s.Window}", out var old)) continue;
+            var alert = UsageThresholds.Default.Alert(old.Fraction, old.ResetsIn is { } r1 ? now + r1 : null, s.Fraction, s.ResetsIn is { } r2 ? now + r2 : null);
+            if (alert is null) continue;
+            var pct = (int)(s.Fraction * 100);
+            var label = string.IsNullOrEmpty(s.Window) ? s.Provider : $"{s.Provider} {s.Window}";
+            var (title, msg, prio) = alert switch
+            {
+                UsageAlert.ReachedCritical => ($"{label} at {pct}%", "Usage passed 95 percent", PeekPriority.Critical),
+                UsageAlert.ReachedWarning => ($"{label} at {pct}%", "Usage passed 80 percent", PeekPriority.Normal),
+                _ => ($"{label} reset", "A new usage window started", PeekPriority.Normal),
+            };
+            EmitPeekAndSync(new PeekEvent($"ai.{label}.{alert}.{now.ToUnixTimeSeconds()}", "ai", title, msg, prio), now);
+        }
+    }
+
+    private IslandViewSnapshot BuildSnapshot(DateTimeOffset now)
+    {
+        _peeks.Tick(now);
+        _machine.SetPeek(_peeks.Current);
+
+        if (_activeHud is not null && now >= _hudUntil) _activeHud = null;
+        _machine.SetHud(_activeHud);
+
+        var prayer = PrayerSnapshots.At(now, _settings.Location, _settings.Calculation, _prayerCalc);
+        var progress = prayer is not null
+            ? PrayerSnapshots.Progress(prayer, now, _prayerCalc, _settings.Location, _settings.Calculation)
+            : 0f;
+        var localDate = prayer?.Date ?? DateOnly.FromDateTime(now.LocalDateTime);
+        var hijri = HijriCalendarHelper.Of(localDate);
+
+        var activities = new List<LiveActivity>();
+        if (prayer is not null)
+        {
+            var zone = _settings.Location.TimeZone;
+            var rem = prayer.Next.Remaining(now);
+            var text = rem < TimeSpan.FromMinutes(10)
+                ? $"{prayer.Next.DisplayName} {PrayerFormat.Countdown(rem)}"
+                : $"{prayer.Next.DisplayName} {PrayerFormat.Clock(prayer.Next.Time, zone)}";
+            activities.Add(new LiveActivity(
+                "prayer", "prayer", ActivitySource.Prayer, text,
+                $"{prayer.Next.DisplayName} in {PrayerFormat.Spoken(rem)}",
+                Deadline: prayer.Next.Time,
+                IsAlert: rem <= TimeSpan.FromMinutes(10)));
+        }
+
+        var aiActivity = BuildAiActivity(_usage);
+        if (aiActivity is not null) activities.Add(aiActivity);
+
+        if (BuildAgentActivity(_agents, now) is { } agAct) activities.Add(agAct);
+        if (BuildActionsActivity(_builds, now) is { } ghAct) activities.Add(ghAct);
+        if (BuildMeetingActivity(_nextMeeting, now) is { } mtAct) activities.Add(mtAct);
+
+        if (_timerRunning)
+        {
+            activities.Add(new LiveActivity(
+                "timer", "timer", ActivitySource.Timer,
+                $"Timer {new TimerSnapshot(true, _timerRemaining, _timerDuration).Formatted}",
+                $"Timer {(int)_timerRemaining.TotalMinutes} minutes remaining"));
+        }
+
+        if (_nowPlaying is { IsPlaying: true } np)
+        {
+            activities.Add(new LiveActivity("nowPlaying", "nowPlaying", ActivitySource.NowPlaying, np.WingText, $"Playing {np.WingText}"));
+        }
+
+        var wings = _arbiter.Layout(activities, now);
+
+        var showAgents = _agents.Count > 0;
+        var showActions = _builds.Count > 0;
+        var showMeetings = _nextMeeting is not null || _mediaDevices.IsMicInUse || _mediaDevices.IsCameraInUse;
+        var showTranscribe = _speech.IsRecording || !string.IsNullOrWhiteSpace(_speech.Transcript);
+
+        var items = new List<(BentoWidgetId, BentoWidgetSpan)>();
+        var prefs = _settings.Widgets;
+        foreach (var id in prefs.Order)
+        {
+            if (!_editMode && prefs.Hidden.Contains(id)) continue;
+            if (!_editMode && id == BentoWidgetId.Battery && !_battery.Present) continue;
+            if (!_editMode && id == BentoWidgetId.Agents && !showAgents) continue;
+            if (!_editMode && id == BentoWidgetId.Actions && !showActions) continue;
+            if (!_editMode && id == BentoWidgetId.Meetings && !showMeetings) continue;
+            if (!_editMode && id == BentoWidgetId.Transcribe && !showTranscribe) continue;
+            items.Add((id, prefs.SpanOf(id)));
+        }
+        if (items.Count == 0)
+        {
+            items.Add((BentoWidgetId.Prayer, new BentoWidgetSpan(2, 2)));
+            items.Add((BentoWidgetId.Ai, new BentoWidgetSpan(2, 2)));
+        }
+        var plan = BentoGridPlanner.Pack(items);
+        var trayShown = _trayDoc.Items.Count > 0 || _trayRevealed;
+
+        return new IslandViewSnapshot
+        {
+            Mode = _machine.Kind,
+            ExpandOrigin = _machine.Origin,
+            Wings = wings,
+            Peek = _peeks.Current,
+            Hud = _activeHud,
+            Prayer = prayer,
+            PrayerProgress = progress,
+            Hijri = hijri,
+            Usage = _usage,
+            UsageUpdatedAt = _usageUpdatedAt,
+            Agents = _agents,
+            Builds = _builds,
+            NextMeeting = _nextMeeting,
+            MediaDevices = _mediaDevices,
+            TranscribeRecording = _speech.IsRecording,
+            Transcript = _speech.Transcript,
+            TranscribeStatus = _speech.StatusMessage,
+            Timer = new TimerSnapshot(_timerRunning, _timerRemaining, _timerDuration),
+            NowPlaying = _nowPlaying,
+            CpuPercent = _cpu,
+            RamPercent = _ram,
+            StayAwake = _stayAwake,
+            Battery = _battery,
+            ClipboardItems = _clipboard.ToList(),
+            TrayItems = _trayDoc.Items.ToList(),
+            IsTrayRowShown = trayShown,
+            BentoPlan = plan,
+            Settings = _settings,
+            IsEditMode = _editMode,
+            IsPhoneSyncRunning = Sync.IsRunning,
+            LinkedPeers = Sync.Peers.Peers.Select(p => new LinkedPeerView(
+                p.Id,
+                p.DisplayName,
+                p.Status == PeerLinkStatus.Live,
+                SyncPeerManager.MapUsageSamples(p.Snapshot, now),
+                SyncPeerManager.MapAgentSessions(p.Snapshot))).ToList(),
+        };
+    }
+
+    private static LiveActivity? BuildAgentActivity(IReadOnlyList<AgentSession> agents, DateTimeOffset now)
+    {
+        var waiting = agents.Where(a => a.State == AgentSessionState.Waiting).ToList();
+        if (waiting.Count > 0)
+        {
+            var text = waiting.Count == 1 ? $"{waiting[0].Title} · Needs input" : $"{waiting.Count} need input";
+            return new LiveActivity("agents", "agents", ActivitySource.Agent, text, text, IsAlert: true);
+        }
+        var running = agents.Where(a => a.State == AgentSessionState.Running).ToList();
+        if (running.Count > 0)
+        {
+            var text = running.Count == 1 ? running[0].Title : $"{running.Count} agents running";
+            return new LiveActivity("agents", "agents", ActivitySource.Agent, text, text);
+        }
+        var done = agents.FirstOrDefault(a => a.State == AgentSessionState.Done && (now - (a.FinishedAt ?? a.UpdatedAt)) <= AgentStateMachine.DoneWingWindow);
+        return done is not null ? new LiveActivity("agents", "agents", ActivitySource.Agent, $"{done.Title} · Done", "Agent task done") : null;
+    }
+
+    private static LiveActivity? BuildActionsActivity(IReadOnlyList<GitHubBuild> builds, DateTimeOffset now)
+    {
+        var running = builds.FirstOrDefault(b => b.State == GitHubBuildState.Running);
+        if (running is not null) return new LiveActivity("actions", "actions", ActivitySource.Other, $"{running.RepoName} · CI", "CI running");
+        var failed = builds.FirstOrDefault(b => b.State == GitHubBuildState.Failed && (now - b.UpdatedAt) <= TimeSpan.FromMinutes(10));
+        if (failed is not null) return new LiveActivity("actions", "actions", ActivitySource.Other, $"{failed.RepoName} · Failed", "CI failed", IsAlert: true);
+        var passed = builds.FirstOrDefault(b => b.State == GitHubBuildState.Passed && b.IsMine && (now - b.UpdatedAt) <= TimeSpan.FromMinutes(5));
+        return passed is not null ? new LiveActivity("actions", "actions", ActivitySource.Other, $"{passed.RepoName} · Passed", "CI passed") : null;
+    }
+
+    private static LiveActivity? BuildMeetingActivity(MeetingEvent? m, DateTimeOffset now)
+    {
+        if (m is null) return null;
+        if (m.StartDate <= now && m.EndDate > now)
+        {
+            var prov = m.Provider?.DisplayName() ?? "Meeting";
+            return new LiveActivity("meetings", "meetings", ActivitySource.Other, $"In {prov}", $"In {m.Title}");
+        }
+        var rem = m.StartDate - now;
+        if (rem <= TimeSpan.FromMinutes(15) && rem > TimeSpan.Zero)
+        {
+            var mins = Math.Max(1, (int)Math.Ceiling(rem.TotalMinutes));
+            var alert = rem <= TimeSpan.FromMinutes(5) && !string.IsNullOrWhiteSpace(m.JoinUrl);
+            var text = alert ? $"Join · {mins}m" : $"{m.Title} · {mins}m";
+            return new LiveActivity("meetings", "meetings", ActivitySource.Other, text, text, IsAlert: alert);
+        }
+        return null;
+    }
+
+    private static LiveActivity? BuildAiActivity(IReadOnlyList<AiUsageSample> samples)
+    {
+        var worstLimit = samples.Where(s => !s.IsTokenCount).OrderByDescending(s => s.Fraction).FirstOrDefault();
+        if (worstLimit is not null)
+        {
+            var pct = (int)(worstLimit.Fraction * 100);
+            var name = worstLimit.Provider.Split(' ')[0];
+            return new LiveActivity(
+                "ai.usage", "ai", ActivitySource.AiUsage, $"{name} {pct}%",
+                $"{worstLimit.Provider} {pct} percent used",
+                UsageFraction: worstLimit.Fraction,
+                IsAlert: worstLimit.Fraction >= 0.8);
+        }
+
+        var topToken = samples.Where(s => s.IsTokenCount).OrderByDescending(s => s.Tokens ?? 0).FirstOrDefault();
+        if (topToken is null) return null;
+        var tok = topToken.Tokens ?? 0L;
+        var shortName = topToken.Provider.Split(' ')[0];
+        return new LiveActivity(
+            "ai.usage", "ai", ActivitySource.AiUsage, $"{shortName} {TokenFormat.Compact(tok)}",
+            $"{topToken.Provider} {TokenFormat.Spoken(tok)}");
+    }
+
+    private static List<AiUsageSample> LoadUsage(DesktopSettings settings, DateTimeOffset now)
+    {
+        var outList = new List<AiUsageSample>();
+        var dirs = settings.ClaudeDirs.Count > 0 ? settings.ClaudeDirs : [ClaudeLogParser.DefaultConfigDir()];
+        foreach (var dir in dirs)
+        {
+            var report = ClaudeLogParser.Parse(dir);
+            if (report is null) continue;
+            var block = report.CurrentBlock(now);
+            var weekly = report.WeeklyTokens(now).Total;
+            outList.Add(new AiUsageSample(
+                ClaudeLogParser.AccountLabel(dir),
+                UsageProvider.Claude,
+                0.0,
+                block is not null && block.End > now ? block.End - now : null,
+                "5h",
+                block?.Tokens.Total ?? 0L,
+                weekly > 0 ? weekly : null));
+        }
+
+        var codex = CodexParser.Parse(now: now);
+        if (codex is not null && codex.Readings.Count > 0)
+        {
+            var worst = codex.Readings.OrderByDescending(r => r.Snapshot.Fraction).First();
+            var resetsIn = worst.Snapshot.ResetsAt is { } r && r > now ? r - now : (TimeSpan?)null;
+            outList.Add(new AiUsageSample("Codex", UsageProvider.Codex, worst.Snapshot.Fraction, resetsIn, worst.Kind.ShortLabel));
+        }
+
+        var ag = AntigravityParser.Parse(now: now);
+        if (ag is not null)
+        {
+            outList.Add(new AiUsageSample(
+                "Antigravity",
+                UsageProvider.Antigravity,
+                0.0,
+                null,
+                "5h",
+                ag.Tokens,
+                ag.WeeklyTokens > 0 ? ag.WeeklyTokens : null,
+                IsBetaSource: true));
+        }
+
+        return outList;
+    }
+
+    private static BatteryInfo ReadBattery()
+    {
+        if (!NativeWin32.GetSystemPowerStatus(out var st)) return new BatteryInfo(false, 100, false, "AC");
+        var noBattery = (st.BatteryFlag & 128) != 0 || st.BatteryLifePercent == 255;
+        if (noBattery) return new BatteryInfo(false, 100, true, "AC");
+        var charging = st.ACLineStatus == 1;
+        var pct = Math.Clamp((int)st.BatteryLifePercent, 0, 100);
+        var text = charging ? $"{pct}% · Charging" : (st.BatteryLifeTime > 0 ? $"{pct}% · {st.BatteryLifeTime / 3600}h {(st.BatteryLifeTime % 3600) / 60}m" : $"{pct}%");
+        return new BatteryInfo(true, pct, charging, text);
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        Sync.Dispose();
+        _hudMonitor.Dispose();
+        _dragMonitor.Dispose();
+        _speech.Dispose();
+        if (_stayAwake) NativeWin32.SetStayAwake(false);
+    }
+}

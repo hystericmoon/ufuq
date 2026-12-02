@@ -158,6 +158,8 @@ fun UfuqCompanionApp(
     val settings by graph.settings.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
     val rawSyncState by graph.sync.state.collectAsStateWithLifecycle()
     val pairing by graph.pairings.pairing.collectAsStateWithLifecycle(initialValue = null)
+    val savedHosts by graph.pairings.pairings.collectAsStateWithLifecycle(initialValue = emptyList())
+    val hostStates by graph.sync.hostStates.collectAsStateWithLifecycle()
     val syncUiState = remember(rawSyncState, pairing) { rawSyncState.toCompanionUi(pairing) }
 
     val rawMedia by graph.media.state.collectAsStateWithLifecycle()
@@ -263,15 +265,6 @@ fun UfuqCompanionApp(
             telemetry = withContext(Dispatchers.IO) { SystemMonitor.sample(context) }
             now = Instant.now()
             delay(10_000L)
-        }
-    }
-
-    val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
@@ -780,6 +773,10 @@ fun UfuqCompanionApp(
                             onToggleDnd = toggleDnd,
                             onToggleFocus = toggleFocusTimerAction,
                             onOpenSettings = { selectedTab = CompanionTab.SETTINGS },
+                            savedHosts = savedHosts,
+                            activeHostId = pairing?.deviceId,
+                            hostStates = hostStates,
+                            onSelectHost = { id -> scope.launch { graph.pairings.select(id) } },
                         )
                     },
                     bottomBar = {
@@ -920,7 +917,7 @@ fun UfuqCompanionApp(
                                                 showToast(err ?: "Send failed")
                                             } else {
                                                 when (val res = graph.sync.sendBeam(beam)) {
-                                                    is UsageResult.Available -> showToast("Sent \"${item.title}\" to Mac")
+                                                    is UsageResult.Available -> showToast("Sent \"${item.title}\" to Desktop")
                                                     is UsageResult.Unavailable -> showToast(res.reason)
                                                 }
                                             }
@@ -938,7 +935,7 @@ fun UfuqCompanionApp(
                                                 createdAt = Instant.now(),
                                             )
                                             when (val res = graph.sync.sendBeam(payload)) {
-                                                is UsageResult.Available -> showToast("Sent clip to Mac")
+                                                is UsageResult.Available -> showToast("Sent clip to Desktop")
                                                 is UsageResult.Unavailable -> showToast(res.reason)
                                             }
                                         }
@@ -954,7 +951,7 @@ fun UfuqCompanionApp(
                                                 createdAt = Instant.now(),
                                             )
                                             when (val res = graph.sync.sendBeam(payload)) {
-                                                is UsageResult.Available -> showToast("Sent \"${note.title}\" to Mac")
+                                                is UsageResult.Available -> showToast("Sent \"${note.title}\" to Desktop")
                                                 is UsageResult.Unavailable -> showToast(res.reason)
                                             }
                                         }
@@ -1027,6 +1024,13 @@ fun UfuqCompanionApp(
                                     onToggleAlerts = { agent, usage ->
                                         scope.launch { graph.settings.update { it.copy(agentAlertsEnabled = agent, usageAlertsEnabled = usage) } }
                                     },
+                                    onToggleBackgroundSync = { enabled ->
+                                        scope.launch { graph.settings.update { it.copy(backgroundSyncEnabled = enabled) } }
+                                    },
+                                    savedHosts = savedHosts,
+                                    hostStates = hostStates,
+                                    onSelectHost = { id -> scope.launch { graph.pairings.select(id) } },
+                                    onForgetHost = { id -> scope.launch { graph.pairings.forget(id) } },
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .verticalScroll(rememberScrollState())
@@ -1111,7 +1115,7 @@ private fun WelcomeOnboardingScreen(
                 color = scheme.onSurface,
             )
             Text(
-                text = "Your Mac & Android companion for AI usage, coding agent alerts, instant file beam, media controls, and a Dynamic Island overlay.",
+                text = "Your Mac, Windows & Android companion for AI usage, coding agent alerts, instant file beam, media controls, and a Dynamic Island overlay.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = scheme.onSurfaceVariant,
             )
@@ -1162,7 +1166,7 @@ private fun WelcomeOnboardingScreen(
             ) {
                 Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.size(8.dp))
-                Text("Pair with Mac")
+                Text("Pair with Desktop")
             }
 
             Button(

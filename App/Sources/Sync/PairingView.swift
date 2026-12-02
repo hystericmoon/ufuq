@@ -4,12 +4,17 @@ import UfuqCore
 
 struct PairingView: View {
     @ObservedObject var service: SyncService = .shared
+    @ObservedObject var peerManager: SyncPeerManager = .shared
     var overrideShareEnabled: Bool? = nil
     @AppStorage(AppSettings.syncKey) private var shareEnabled = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmingUnpair = false
     @State private var showPairingCode = false
     @State private var copiedCode = false
+    @State private var peerCodeInput = ""
+    @State private var linkingPeer = false
+    @State private var peerFeedback: String? = nil
+    @State private var peerFeedbackIsError = false
 
     private var isSharingOn: Bool {
         overrideShareEnabled ?? shareEnabled
@@ -30,6 +35,10 @@ struct PairingView: View {
                 pairedView
             } else {
                 unpairedView
+            }
+            if overrideShareEnabled == nil {
+                Divider()
+                linkedComputersSection
             }
         }
         .controlSize(.large)
@@ -247,6 +256,140 @@ struct PairingView: View {
                 .announcement: Self.forgottenMessage,
                 .priority: NSAccessibilityPriorityLevel.high.rawValue,
             ])
+    }
+
+    private var linkedComputersSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Linked Computers", systemImage: "laptopcomputer.and.iphone")
+                    .font(.headline)
+                Spacer()
+                if !peerManager.peers.isEmpty {
+                    Text("\(peerManager.livePeers.count)/\(peerManager.peers.count) live")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if peerManager.peers.isEmpty {
+                Text("Paste a pairing code from Ufuq on Windows or another Mac to link File Beam, clipboard, and tagged alerts in 1 step.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(spacing: 8) {
+                    ForEach(peerManager.peers) { peer in
+                        HStack(spacing: 10) {
+                            Circle()
+                                .fill(peer.status.isLive ? Color.green : Color.orange)
+                                .frame(width: 8, height: 8)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(peer.displayName)
+                                    .font(.callout.weight(.medium))
+                                Text(peer.status.label)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button {
+                                peerManager.refreshPeer(deviceId: peer.id)
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Reconnect")
+
+                            Button(role: .destructive) {
+                                peerManager.disconnectPeer(deviceId: peer.id)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Disconnect \(peer.displayName)")
+                        }
+                        .padding(10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color.primary.opacity(0.05))
+                        )
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                TextField("Paste ufuq://pair#… code", text: $peerCodeInput)
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(linkingPeer)
+                Button(linkingPeer ? "Linking…" : "Link") {
+                    linkFromInput()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(linkingPeer || peerCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            if let peerFeedback {
+                Text(peerFeedback)
+                    .font(.caption)
+                    .foregroundStyle(peerFeedbackIsError ? Color.red : Color.green)
+            }
+        }
+    }
+
+    private func linkFromInput() {
+        let code = peerCodeInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !code.isEmpty else { return }
+        linkingPeer = true
+        peerFeedback = nil
+        if !shareEnabled {
+            shareEnabled = true
+            service.apply()
+        }
+        Task {
+            let result = await peerManager.linkComputer(
+                rawText: code,
+                selfDeviceId: service.selfDeviceID,
+                localPairing: { service.pairingPayload() }
+            )
+            linkingPeer = false
+            switch result {
+            case .success(let payload):
+                peerCodeInput = ""
+                peerFeedbackIsError = false
+                peerFeedback = "Linked with \(payload.name ?? payload.host)!"
+            case .failure(let err):
+                peerFeedbackIsError = true
+                peerFeedback = err.localizedDescription
+            }
+        }
+    }
+}
+
+struct LinkedComputersSummaryRow: View {
+    @ObservedObject var peerManager: SyncPeerManager = .shared
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "desktopcomputer")
+                .foregroundStyle(peerManager.livePeers.isEmpty ? Color.secondary : Color.green)
+            Text(summaryText)
+                .font(.callout)
+                .foregroundStyle(peerManager.peers.isEmpty ? .secondary : .primary)
+            Spacer()
+            Button("Manage…") {
+                openWindow(id: "pair-phone")
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+    }
+
+    private var summaryText: String {
+        if peerManager.peers.isEmpty {
+            return "No linked computers yet"
+        }
+        let names = peerManager.peers.map(\.displayName).joined(separator: ", ")
+        return "Linked: \(names) (\(peerManager.livePeers.count)/\(peerManager.peers.count) live)"
     }
 }
 

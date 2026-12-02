@@ -64,10 +64,14 @@ public struct PairingPayload: Codable, Equatable, Sendable {
     public static func decode(_ data: Data) throws -> PairingPayload {
         let payload: PairingPayload
         do { payload = try SyncCoding.decode(PairingPayload.self, from: data) } catch { throw PairingError.malformed }
-        guard payload.v == SyncProtocol.version else { throw PairingError.unsupportedVersion(payload.v) }
-        guard payload.keyData?.count == keyLength else { throw PairingError.invalidKey }
-        guard (1...65535).contains(payload.port) else { throw PairingError.invalidPort }
-        guard !payload.deviceId.isEmpty else { throw PairingError.malformed }
-        return payload
+        return try payload.validated()
+    }
+
+    public func validated() throws -> PairingPayload {
+        guard v == SyncProtocol.version else { throw PairingError.unsupportedVersion(v) }
+        guard keyData?.count == Self.keyLength else { throw PairingError.invalidKey }
+        guard (1...65535).contains(port) else { throw PairingError.invalidPort }
+        guard !deviceId.isEmpty, !host.isEmpty else { throw PairingError.malformed }
+        return self
     }
 }

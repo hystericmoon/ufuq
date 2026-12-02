@@ -55,6 +55,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             prayerAlertsEnabled = p[PRAYER_ALERTS] ?: d.prayerAlertsEnabled,
             agentAlertsEnabled = p[AGENT_ALERTS] ?: d.agentAlertsEnabled,
             usageAlertsEnabled = p[USAGE_ALERTS] ?: d.usageAlertsEnabled,
+            backgroundSyncEnabled = p[BACKGROUND_SYNC] ?: d.backgroundSyncEnabled,
         )
     }
 
@@ -82,6 +83,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         p[PRAYER_ALERTS] = s.prayerAlertsEnabled
         p[AGENT_ALERTS] = s.agentAlertsEnabled
         p[USAGE_ALERTS] = s.usageAlertsEnabled
+        p[BACKGROUND_SYNC] = s.backgroundSyncEnabled
     }
 
     private companion object {
@@ -108,5 +110,6 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val PRAYER_ALERTS = booleanPreferencesKey("prayer_alerts")
         val AGENT_ALERTS = booleanPreferencesKey("agent_alerts")
         val USAGE_ALERTS = booleanPreferencesKey("usage_alerts")
+        val BACKGROUND_SYNC = booleanPreferencesKey("background_sync")
     }
 }

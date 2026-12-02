@@ -1,0 +1,94 @@
+<Window
+    x:Class="Ufuq.App.UI.FloatingNowPlayingWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Now Playing — Ufuq">
+
+    <Border x:Name="RootCard"
+            CornerRadius="18"
+            Background="#EE0A0A0D"
+            Padding="12"
+            PointerPressed="OnCardPointerPressed"
+            PointerMoved="OnCardPointerMoved"
+            PointerReleased="OnCardPointerReleased">
+        <Grid RowSpacing="8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="44" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0"
+                        Width="44"
+                        Height="44"
+                        CornerRadius="10"
+                        Background="#1AFFFFFF">
+                    <Grid>
+                        <FontIcon x:Name="ArtPlaceholder" Glyph="&#xEC4F;" FontSize="18" Foreground="#FF8E8E93" />
+                        <Image x:Name="ArtImage" Stretch="UniformToFill" />
+                    </Grid>
+                </Border>
+
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock x:Name="TitleText"
+                               Text="Nothing playing"
+                               Foreground="#FFFFFFFF"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="ArtistText"
+                               Text="Windows Media"
+                               Foreground="#FFA1A1A6"
+                               FontSize="11"
+                               TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+
+                <Button Grid.Column="2"
+                        Click="OnCloseClicked"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Padding="6"
+                        VerticalAlignment="Top">
+                    <FontIcon Glyph="&#xE711;" FontSize="11" Foreground="#FFA1A1A6" />
+                </Button>
+            </Grid>
+
+            <Grid Grid.Row="1" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel VerticalAlignment="Center" Spacing="4">
+                    <Slider x:Name="SeekSlider"
+                            Minimum="0"
+                            Maximum="100"
+                            ValueChanged="OnSeekChanged"
+                            Padding="0" />
+                    <TextBlock x:Name="TimeText"
+                               Text="0:00 / 0:00"
+                               Foreground="#FF8E8E93"
+                               FontSize="10" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button Click="OnPrevClicked" Background="#1CFFFFFF" BorderThickness="0" Padding="7,5" CornerRadius="8">
+                        <FontIcon Glyph="&#xE892;" FontSize="11" Foreground="#FFFFFFFF" />
+                    </Button>
+                    <Button x:Name="PlayPauseBtn" Click="OnPlayPauseClicked" Background="#FF4FD1A5" BorderThickness="0" Padding="8,5" CornerRadius="8">
+                        <FontIcon x:Name="PlayPauseIcon" Glyph="&#xE768;" FontSize="11" Foreground="#FF000000" />
+                    </Button>
+                    <Button Click="OnNextClicked" Background="#1CFFFFFF" BorderThickness="0" Padding="7,5" CornerRadius="8">
+                        <FontIcon Glyph="&#xE893;" FontSize="11" Foreground="#FFFFFFFF" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

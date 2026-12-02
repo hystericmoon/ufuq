@@ -58,6 +58,7 @@ public struct SyncRouter: Sendable {
 
     public typealias BeamReceivedHandler = @Sendable (SyncBeamPayload) async -> Void
     public typealias CommandHandler = @Sendable (SyncCommand) async -> SyncCommandResult
+    public typealias PeerReceivedHandler = @Sendable (PairingPayload) async -> SyncPeerAck
 
     private let sealer: SyncSealer
     private let log: SyncEventLog
@@ -68,6 +69,7 @@ public struct SyncRouter: Sendable {
     private let beamStore: SyncBeamStore?
     private let onBeamReceived: BeamReceivedHandler?
     private let onCommand: CommandHandler?
+    private let onPeerReceived: PeerReceivedHandler?
     private let replayGuard = SyncReplayGuard()
 
     public init(sealer: SyncSealer, log: SyncEventLog, content: @escaping ContentProvider,
@@ -76,7 +78,8 @@ public struct SyncRouter: Sendable {
                 onAuthenticated: AuthenticatedHandler? = nil,
                 beamStore: SyncBeamStore? = nil,
                 onBeamReceived: BeamReceivedHandler? = nil,
-                onCommand: CommandHandler? = nil) {
+                onCommand: CommandHandler? = nil,
+                onPeerReceived: PeerReceivedHandler? = nil) {
         self.sealer = sealer
         self.log = log
         self.content = content
@@ -86,6 +89,7 @@ public struct SyncRouter: Sendable {
         self.beamStore = beamStore
         self.onBeamReceived = onBeamReceived
         self.onCommand = onCommand
+        self.onPeerReceived = onPeerReceived
     }
 
     /// The `X-Ufuq-Client` value trimmed, without control characters and cut to
@@ -160,6 +164,19 @@ public struct SyncRouter: Sendable {
                 }
                 let result = await onCommand?(command) ?? SyncCommandResult(ok: false, message: "Remote command handler unavailable")
                 return try ok(SyncCommandAck(generatedAt: now(), ok: result.ok, message: result.message, mac: result.mac))
+            case "/v1/peer":
+                guard request.method == "POST" else { return HTTPResponse(status: 405) }
+                guard let plain = try? sealer.open(request.body),
+                      let peerReq = try? SyncCoding.decode(SyncPeerRequest.self, from: plain),
+                      let validPayload = try? peerReq.payload.validated() else {
+                    return HTTPResponse(status: 400)
+                }
+                guard abs(at.timeIntervalSince(peerReq.createdAt)) <= SyncProtocol.maxClockSkew else {
+                    return HTTPResponse(status: 400)
+                }
+                let ack = await onPeerReceived?(validPayload)
+                    ?? SyncPeerAck(accepted: false, deviceId: "", generatedAt: now())
+                return try ok(ack)
             default:
                 return HTTPResponse(status: 404)
             }

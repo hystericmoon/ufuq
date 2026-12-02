@@ -1165,17 +1165,39 @@ struct AITile: View {
     let rows: [AIUsageRow]
     var cols: Int = 2
     var rowsCount: Int = 2
+    @ObservedObject private var peerManager = SyncPeerManager.shared
+    @State private var selectedPeerID: String? = nil
 
     private var isCompact: Bool { rowsCount == 1 }
+    private var activePeer: LinkedPeerState? {
+        guard let selectedPeerID else { return nil }
+        return peerManager.livePeers.first(where: { $0.id == selectedPeerID })
+    }
+    private var activeRows: [AIUsageRow] {
+        if let peer = activePeer {
+            return SyncPeerManager.aiRows(from: peer.snapshot, now: Date())
+        }
+        return rows
+    }
     private var visibleRows: [AIUsageRow] {
-        rows.filter { !($0.provider == .codex && $0.isUnavailable) }
+        activeRows.filter { !($0.provider == .codex && $0.isUnavailable) }
     }
 
     var body: some View {
         let shownRows = visibleRows
         let trailing = (isCompact && cols <= 2 && shownRows.count > 2) ? "+\(shownRows.count - 2) more" : nil
         VStack(alignment: .leading, spacing: isCompact ? 5 : 8) {
-            TileLabel(title: "AI usage", trailing: trailing)
+            HStack(spacing: 6) {
+                TileLabel(title: "AI usage", trailing: trailing)
+                if !peerManager.livePeers.isEmpty {
+                    Spacer(minLength: 4)
+                    PeerEnvironmentSwitcher(
+                        localTitle: "This Mac",
+                        peers: peerManager.livePeers,
+                        selectedPeerID: $selectedPeerID
+                    )
+                }
+            }
             if shownRows.isEmpty {
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: 4) {
@@ -1766,6 +1788,20 @@ struct AgentsTile: View {
     let now: Date
     var cols: Int = 1
     var rows: Int = 1
+    @ObservedObject private var peerManager = SyncPeerManager.shared
+    @State private var selectedPeerID: String? = nil
+
+    private var activePeer: LinkedPeerState? {
+        guard let selectedPeerID else { return nil }
+        return peerManager.livePeers.first(where: { $0.id == selectedPeerID })
+    }
+
+    private var activeSessions: [AgentSession] {
+        if let peer = activePeer {
+            return SyncPeerManager.agentSessions(from: peer.snapshot)
+        }
+        return sessions
+    }
 
     private var maxRows: Int {
         if rows >= 2 && cols >= 3 { return 8 }
@@ -1774,15 +1810,25 @@ struct AgentsTile: View {
     }
 
     private var usesTwoColumns: Bool {
-        cols >= 3 && sessions.count > 2
+        cols >= 3 && activeSessions.count > 2
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            TileLabel(
-                title: "Agents",
-                trailing: sessions.count > maxRows ? "+\(sessions.count - maxRows) more" : nil)
-            let shown = Array(sessions.prefix(maxRows))
+            HStack(spacing: 6) {
+                TileLabel(
+                    title: "Agents",
+                    trailing: activeSessions.count > maxRows ? "+\(activeSessions.count - maxRows) more" : nil)
+                if !peerManager.livePeers.isEmpty {
+                    Spacer(minLength: 4)
+                    PeerEnvironmentSwitcher(
+                        localTitle: "This Mac",
+                        peers: peerManager.livePeers,
+                        selectedPeerID: $selectedPeerID
+                    )
+                }
+            }
+            let shown = Array(activeSessions.prefix(maxRows))
             if usesTwoColumns {
                 LazyVGrid(
                     columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
@@ -1801,6 +1847,40 @@ struct AgentsTile: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Agents")
+    }
+}
+
+private struct PeerEnvironmentSwitcher: View {
+    let localTitle: String
+    let peers: [LinkedPeerState]
+    @Binding var selectedPeerID: String?
+
+    var body: some View {
+        HStack(spacing: 3) {
+            pill(title: localTitle, id: nil)
+            ForEach(peers) { peer in
+                pill(title: peer.displayName, id: peer.id)
+            }
+        }
+    }
+
+    private func pill(title: String, id: String?) -> some View {
+        let selected = selectedPeerID == id
+        return Button {
+            selectedPeerID = id
+        } label: {
+            Text(title)
+                .font(.system(size: 9.5, weight: selected ? .semibold : .medium))
+                .lineLimit(1)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    Capsule()
+                        .fill(selected ? Color.accentColor.opacity(0.24) : Color.primary.opacity(0.08))
+                )
+                .foregroundStyle(selected ? Tokens.textPrimary : Tokens.textSecondary)
+        }
+        .buttonStyle(.plain)
     }
 }
 
