@@ -7,8 +7,12 @@
     <string name="tile_description">%1$s in %2$s</string>
     <string name="channel_live_update">Next prayer</string>
     <string name="channel_live_update_description">A quiet, always-visible countdown to the next prayer.</string>
-    <string name="island_notification_title">Ufuq island is on</string>
-    <string name="island_notification_text">Showing the next prayer over other apps. Turn it off in Settings.</string>
+    <string name="channel_island_active">Island overlay</string>
+    <string name="channel_island_active_description">Minimal background notice required by Android while the floating Island is enabled.</string>
+    <string name="channel_companion_alerts">Desktop &amp; AI alerts</string>
+    <string name="channel_companion_alerts_description">Event-driven notifications when AI agents need input, usage limits are reached, or files arrive.</string>
+    <string name="island_notification_title">Ufuq Island is active</string>
+    <string name="island_notification_text">Ready for desktop alerts and media. Turn off in Settings.</string>
 
     <!-- Island -->
     <string name="island_close">Close island</string>
@@ -67,7 +71,7 @@
     <!-- Settings -->
     <string name="back">Back</string>
     <string name="settings_live_update">Live Update chip</string>
-    <string name="settings_live_update_hint">Next prayer in the status bar and lock screen. Works with TalkBack; stays on while the island is on.</string>
+    <string name="settings_live_update_hint">Optional next-prayer countdown in the status bar and lock screen.</string>
     <string name="settings_overlay">Island overlay</string>
     <string name="settings_overlay_hint">A small island at the camera, over other apps.</string>
     <string name="settings_overlay_hint_needs_permission">Needs permission to display over other apps. Off by default.</string>
@@ -195,31 +199,31 @@
     <string name="sync_peek_needs_input">Claude needs input</string>
     <string name="sync_peek_task_done">Task done</string>
 
-    <string name="sync_settings_section">Mac</string>
-    <string name="sync_settings_pair">Pair with your Mac</string>
-    <string name="sync_settings_pair_hint">See your AI limits and agent status on this phone, over your Wi-Fi.</string>
+    <string name="sync_settings_section">Desktop</string>
+    <string name="sync_settings_pair">Pair with your Desktop</string>
+    <string name="sync_settings_pair_hint">See your AI limits, agents, and files on this phone over Wi-Fi.</string>
     <string name="sync_settings_paired">Paired with %1$s</string>
-    <string name="sync_settings_paired_unnamed">your Mac</string>
-    <string name="sync_settings_forget">Forget this Mac</string>
+    <string name="sync_settings_paired_unnamed">your Desktop</string>
+    <string name="sync_settings_forget">Forget this Desktop</string>
 
-    <string name="pair_title">Pair with your Mac</string>
-    <string name="pair_intro">On your Mac, open Ufuq in the menu bar and choose Pair phone…. A QR code appears. Keep both devices on the same Wi-Fi.</string>
+    <string name="pair_title">Pair with your Desktop</string>
+    <string name="pair_intro">On your Mac or Windows PC, open Ufuq and choose Pair phone…. A QR code appears. Keep both devices on the same Wi-Fi.</string>
     <string name="pair_step_scan">Scan the QR code</string>
     <string name="pair_camera_why">Ufuq uses the camera only on this screen, to read the QR code. Nothing is recorded or saved.</string>
     <string name="pair_scan_button">Scan with camera</string>
     <string name="pair_camera_allow">Allow camera and scan</string>
     <string name="pair_camera_denied">Camera access is off. Allow it in Android settings, or paste the pairing code below.</string>
-    <string name="pair_camera_preview_description">Camera view. Hold your phone so the QR code on your Mac is inside it.</string>
+    <string name="pair_camera_preview_description">Camera view. Hold your phone so the QR code on your desktop is inside it.</string>
     <string name="pair_camera_stop">Stop scanning</string>
     <string name="pair_step_paste">Or paste the pairing code</string>
-    <string name="pair_paste_hint">On the Mac, choose Copy pairing code, then paste it here.</string>
+    <string name="pair_paste_hint">On your desktop, choose Copy pairing code, then paste it here.</string>
     <string name="pair_paste_label">Pairing code</string>
     <string name="pair_paste_button">Pair</string>
     <string name="pair_paste_from_clipboard">Paste from clipboard</string>
     <string name="pair_error_invalid">That is not a Ufuq pairing code.</string>
     <string name="pair_error_unsupported">This code is from a different version of Ufuq. Update both apps.</string>
     <string name="pair_done_title">Paired with %1$s</string>
-    <string name="pair_done_hint">Your AI limits and agent status now show in the island.</string>
+    <string name="pair_done_hint">Your AI limits, agents, and files now sync with the island.</string>
     <string name="pair_done_button">Done</string>
 
     <!-- Updates (sideload self-updater) -->

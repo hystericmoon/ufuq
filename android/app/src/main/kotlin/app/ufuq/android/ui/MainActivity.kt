@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
         intent ?: return
         if (intent.action == ACTION_ALLOW_MEDIA) openMediaAccess.value = true
         if (intent.getBooleanExtra(EXTRA_OPEN_PAIRING, false)) pairRequests++
+        if (intent.getBooleanExtra(EXTRA_OPEN_TRAY, false)) openTrayRequests++
 
         if (intent.action == Intent.ACTION_VIEW) {
             val data = intent.dataString
@@ -137,5 +138,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val ACTION_ALLOW_MEDIA = "app.ufuq.android.action.ALLOW_MEDIA"
         const val EXTRA_OPEN_PAIRING = "app.ufuq.android.extra.OPEN_PAIRING"
+        const val EXTRA_OPEN_TRAY = "app.ufuq.android.extra.OPEN_TRAY"
     }
 }

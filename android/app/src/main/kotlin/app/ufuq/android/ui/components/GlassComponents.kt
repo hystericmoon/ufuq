@@ -223,10 +223,10 @@ fun HostStatusTopBar(
     val scheme = MaterialTheme.colorScheme
 
     val (dotColor, statusText) = when (syncState) {
-        CompanionSyncUiState.Unpaired -> scheme.primary to "Pair Mac"
+        CompanionSyncUiState.Unpaired -> scheme.primary to "Pair Desktop"
         is CompanionSyncUiState.Connecting -> ufuq.warning to "Connecting…"
         is CompanionSyncUiState.Live -> scheme.tertiary to syncState.hostName
-        is CompanionSyncUiState.Unreachable -> ufuq.warning to "Mac offline"
+        is CompanionSyncUiState.Unreachable -> ufuq.warning to "Desktop offline"
         is CompanionSyncUiState.PairAgain -> scheme.error to "Pair again"
     }
 

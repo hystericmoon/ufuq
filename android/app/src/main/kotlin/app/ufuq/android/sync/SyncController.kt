@@ -66,8 +66,13 @@ class SyncController(
 
     private val _beamItems = MutableSharedFlow<SyncBeamItem>(extraBufferCapacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
-    /** Items beamed from Mac that haven't been processed yet. */
+    /** Items beamed from desktop that haven't been processed yet. */
     val beamItems: SharedFlow<SyncBeamItem> = _beamItems
+
+    private val _freshBeamItems = MutableSharedFlow<SyncBeamItem>(extraBufferCapacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Newly beamed items received after initial sync (for tap-to-open notifications). */
+    val freshBeamItems: SharedFlow<SyncBeamItem> = _freshBeamItems
 
     private val nudge = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
@@ -173,11 +178,12 @@ class SyncController(
             }
         }
 
-        suspend fun syncBeamList(c: SyncClient) {
+        suspend fun syncBeamList(c: SyncClient, isFresh: Boolean) {
             val list = (c.beamItems() as? UsageResult.Available)?.value ?: return
             list.items.forEach { item ->
                 if (seenBeamIds.add(item.id)) {
                     _beamItems.tryEmit(item)
+                    if (isFresh) _freshBeamItems.tryEmit(item)
                 }
             }
         }
@@ -197,7 +203,7 @@ class SyncController(
                         previousAgents = snapshot.agents
                         if (!beamSynced) {
                             beamSynced = true
-                            syncBeamList(client)
+                            syncBeamList(client, isFresh = false)
                         }
                         val nextWaitMs = if (snapshot.mac?.nowPlaying?.isPlaying == true || snapshot.mac?.timer?.status == "running") {
                             minOf(snapshotInterval.toMillis(), 5_000L)
@@ -236,7 +242,7 @@ class SyncController(
                         batch.events.forEach(_events::tryEmit)
                         batch.events.mapNotNull { SyncMapper.peek(it, now) }.forEach(_peeks::tryEmit)
                         if (batch.events.any { it.moduleId == "beam" }) {
-                            syncBeamList(client)
+                            syncBeamList(client, isFresh = true)
                         }
                         if (batch.events.isEmpty()) delay(EMPTY_POLL_GAP_MS)
                     }

@@ -224,7 +224,7 @@ private fun MediaLyricsDeck(
                     icon = Icons.Rounded.MusicNote,
                     title = "Nothing Playing Right Now",
                     description = if (isMacRemote) {
-                        "Play music on your Mac (Spotify, Apple Music, YouTube, etc.) to see live controls and synced lyrics here."
+                        "Play music on your desktop (Spotify, Apple Music, YouTube, etc.) to see live controls and synced lyrics here."
                     } else {
                         "Play music in Spotify, YouTube Music, Apple Music, or your browser. Album-art lighting and live synced lyrics will appear automatically."
                     },
@@ -394,7 +394,7 @@ private fun StatusAndControlsDeck(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item(key = "droplets_grid") {
-            SectionHeader(title = if (isMacRemote) "Mac Remote & Controls" else "Quick Controls")
+            SectionHeader(title = if (isMacRemote) "Desktop Remote & Controls" else "Quick Controls")
             Spacer(Modifier.height(10.dp))
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
@@ -403,9 +403,9 @@ private fun StatusAndControlsDeck(
                 ) {
                     ControlBentoTile(
                         icon = Icons.Rounded.DoNotDisturbOn,
-                        title = if (isMacRemote) "Silence Mac" else "Silence / DND",
+                        title = if (isMacRemote) "Silence Desktop" else "Silence / DND",
                         subtitle = when {
-                            !effectiveDndReady -> if (isMacRemote) "Set Shortcut on Mac" else "Grant access"
+                            !effectiveDndReady -> if (isMacRemote) "Set Shortcut on Desktop" else "Grant access"
                             effectiveDndActive -> "Active"
                             else -> "Off"
                         },
@@ -417,7 +417,7 @@ private fun StatusAndControlsDeck(
                     )
                     ControlBentoTile(
                         icon = if (effectiveMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                        title = if (isMacRemote) "Mute Mac" else "Mute Media",
+                        title = if (isMacRemote) "Mute Desktop" else "Mute Media",
                         subtitle = if (effectiveMuted) "Muted" else "${(effectiveVolumeFraction * 100).toInt()}% vol",
                         accent = if (effectiveMuted) ufuq.critical else ufuq.horizonCyan,
                         isActive = effectiveMuted,
@@ -435,7 +435,7 @@ private fun StatusAndControlsDeck(
                     ) {
                         Icon(
                             imageVector = if (effectiveMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                            contentDescription = if (isMacRemote) "Mac volume" else "Media volume",
+                            contentDescription = if (isMacRemote) "Desktop volume" else "Media volume",
                             tint = ufuq.horizonCyan,
                             modifier = Modifier.size(20.dp),
                         )
@@ -445,7 +445,7 @@ private fun StatusAndControlsDeck(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
-                                    text = if (isMacRemote) "Mac Volume" else "Phone Volume",
+                                    text = if (isMacRemote) "Desktop Volume" else "Phone Volume",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
@@ -511,7 +511,7 @@ private fun StatusAndControlsDeck(
                     ) {
                         ControlBentoTile(
                             icon = Icons.Rounded.Lock,
-                            title = "Lock Mac",
+                            title = "Lock Desktop",
                             subtitle = "Instant screen lock",
                             accent = ufuq.critical,
                             isActive = false,
@@ -545,7 +545,7 @@ private fun StatusAndControlsDeck(
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Text(
-                                        text = "Mac Shortcuts",
+                                        text = "Desktop Shortcuts",
                                         style = MaterialTheme.typography.titleSmall,
                                     )
                                 }

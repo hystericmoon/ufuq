@@ -14,12 +14,13 @@ class SettingsRepositoryTest {
         PreferenceDataStoreFactory.create { Files.createTempFile("ufuq", ".preferences_pb").also { Files.delete(it) }.toFile() },
     )
 
-    @Test fun defaultsAreJakartaKemenagLiveUpdateOnOverlayOff() = runTest {
+    @Test fun defaultsAreJakartaKemenagLiveUpdateOffOverlayOff() = runTest {
         val s = repo().current()
         assertEquals("Jakarta", s.cityName)
         assertEquals(CalcMethod.KEMENAG, s.method)
-        assertTrue(s.liveUpdateEnabled)
+        assertFalse(s.liveUpdateEnabled)
         assertFalse(s.overlayEnabled)
+        assertFalse(s.backgroundSyncEnabled)
         assertEquals(10, s.adhanLeadMinutes)
     }
 

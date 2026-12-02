@@ -4,13 +4,19 @@ import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -59,10 +65,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -90,6 +98,8 @@ import app.ufuq.android.R
 import app.ufuq.android.media.MediaFormat
 import app.ufuq.core.PeekEvent
 import app.ufuq.core.UsageLevel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /** The island is always black, like the camera it wraps, so these do not follow the theme (spec: android.* tokens). */
@@ -848,8 +858,8 @@ fun IslandPeek(event: PeekEvent, onDismiss: () -> Unit, onHold: (Boolean) -> Uni
 }
 
 /**
- * Everything the overlay window draws. Switching mode fades and scales the content only (the
- * window is resized once, by the service); with Reduce motion it is a plain cross-fade.
+ * Everything the overlay window draws. Switching mode morphs with an elastic jelly spring
+ * (squash-and-stretch + bouncy size transform); with Reduce motion it is a plain cross-fade.
  */
 @Composable
 fun IslandContent(
@@ -867,21 +877,114 @@ fun IslandContent(
     reduceMotion: Boolean = LocalReduceMotion.current,
     onSeek: (Float) -> Unit = {},
     placement: IslandGeometry.Placement = IslandGeometry.Placement(IslandGeometry.PILL_PADDING_DP, IslandGeometry.DEFAULT_PILL_DP),
+    onTransitionSettled: (IslandMode) -> Unit = {},
 ) {
-    AnimatedContent(
-        targetState = mode,
-        modifier = modifier,
+    val transition = updateTransition(targetState = mode, label = "island")
+    val settledCallback by rememberUpdatedState(onTransitionSettled)
+    val jellyScaleX = remember { Animatable(1f) }
+    val jellyScaleY = remember { Animatable(1f) }
+
+    LaunchedEffect(mode, reduceMotion) {
+        if (reduceMotion) {
+            jellyScaleX.snapTo(1f)
+            jellyScaleY.snapTo(1f)
+            return@LaunchedEffect
+        }
+        val expanding = mode != IslandMode.Collapsed
+        if (expanding) {
+            // Stretch wide quickly while height lags & overshoots like liquid jelly.
+            jellyScaleX.snapTo(0.84f)
+            jellyScaleY.snapTo(0.76f)
+            coroutineScope {
+                launch {
+                    jellyScaleX.animateTo(
+                        1f,
+                        spring(dampingRatio = 0.56f, stiffness = 430f),
+                    )
+                }
+                launch {
+                    jellyScaleY.animateTo(
+                        1f,
+                        spring(dampingRatio = 0.50f, stiffness = 340f),
+                    )
+                }
+            }
+        } else {
+            // Subtle horizontal squish & rebound when collapsing back into the camera pill.
+            jellyScaleX.snapTo(1.12f)
+            jellyScaleY.snapTo(0.88f)
+            coroutineScope {
+                launch {
+                    jellyScaleX.animateTo(
+                        1f,
+                        spring(dampingRatio = 0.50f, stiffness = 460f),
+                    )
+                }
+                launch {
+                    jellyScaleY.animateTo(
+                        1f,
+                        spring(dampingRatio = 0.54f, stiffness = 420f),
+                    )
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(transition.isRunning, transition.currentState, transition.targetState) {
+        if (!transition.isRunning && transition.currentState == transition.targetState) {
+            settledCallback(transition.targetState)
+        }
+    }
+
+    transition.AnimatedContent(
+        modifier = modifier.graphicsLayer {
+            scaleX = jellyScaleX.value
+            scaleY = jellyScaleY.value
+            transformOrigin = TransformOrigin(0.5f, 0f)
+        },
         contentKey = { it::class },
         transitionSpec = {
-            val enter = if (reduceMotion) {
-                fadeIn(tween(150))
+            if (reduceMotion) {
+                ContentTransform(
+                    fadeIn(tween(150)),
+                    fadeOut(tween(150)),
+                    sizeTransform = SizeTransform(clip = false) { _, _ -> snap() },
+                )
             } else {
-                fadeIn(tween(120)) + scaleIn(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.9f, transformOrigin = TransformOrigin(0.5f, 0f))
+                val enter = fadeIn(tween(160, delayMillis = 35)) +
+                    scaleIn(
+                        animationSpec = spring(dampingRatio = 0.62f, stiffness = 390f),
+                        initialScale = 0.68f,
+                        transformOrigin = TransformOrigin(0.5f, 0f),
+                    ) +
+                    slideInVertically(
+                        animationSpec = spring(dampingRatio = 0.64f, stiffness = 380f),
+                        initialOffsetY = { -it / 5 },
+                    )
+                val exit = fadeOut(tween(110)) +
+                    scaleOut(
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
+                        targetScale = 0.62f,
+                        transformOrigin = TransformOrigin(0.5f, 0f),
+                    ) +
+                    slideOutVertically(
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
+                        targetOffsetY = { -it / 6 },
+                    )
+                ContentTransform(
+                    targetContentEnter = enter,
+                    initialContentExit = exit,
+                    sizeTransform = SizeTransform(clip = false) { _, _ ->
+                        spring(
+                            dampingRatio = 0.62f,
+                            stiffness = 360f,
+                            visibilityThreshold = IntSize.VisibilityThreshold,
+                        )
+                    },
+                )
             }
-            ContentTransform(enter, fadeOut(tween(if (reduceMotion) 150 else 70)), sizeTransform = SizeTransform(clip = false) { _, _ -> snap() })
         },
         contentAlignment = Alignment.TopCenter,
-        label = "island",
     ) { target ->
         when (target) {
             IslandMode.Collapsed -> if (pill != null) IslandPill(pill, gapDp, onPillClick, placement = placement)

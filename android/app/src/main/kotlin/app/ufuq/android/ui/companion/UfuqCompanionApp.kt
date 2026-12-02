@@ -266,15 +266,6 @@ fun UfuqCompanionApp(
         }
     }
 
-    val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
-
     // Focus timer state (mirrors Mac TimerModule when paired, or local 25m Pomodoro fallback)
     var localFocusTimer by remember { mutableStateOf(FocusTimerState()) }
     LaunchedEffect(localFocusTimer.isRunning, isMacRemote) {
@@ -920,7 +911,7 @@ fun UfuqCompanionApp(
                                                 showToast(err ?: "Send failed")
                                             } else {
                                                 when (val res = graph.sync.sendBeam(beam)) {
-                                                    is UsageResult.Available -> showToast("Sent \"${item.title}\" to Mac")
+                                                    is UsageResult.Available -> showToast("Sent \"${item.title}\" to Desktop")
                                                     is UsageResult.Unavailable -> showToast(res.reason)
                                                 }
                                             }
@@ -938,7 +929,7 @@ fun UfuqCompanionApp(
                                                 createdAt = Instant.now(),
                                             )
                                             when (val res = graph.sync.sendBeam(payload)) {
-                                                is UsageResult.Available -> showToast("Sent clip to Mac")
+                                                is UsageResult.Available -> showToast("Sent clip to Desktop")
                                                 is UsageResult.Unavailable -> showToast(res.reason)
                                             }
                                         }
@@ -954,7 +945,7 @@ fun UfuqCompanionApp(
                                                 createdAt = Instant.now(),
                                             )
                                             when (val res = graph.sync.sendBeam(payload)) {
-                                                is UsageResult.Available -> showToast("Sent \"${note.title}\" to Mac")
+                                                is UsageResult.Available -> showToast("Sent \"${note.title}\" to Desktop")
                                                 is UsageResult.Unavailable -> showToast(res.reason)
                                             }
                                         }
@@ -1026,6 +1017,9 @@ fun UfuqCompanionApp(
                                     onSelectColorTheme = { color -> scope.launch { graph.settings.update { it.copy(colorTheme = color) } } },
                                     onToggleAlerts = { agent, usage ->
                                         scope.launch { graph.settings.update { it.copy(agentAlertsEnabled = agent, usageAlertsEnabled = usage) } }
+                                    },
+                                    onToggleBackgroundSync = { enabled ->
+                                        scope.launch { graph.settings.update { it.copy(backgroundSyncEnabled = enabled) } }
                                     },
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -1111,7 +1105,7 @@ private fun WelcomeOnboardingScreen(
                 color = scheme.onSurface,
             )
             Text(
-                text = "Your Mac & Android companion for AI usage, coding agent alerts, instant file beam, media controls, and a Dynamic Island overlay.",
+                text = "Your Mac, Windows & Android companion for AI usage, coding agent alerts, instant file beam, media controls, and a Dynamic Island overlay.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = scheme.onSurfaceVariant,
             )
@@ -1162,7 +1156,7 @@ private fun WelcomeOnboardingScreen(
             ) {
                 Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.size(8.dp))
-                Text("Pair with Mac")
+                Text("Pair with Desktop")
             }
 
             Button(

@@ -26,6 +26,7 @@ import app.ufuq.android.travel.TravelController
 import android.net.ConnectivityManager
 import app.ufuq.android.island.AndroidIslandStrings
 import app.ufuq.android.sync.AndroidSyncStrings
+import app.ufuq.android.sync.CompanionAlerts
 import app.ufuq.android.sync.NsdMacLocator
 import app.ufuq.android.sync.PairingStore
 import app.ufuq.android.sync.SyncAgentModule
@@ -119,6 +120,21 @@ class AppGraph(val context: Context) {
                 runCatching { companionRepository.recordSyncEvent(event) }
             }
         }
+        scope.launch {
+            sync.peeks.collect { event ->
+                runCatching {
+                    CompanionAlerts.postIfEnabled(context, event, currentSettings())
+                }
+            }
+        }
+        scope.launch(Dispatchers.IO) {
+            sync.freshBeamItems.collect { item ->
+                runCatching {
+                    val hostName = pairings.current()?.let { p -> p.name?.takeIf { it.isNotBlank() } ?: p.host } ?: "Desktop"
+                    CompanionAlerts.postBeamReceived(context, item.title, item.kind, item.id, hostName)
+                }
+            }
+        }
         scope.launch(Dispatchers.IO) {
             sync.beamItems.collect { item ->
                 runCatching {
@@ -135,7 +151,7 @@ class AppGraph(val context: Context) {
                                 mimeType = item.mimeType ?: "application/octet-stream",
                                 uriString = uri.toString(),
                                 byteSize = item.byteSize,
-                                sourceLabel = "Mac",
+                                sourceLabel = "Desktop",
                             )
                         }
                         "link" -> {
@@ -145,17 +161,17 @@ class AppGraph(val context: Context) {
                                 mimeType = "text/uri-list",
                                 textContent = url,
                                 byteSize = url.length.toLong(),
-                                sourceLabel = "Mac",
+                                sourceLabel = "Desktop",
                             )
-                            companionRepository.addClipboardClip(url, originLabel = "Mac")
+                            companionRepository.addClipboardClip(url, originLabel = "Desktop")
                         }
                         "clipboard" -> {
                             val text = item.text ?: item.title
-                            companionRepository.addClipboardClip(text, originLabel = "Mac")
+                            companionRepository.addClipboardClip(text, originLabel = "Desktop")
                             if (item.id.startsWith("auto-clip-")) {
                                 withContext(Dispatchers.Main) {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(ClipData.newPlainText("Ufuq Mac Clipboard", text))
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Ufuq Desktop Clipboard", text))
                                 }
                             }
                         }

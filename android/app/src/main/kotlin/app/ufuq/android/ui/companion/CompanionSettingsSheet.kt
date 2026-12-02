@@ -96,6 +96,7 @@ fun CompanionSettingsSheet(
     onDismiss: () -> Unit,
     onTogglePrayerEnabled: (Boolean) -> Unit = {},
     onOpenAdhan: () -> Unit = {},
+    onToggleBackgroundSync: (Boolean) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -124,6 +125,7 @@ fun CompanionSettingsSheet(
             onSelectTheme = onSelectTheme,
             onSelectColorTheme = onSelectColorTheme,
             onToggleAlerts = onToggleAlerts,
+            onToggleBackgroundSync = onToggleBackgroundSync,
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
@@ -155,6 +157,7 @@ fun CompanionSettingsContent(
     modifier: Modifier = Modifier,
     onTogglePrayerEnabled: (Boolean) -> Unit = {},
     onOpenAdhan: () -> Unit = {},
+    onToggleBackgroundSync: (Boolean) -> Unit = {},
     showHeader: Boolean = false,
 ) {
     val ufuq = LocalUfuqColors.current
@@ -193,7 +196,12 @@ fun CompanionSettingsContent(
                         .toggleable(
                             value = settings.overlayEnabled,
                             role = Role.Switch,
-                            onValueChange = onToggleOverlay,
+                            onValueChange = { enabled ->
+                                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                                onToggleOverlay(enabled)
+                            },
                         )
                         .padding(horizontal = 4.dp, vertical = 10.dp)
                         .testTag("toggle_island_overlay"),
@@ -220,42 +228,6 @@ fun CompanionSettingsContent(
                         }
                     }
                     LiquidGlassSwitch(checked = settings.overlayEnabled, onCheckedChange = null)
-                }
-
-                Spacer(Modifier.height(8.dp))
-                HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
-                Spacer(Modifier.height(8.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .toggleable(
-                            value = settings.liveUpdateEnabled,
-                            role = Role.Switch,
-                            onValueChange = onToggleLiveUpdate,
-                        )
-                        .padding(horizontal = 4.dp, vertical = 10.dp)
-                        .testTag("toggle_live_update"),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f).padding(end = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = scheme.primary)
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(stringResource(R.string.settings_live_update), style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = stringResource(R.string.settings_live_update_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    LiquidGlassSwitch(checked = settings.liveUpdateEnabled, onCheckedChange = null)
                 }
 
                 Spacer(Modifier.height(8.dp))
@@ -369,6 +341,45 @@ fun CompanionSettingsContent(
                 if (settings.prayerEnabled) {
                     Spacer(Modifier.height(8.dp))
                     HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
+                    Spacer(Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .toggleable(
+                                value = settings.liveUpdateEnabled,
+                                role = Role.Switch,
+                                onValueChange = { enabled ->
+                                    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    onToggleLiveUpdate(enabled)
+                                },
+                            )
+                            .padding(horizontal = 4.dp, vertical = 10.dp)
+                            .testTag("toggle_live_update"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f).padding(end = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = scheme.primary)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(stringResource(R.string.settings_live_update), style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = stringResource(R.string.settings_live_update_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        LiquidGlassSwitch(checked = settings.liveUpdateEnabled, onCheckedChange = null)
+                    }
+
                     Spacer(Modifier.height(8.dp))
                     Surface(
                         onClick = onOpenAdhan,
@@ -643,6 +654,38 @@ fun CompanionSettingsContent(
                         )
                     }
                     LiquidGlassSwitch(checked = settings.usageAlertsEnabled, onCheckedChange = null)
+                }
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .toggleable(
+                            value = settings.backgroundSyncEnabled,
+                            role = Role.Switch,
+                            onValueChange = { enabled ->
+                                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                                onToggleBackgroundSync(enabled)
+                            },
+                        )
+                        .padding(horizontal = 4.dp, vertical = 8.dp)
+                        .testTag("toggle_background_sync"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Background Desktop Sync", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "Keep alerts & File Beam active when the app and Island are closed",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    LiquidGlassSwitch(checked = settings.backgroundSyncEnabled, onCheckedChange = null)
                 }
             }
 

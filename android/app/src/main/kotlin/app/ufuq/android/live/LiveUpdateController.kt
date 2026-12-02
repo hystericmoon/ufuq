@@ -11,6 +11,7 @@ import app.ufuq.android.graph
 import app.ufuq.android.island.IslandService
 import app.ufuq.android.prayer.PrayerProgress
 import app.ufuq.android.settings.AppSettings
+import app.ufuq.android.sync.BackgroundSyncService
 import app.ufuq.core.prayer.PrayerSnapshots
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,31 +45,27 @@ class LiveUpdateController(private val context: Context, private val graph: AppG
     }
 
     /**
-     * Posts (or removes) the notification only: no alarms, no prayer extras. The island service
-     * calls it every minute. Returns the snapshot it showed, or null when nothing is shown.
-     * While the island runs the notification stays even with the Live Update setting off,
-     * because Android needs it to keep the island on screen.
+     * Posts (or removes) the optional prayer notification only: no alarms, no prayer extras.
+     * Returns the snapshot it showed, or null when disabled.
      */
     fun post(settings: AppSettings, now: Instant = Instant.now()): app.ufuq.core.prayer.PrayerSnapshot? {
         val nm = NotificationManagerCompat.from(context)
-        val island = graph.island.isShowing
-        if ((!settings.liveUpdateEnabled || !settings.prayerEnabled) && !island) {
+        if (!settings.liveUpdateEnabled || !settings.prayerEnabled) {
             nm.cancel(LiveUpdate.NOTIFICATION_ID)
             return null
         }
         graph.apply(settings)
-        val snapshot = if (settings.prayerEnabled) graph.prayer.snapshot(now) else null
+        val snapshot = graph.prayer.snapshot(now)
         val progress = snapshot?.let { snap -> graph.liveStrategies.firstNotNullOfOrNull { it.progress(now, settings, snap) } }
             ?: PrayerProgress.at(now, graph.prayer)
         if (snapshot == null || progress == null) {
-            // The island keeps its fallback notification; it cannot be removed while it runs.
-            if (!island) nm.cancel(LiveUpdate.NOTIFICATION_ID)
+            nm.cancel(LiveUpdate.NOTIFICATION_ID)
             return null
         }
         LiveUpdate.ensureChannel(context)
         if (nm.areNotificationsEnabled()) {
             try {
-                nm.notify(LiveUpdate.NOTIFICATION_ID, LiveUpdate.build(context, LiveUpdateContent(progress, snapshot.zone, ticking = island)))
+                nm.notify(LiveUpdate.NOTIFICATION_ID, LiveUpdate.build(context, LiveUpdateContent(progress, snapshot.zone, ticking = graph.island.isShowing)))
             } catch (_: SecurityException) {
                 // Permission revoked between the check and the post.
             }
@@ -109,9 +106,11 @@ class SystemEventsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == null) return
         async(context) { app ->
-        val s = app.graph.currentSettings()
-        app.graph.liveUpdate.refresh(s)
-        IslandService.sync(app, s.overlayEnabled)
+            val s = app.graph.currentSettings()
+            val isPaired = app.graph.pairings.current() != null
+            app.graph.liveUpdate.refresh(s)
+            IslandService.sync(app, s.overlayEnabled)
+            BackgroundSyncService.sync(app, s.backgroundSyncEnabled && !s.overlayEnabled && isPaired)
         }
     }
 }

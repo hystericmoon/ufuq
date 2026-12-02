@@ -40,10 +40,10 @@ class UfuqWidgetProvider : AppWidgetProvider() {
         val aiText = when (val state = graph?.sync?.state?.value) {
             is SyncState.Live -> {
                 val maxPct = state.data.snapshot.readings.maxOfOrNull { (it.fraction * 100).roundToInt() }
-                if (maxPct != null) "AI $maxPct%" else "Mac Live"
+                if (maxPct != null) "AI $maxPct%" else "Desktop Live"
             }
             is SyncState.Unpaired, null -> "Unpaired"
-            else -> "Mac Offline"
+            else -> "Desktop Offline"
         }
 
         val launchIntent = Intent(context, MainActivity::class.java)

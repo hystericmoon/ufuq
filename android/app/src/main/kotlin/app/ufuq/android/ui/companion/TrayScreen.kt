@@ -473,7 +473,7 @@ private fun BeamPane(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Quick Send to Mac",
+                                text = "Quick Send to Desktop",
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Text(
@@ -672,7 +672,7 @@ private fun TrayShelfCard(
             IconButton(onClick = onBeam, modifier = Modifier.minimumInteractiveComponentSize()) {
                 Icon(
                     imageVector = Icons.Rounded.FileUpload,
-                    contentDescription = "Send to Mac",
+                    contentDescription = "Send to Desktop",
                     tint = ufuq.horizonCyan,
                 )
             }
@@ -917,7 +917,7 @@ private fun TrayClipboardCard(
             IconButton(onClick = onBeam, modifier = Modifier.minimumInteractiveComponentSize()) {
                 Icon(
                     imageVector = Icons.Rounded.FileUpload,
-                    contentDescription = "Send to Mac",
+                    contentDescription = "Send to Desktop",
                     tint = ufuq.horizonCyan,
                 )
             }
@@ -1031,7 +1031,7 @@ private fun NotesPane(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.FileUpload,
-                                    contentDescription = "Send to Mac",
+                                    contentDescription = "Send to Desktop",
                                     tint = ufuq.horizonCyan,
                                 )
                             }
