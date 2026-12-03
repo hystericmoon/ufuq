@@ -31,6 +31,7 @@ internal sealed class MediaService
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
     private string? _lastArtKey;
     private byte[]? _lastArtBytes;
+    private NowPlayingInfo? _lastInfo;
 
     public async Task<NowPlayingInfo?> PollAsync()
     {
@@ -38,10 +39,18 @@ internal sealed class MediaService
         {
             _manager ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
             var session = _manager.GetCurrentSession();
-            if (session is null) return null;
+            if (session is null)
+            {
+                ClearCache();
+                return null;
+            }
             var playback = session.GetPlaybackInfo();
             var props = await session.TryGetMediaPropertiesAsync();
-            if (string.IsNullOrWhiteSpace(props?.Title)) return null;
+            if (string.IsNullOrWhiteSpace(props?.Title))
+            {
+                ClearCache();
+                return null;
+            }
 
             var title = props.Title.Trim();
             var artist = props.Artist?.Trim() ?? string.Empty;
@@ -61,12 +70,34 @@ internal sealed class MediaService
                 _lastArtBytes = await ReadThumbnailAsync(props.Thumbnail);
             }
 
-            return new NowPlayingInfo(title, artist, album, appName, playing, dur, elapsed, ts, _lastArtBytes);
+            if (_lastInfo is { } prev &&
+                prev.Title == title &&
+                prev.Artist == artist &&
+                prev.Album == album &&
+                prev.AppName == appName &&
+                prev.IsPlaying == playing &&
+                Nullable.Equals(prev.DurationSeconds, dur) &&
+                Nullable.Equals(prev.ElapsedSeconds, elapsed) &&
+                Nullable.Equals(prev.Timestamp, ts) &&
+                ReferenceEquals(prev.ArtworkBytes, _lastArtBytes))
+            {
+                return prev;
+            }
+
+            _lastInfo = new NowPlayingInfo(title, artist, album, appName, playing, dur, elapsed, ts, _lastArtBytes);
+            return _lastInfo;
         }
         catch
         {
             return null;
         }
+    }
+
+    private void ClearCache()
+    {
+        _lastArtKey = null;
+        _lastArtBytes = null;
+        _lastInfo = null;
     }
 
     private static async Task<byte[]?> ReadThumbnailAsync(IRandomAccessStreamReference? thumbRef)

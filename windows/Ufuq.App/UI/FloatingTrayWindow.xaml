@@ -32,15 +32,18 @@
                 </Button>
             </Grid>
 
-            <StackPanel x:Name="ItemsHost"
-                        Grid.Row="1"
-                        Spacing="6"
-                        VerticalAlignment="Center">
-                <TextBlock Text="Drop files here to hold them"
-                           Foreground="#FFA1A1A6"
-                           FontSize="11"
-                           HorizontalAlignment="Center" />
-            </StackPanel>
+            <ScrollViewer Grid.Row="1"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="ItemsHost"
+                            Spacing="6"
+                            VerticalAlignment="Top">
+                    <TextBlock Text="Drop files here to hold them"
+                               Foreground="#FFA1A1A6"
+                               FontSize="11"
+                               HorizontalAlignment="Center" />
+                </StackPanel>
+            </ScrollViewer>
         </Grid>
     </Border>
 </Window>

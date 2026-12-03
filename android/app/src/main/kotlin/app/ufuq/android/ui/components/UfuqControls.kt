@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -265,64 +266,73 @@ fun CelestialHorizonArc(
 ) {
     val ufuq = LocalUfuqColors.current
     val clampedProgress = progress.coerceIn(0.02f, 0.98f)
+    val borderColor = ufuq.glassBorder
+    val trackColor = ufuq.track
 
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val padX = if (compact) 8.dp.toPx() else 14.dp.toPx()
-        val baselineY = h * 0.84f
-        val peakY = h * 0.14f
-        val startX = padX
-        val endX = w - padX
-        val controlX = w * 0.5f
-        val controlY = peakY - (baselineY - peakY) * 0.65f
+    Spacer(
+        modifier = modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            val padX = if (compact) 8.dp.toPx() else 14.dp.toPx()
+            val baselineY = h * 0.84f
+            val peakY = h * 0.14f
+            val startX = padX
+            val endX = w - padX
+            val controlX = w * 0.5f
+            val controlY = peakY - (baselineY - peakY) * 0.65f
+            val baselineStroke = 1.dp.toPx()
+            val arcStroke = Stroke(width = strokeWidth.toPx(), cap = StrokeCap.Round)
 
-        drawLine(
-            color = ufuq.glassBorder,
-            start = Offset(padX, baselineY),
-            end = Offset(w - padX, baselineY),
-            strokeWidth = 1.dp.toPx(),
-        )
-
-        val fullArc = Path().apply {
-            moveTo(startX, baselineY)
-            quadraticTo(controlX, controlY, endX, baselineY)
-        }
-        drawPath(
-            path = fullArc,
-            color = ufuq.track,
-            style = Stroke(width = strokeWidth.toPx(), cap = StrokeCap.Round),
-        )
-
-        val steps = 32
-        val progressPath = Path()
-        var orbX = startX
-        var orbY = baselineY
-        for (i in 0..steps) {
-            val t = (i.toFloat() / steps) * clampedProgress
-            val inv = 1f - t
-            val px = inv * inv * startX + 2f * inv * t * controlX + t * t * endX
-            val py = inv * inv * baselineY + 2f * inv * t * controlY + t * t * baselineY
-            if (i == 0) progressPath.moveTo(px, py) else progressPath.lineTo(px, py)
-            if (i == steps) {
-                orbX = px
-                orbY = py
+            val fullArc = Path().apply {
+                moveTo(startX, baselineY)
+                quadraticTo(controlX, controlY, endX, baselineY)
             }
-        }
 
-        drawPath(
-            path = progressPath,
-            brush = Brush.horizontalGradient(listOf(secondaryColor, accentColor)),
-            style = Stroke(width = strokeWidth.toPx(), cap = StrokeCap.Round),
-        )
+            val steps = 32
+            val progressPath = Path()
+            var orbX = startX
+            var orbY = baselineY
+            for (i in 0..steps) {
+                val t = (i.toFloat() / steps) * clampedProgress
+                val inv = 1f - t
+                val px = inv * inv * startX + 2f * inv * t * controlX + t * t * endX
+                val py = inv * inv * baselineY + 2f * inv * t * controlY + t * t * baselineY
+                if (i == 0) progressPath.moveTo(px, py) else progressPath.lineTo(px, py)
+                if (i == steps) {
+                    orbX = px
+                    orbY = py
+                }
+            }
 
-        val orbRadius = if (compact) 4.dp.toPx() else 5.dp.toPx()
-        drawCircle(
-            color = accentColor,
-            radius = orbRadius,
-            center = Offset(orbX, orbY),
-        )
-    }
+            val progressBrush = Brush.horizontalGradient(listOf(secondaryColor, accentColor))
+            val orbRadius = if (compact) 4.dp.toPx() else 5.dp.toPx()
+            val orbCenter = Offset(orbX, orbY)
+
+            onDrawBehind {
+                drawLine(
+                    color = borderColor,
+                    start = Offset(padX, baselineY),
+                    end = Offset(w - padX, baselineY),
+                    strokeWidth = baselineStroke,
+                )
+                drawPath(
+                    path = fullArc,
+                    color = trackColor,
+                    style = arcStroke,
+                )
+                drawPath(
+                    path = progressPath,
+                    brush = progressBrush,
+                    style = arcStroke,
+                )
+                drawCircle(
+                    color = accentColor,
+                    radius = orbRadius,
+                    center = orbCenter,
+                )
+            }
+        },
+    )
 }
 
 @Composable

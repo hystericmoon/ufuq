@@ -78,8 +78,8 @@ public sealed class SqliteAntigravityReader : IAntigravityDatabaseReader
         var uri = new Uri(fullPath).AbsoluteUri + "?immutable=1";
         var connectionStrings = new[]
         {
-            new SqliteConnectionStringBuilder { DataSource = fullPath, Mode = SqliteOpenMode.ReadOnly, DefaultTimeout = 2 }.ToString(),
-            new SqliteConnectionStringBuilder { DataSource = uri, Mode = SqliteOpenMode.ReadOnly, DefaultTimeout = 2 }.ToString(),
+            new SqliteConnectionStringBuilder { DataSource = fullPath, Mode = SqliteOpenMode.ReadOnly, DefaultTimeout = 2, Pooling = false }.ToString(),
+            new SqliteConnectionStringBuilder { DataSource = uri, Mode = SqliteOpenMode.ReadOnly, DefaultTimeout = 2, Pooling = false }.ToString(),
         };
 
         foreach (var cs in connectionStrings)
@@ -105,6 +105,17 @@ public sealed class SqliteAntigravityReader : IAntigravityDatabaseReader
 
 public static partial class AntigravityParser
 {
+    private sealed record CachedConversation(
+        long Length,
+        DateTime LastWriteUtc,
+        long WalLength,
+        DateTime WalLastWriteUtc,
+        DateTimeOffset ModifiedAt,
+        long Tokens);
+
+    private static readonly object ConvCacheLock = new();
+    private static readonly Dictionary<string, CachedConversation> ConvCache = new(StringComparer.OrdinalIgnoreCase);
+
     public static readonly TimeSpan WindowLength = TimeSpan.FromHours(5);
     public static readonly TimeSpan WeekLength = TimeSpan.FromDays(7);
     public const int MaxConversations = 200;
@@ -124,6 +135,7 @@ public static partial class AntigravityParser
         DateTimeOffset? now = null)
     {
         var dir = ClaudeLogParser.ExpandTilde(configDir ?? DefaultConfigDir());
+        var useFileCache = reader is null;
         var dbReader = reader ?? new SqliteAntigravityReader();
         var summaryPath = Path.Combine(dir, "conversation_summaries.db");
         var summaries = dbReader.ReadSummaries(summaryPath);
@@ -134,7 +146,7 @@ public static partial class AntigravityParser
         var cutoff7d = resolvedNow - WeekLength;
         var activeCount = 0;
         var recent5hCount = 0;
-        var recent7d = new List<(string Id, bool In5h)>();
+        var recent7d = new List<(string Id, bool In5h, DateTimeOffset ModifiedAt)>();
 
         foreach (var row in summaries)
         {
@@ -142,26 +154,89 @@ public static partial class AntigravityParser
             if (row.ModifiedAt is not DateTimeOffset mod || mod < cutoff7d) continue;
             var in5h = mod >= cutoff5h;
             if (in5h) recent5hCount++;
-            if (recent7d.Count < MaxConversations) recent7d.Add((row.ConversationId, in5h));
+            if (recent7d.Count < MaxConversations) recent7d.Add((row.ConversationId, in5h, mod));
         }
 
         var convDir = Path.Combine(dir, "conversations");
         var tokens5h = 0L;
         var weeklyTokens = 0L;
-        foreach (var (id, in5h) in recent7d)
+        foreach (var (id, in5h, mod) in recent7d)
         {
             var convPath = Path.Combine(convDir, $"{id}.db");
-            var blobs = dbReader.ReadGenMetadataBlobs(convPath);
-            var convTokens = 0L;
-            foreach (var blob in blobs)
-            {
-                convTokens = TokenCounts.SaturatingAdd(convTokens, DecodeGenMetadataTokens(blob));
-            }
+            var convTokens = ReadConversationTokens(convPath, mod, dbReader, useFileCache);
             weeklyTokens = TokenCounts.SaturatingAdd(weeklyTokens, convTokens);
             if (in5h) tokens5h = TokenCounts.SaturatingAdd(tokens5h, convTokens);
         }
 
         return new AntigravityUsageReport(tokens5h, activeCount, recent5hCount, null, weeklyTokens);
+    }
+
+    private static long ReadConversationTokens(
+        string convPath,
+        DateTimeOffset modifiedAt,
+        IAntigravityDatabaseReader dbReader,
+        bool useFileCache)
+    {
+        if (useFileCache)
+        {
+            var (len, mtime, walLen, walMtime) = ReadDbStamp(convPath);
+            if (len > 0)
+            {
+                lock (ConvCacheLock)
+                {
+                    if (ConvCache.TryGetValue(convPath, out var cached) &&
+                        cached.Length == len &&
+                        cached.LastWriteUtc == mtime &&
+                        cached.WalLength == walLen &&
+                        cached.WalLastWriteUtc == walMtime &&
+                        cached.ModifiedAt == modifiedAt)
+                    {
+                        return cached.Tokens;
+                    }
+                }
+            }
+
+            var blobs = dbReader.ReadGenMetadataBlobs(convPath);
+            var total = SumBlobs(blobs);
+            if (len > 0)
+            {
+                lock (ConvCacheLock)
+                {
+                    if (ConvCache.Count > 512) ConvCache.Clear();
+                    ConvCache[convPath] = new CachedConversation(len, mtime, walLen, walMtime, modifiedAt, total);
+                }
+            }
+            return total;
+        }
+
+        return SumBlobs(dbReader.ReadGenMetadataBlobs(convPath));
+    }
+
+    private static long SumBlobs(IReadOnlyList<byte[]> blobs)
+    {
+        var total = 0L;
+        foreach (var blob in blobs)
+        {
+            total = TokenCounts.SaturatingAdd(total, DecodeGenMetadataTokens(blob));
+        }
+        return total;
+    }
+
+    private static (long Len, DateTime Mtime, long WalLen, DateTime WalMtime) ReadDbStamp(string dbPath)
+    {
+        try
+        {
+            var info = new FileInfo(dbPath);
+            if (!info.Exists) return (0, DateTime.MinValue, 0, DateTime.MinValue);
+            var wal = new FileInfo(dbPath + "-wal");
+            return wal.Exists
+                ? (info.Length, info.LastWriteTimeUtc, wal.Length, wal.LastWriteTimeUtc)
+                : (info.Length, info.LastWriteTimeUtc, 0, DateTime.MinValue);
+        }
+        catch
+        {
+            return (0, DateTime.MinValue, 0, DateTime.MinValue);
+        }
     }
 
     public static DateTimeOffset? ParseNumericDate(double raw)

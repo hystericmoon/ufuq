@@ -1,5 +1,6 @@
 package app.ufuq.android.ui.companion
 
+import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -43,6 +44,14 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,16 +73,45 @@ import app.ufuq.android.ui.components.formatTrackDuration
 import app.ufuq.android.ui.theme.LocalUfuqColors
 
 @Composable
+fun rememberLiveMediaPositionMs(nowPlaying: CompanionNowPlayingState): Long {
+    var positionMs by remember { mutableLongStateOf(0L) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(
+        nowPlaying.trackKey,
+        nowPlaying.isActive,
+        nowPlaying.isPlaying,
+        nowPlaying.positionMs,
+        nowPlaying.updatedAtElapsedMs,
+        lifecycleOwner,
+    ) {
+        if (!nowPlaying.isActive) {
+            positionMs = 0L
+            return@LaunchedEffect
+        }
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                positionMs = nowPlaying.currentPositionMs(SystemClock.elapsedRealtime())
+                if (!nowPlaying.isPlaying) break
+                delay(300L)
+            }
+        }
+    }
+    return positionMs
+}
+
+@Composable
 fun FloatingNowPlayingBar(
     media: CompanionNowPlayingState,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onExpand: () -> Unit,
     modifier: Modifier = Modifier,
+    animateWaveform: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
     val ufuq = LocalUfuqColors.current
     val accent = ensureAccessibleAccent(Color(media.accentArgb), ufuq.isDark)
+    val artworkBitmap = remember(media.artwork) { media.artwork?.asImageBitmap() }
 
     Surface(
         onClick = onExpand,
@@ -91,9 +129,9 @@ fun FloatingNowPlayingBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (media.artwork != null) {
+            if (artworkBitmap != null) {
                 Image(
-                    bitmap = media.artwork.asImageBitmap(),
+                    bitmap = artworkBitmap,
                     contentDescription = media.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -137,7 +175,7 @@ fun FloatingNowPlayingBar(
                 )
             }
 
-            AudioWaveformIndicator(isPlaying = media.isPlaying, color = accent)
+            AudioWaveformIndicator(isPlaying = media.isPlaying && animateWaveform, color = accent)
 
             IconButton(
                 onClick = onTogglePlayPause,
@@ -169,7 +207,6 @@ fun FloatingNowPlayingBar(
 @Composable
 fun NowPlayingLyricsSheet(
     media: CompanionNowPlayingState,
-    positionMs: Long,
     lyricsState: LyricsState,
     mediaVolumeFraction: Float,
     onTogglePlayPause: () -> Unit,
@@ -178,6 +215,7 @@ fun NowPlayingLyricsSheet(
     onSeekTo: (Long) -> Unit,
     onVolumeChange: (Float) -> Unit,
     onDismiss: () -> Unit,
+    positionMs: Long? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val ufuq = LocalUfuqColors.current
@@ -185,6 +223,8 @@ fun NowPlayingLyricsSheet(
     val accent = ensureAccessibleAccent(rawAccent, ufuq.isDark)
     val onAccentTint = contrastingContentColor(rawAccent)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val artworkBitmap = remember(media.artwork) { media.artwork?.asImageBitmap() }
+    val livePositionMs = positionMs ?: rememberLiveMediaPositionMs(media)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -204,9 +244,9 @@ fun NowPlayingLyricsSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                if (media.artwork != null) {
+                if (artworkBitmap != null) {
                     Image(
-                        bitmap = media.artwork.asImageBitmap(),
+                        bitmap = artworkBitmap,
                         contentDescription = media.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -259,7 +299,7 @@ fun NowPlayingLyricsSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 val safeDuration = media.durationMs.coerceAtLeast(1L)
-                val fraction = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+                val fraction = (livePositionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
                 LiquidGlassSlider(
                     value = fraction,
                     onValueChange = { newFrac -> onSeekTo((newFrac * safeDuration).toLong()) },
@@ -271,7 +311,7 @@ fun NowPlayingLyricsSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = formatTrackDuration(positionMs),
+                        text = formatTrackDuration(livePositionMs),
                         style = MaterialTheme.typography.labelSmall,
                         color = scheme.onSurfaceVariant,
                     )
@@ -360,7 +400,7 @@ fun NowPlayingLyricsSheet(
             ) {
                 SyncedLyricsViewer(
                     lyricsState = lyricsState,
-                    positionMs = positionMs,
+                    positionMs = livePositionMs,
                     accent = accent,
                     onSeekTo = onSeekTo,
                     modifier = Modifier.padding(16.dp),

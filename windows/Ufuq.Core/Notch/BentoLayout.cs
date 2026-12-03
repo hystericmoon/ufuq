@@ -212,14 +212,17 @@ public static class BentoLayout
     public const double TilePadding = 12;
     public const double RowHeight = 112;
     public const double SmallWidth = 144;
+    public const double MinSmallWidth = 116;
     public const double EditTrayHeight = 44;
     public const double TrayRowHeight = 88;
     public static double BodyHeight => (2 * RowHeight) + Gap; // 232
 
-    public static double SpanWidth(int cols)
+    public static double SpanWidth(int cols) => SpanWidth(cols, SmallWidth);
+
+    public static double SpanWidth(int cols, double colWidth)
     {
         var c = Math.Max(0, cols);
-        return c == 0 ? 0 : (c * SmallWidth) + ((c - 1) * Gap);
+        return c == 0 ? 0 : (c * colWidth) + ((c - 1) * Gap);
     }
 
     public static double SpanHeight(int rows)
@@ -228,10 +231,22 @@ public static class BentoLayout
         return r == 0 ? 0 : (r * RowHeight) + ((r - 1) * Gap);
     }
 
-    public static double PanelWidth(int gridColumns, bool customizing = false)
+    public static double EffectiveColumnWidth(int gridColumns, double maxPanelWidth, bool customizing = false)
+    {
+        var cols = Math.Max(1, gridColumns);
+        if (PanelWidth(cols, customizing) <= maxPanelWidth) return SmallWidth;
+        var availableGridWidth = Math.Max(0, maxPanelWidth - (2 * Padding) - ((cols - 1) * Gap));
+        var candidate = Math.Floor(availableGridWidth / cols);
+        return Math.Clamp(candidate, MinSmallWidth, SmallWidth);
+    }
+
+    public static double PanelWidth(int gridColumns, bool customizing = false) =>
+        PanelWidth(gridColumns, SmallWidth, customizing);
+
+    public static double PanelWidth(int gridColumns, double colWidth, bool customizing = false)
     {
         var minWidth = customizing ? 460.0 : 320.0;
-        return (2 * Padding) + Math.Max(SpanWidth(gridColumns), minWidth);
+        return (2 * Padding) + Math.Max(SpanWidth(gridColumns, colWidth), minWidth);
     }
 
     public static double PanelHeight(double stripHeight, bool customizing = false, bool trayRow = false) =>

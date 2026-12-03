@@ -13,9 +13,16 @@ public final class AgentStatusModule: UfuqModule {
     /// A turn must run this long before its end earns a "Task done" peek.
     public static let donePeekThreshold: TimeInterval = 30
 
+    private struct CachedFile: Sendable {
+        var mtime: Date
+        var size: Int?
+        var session: AgentSession
+    }
+
     private struct State {
         var sessions: [AgentSession] = []
         var previous: [String: AgentSession] = [:]
+        var fileCache: [String: CachedFile] = [:]
         var hasBaseline = false
         var peeks: AsyncStream<PeekEvent>.Continuation?
     }
@@ -30,6 +37,8 @@ public final class AgentStatusModule: UfuqModule {
         self.fileSource = fileSource
     }
 
+    public var directoryPath: String { directory }
+
     /// Hooks not installed yet (no directory) is not an error.
     public var status: ModuleStatus { .ok }
 
@@ -37,16 +46,32 @@ public final class AgentStatusModule: UfuqModule {
 
     public func refresh() async throws {
         let paths = (try? fileSource.files(under: directory, suffix: ".json")) ?? []
+        let existingCache = withLock { $0.fileCache }
         var sessions: [AgentSession] = []
+        var nextCache: [String: CachedFile] = [:]
         for path in paths {
+            let mtime = fileSource.modificationDate(path)
+            let size = fileSource.size(path)
+            if let mtime,
+               let cached = existingCache[path],
+               cached.mtime == mtime,
+               cached.size == size {
+                sessions.append(cached.session)
+                nextCache[path] = cached
+                continue
+            }
             guard let data = try? fileSource.read(path), let session = try? AgentSession.decode(data) else { continue }
             sessions.append(session)
+            if let mtime {
+                nextCache[path] = CachedFile(mtime: mtime, size: size, session: session)
+            }
         }
 
         let (continuation, events) = withLock { state -> (AsyncStream<PeekEvent>.Continuation?, [PeekEvent]) in
             let events = state.hasBaseline ? peeks(from: state.previous, to: sessions) : []
             state.sessions = sessions
             state.previous = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+            state.fileCache = nextCache
             state.hasBaseline = true
             return (state.peeks, events)
         }

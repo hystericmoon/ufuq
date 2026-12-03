@@ -85,14 +85,17 @@ public enum AntigravityParser {
         let convDir = URL(fileURLWithPath: configDir).appendingPathComponent("conversations")
         var tokens5h = 0
         var weeklyTokens = 0
+        var activeConvPaths: Set<String> = []
         for item in recent7d {
             let convPath = convDir.appendingPathComponent("\(item.id).db").path
+            activeConvPaths.insert(convPath)
             let convTokens = readConversationTokens(at: convPath)
             weeklyTokens = saturatingAdd(weeklyTokens, convTokens)
             if item.in5h {
                 tokens5h = saturatingAdd(tokens5h, convTokens)
             }
         }
+        ConversationTokenCache.shared.prune(keepingPrefix: convDir.path, activePaths: activeConvPaths)
 
         return .available(AntigravityUsageReport(
             tokens: tokens5h,
@@ -122,6 +125,42 @@ public enum AntigravityParser {
     }
     #endif
 
+    private final class DateParserCache: @unchecked Sendable {
+        static let shared = DateParserCache()
+        private let lock = NSLock()
+        private let isoFractional: ISO8601DateFormatter = {
+            let f = ISO8601DateFormatter()
+            f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return f
+        }()
+        private let isoPlain: ISO8601DateFormatter = {
+            let f = ISO8601DateFormatter()
+            f.formatOptions = [.withInternetDateTime]
+            return f
+        }()
+        private let dfMicros: DateFormatter = {
+            let df = DateFormatter()
+            df.locale = Locale(identifier: "en_US_POSIX")
+            df.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXXXX"
+            return df
+        }()
+        private let dfSeconds: DateFormatter = {
+            let df = DateFormatter()
+            df.locale = Locale(identifier: "en_US_POSIX")
+            df.dateFormat = "yyyy-MM-dd'T'HH:mm:ssXXXXX"
+            return df
+        }()
+
+        func parse(_ normalized: String) -> Date? {
+            lock.lock()
+            defer { lock.unlock() }
+            if let d = isoFractional.date(from: normalized) { return d }
+            if let d = isoPlain.date(from: normalized) { return d }
+            if let d = dfMicros.date(from: normalized) { return d }
+            return dfSeconds.date(from: normalized)
+        }
+    }
+
     static func parseDateString(_ str: String) -> Date? {
         let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
         if let num = Double(trimmed) {
@@ -129,31 +168,89 @@ public enum AntigravityParser {
             return Date(timeIntervalSince1970: seconds)
         }
         // SQLite datetime strings use a space between date and time ("2026-11-29 06:31:37.121206+00:00").
-        let normalized = trimmed.replacingOccurrences(
-            of: #"^(\d{4}-\d{2}-\d{2}) "#,
-            with: "$1T",
-            options: .regularExpression
-        )
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = iso.date(from: normalized) { return d }
-        iso.formatOptions = [.withInternetDateTime]
-        if let d = iso.date(from: normalized) { return d }
-
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "en_US_POSIX")
-        for format in ["yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXXXX", "yyyy-MM-dd'T'HH:mm:ssXXXXX"] {
-            df.dateFormat = format
-            if let d = df.date(from: normalized) { return d }
+        let normalized: String
+        let utf8 = Array(trimmed.utf8)
+        if utf8.count >= 11,
+           utf8[4] == 0x2D, utf8[7] == 0x2D, utf8[10] == 0x20,
+           (0...3).allSatisfy({ utf8[$0] >= 0x30 && utf8[$0] <= 0x39 }),
+           (5...6).allSatisfy({ utf8[$0] >= 0x30 && utf8[$0] <= 0x39 }),
+           (8...9).allSatisfy({ utf8[$0] >= 0x30 && utf8[$0] <= 0x39 }) {
+            var copy = utf8
+            copy[10] = 0x54 // 'T'
+            normalized = String(decoding: copy, as: UTF8.self)
+        } else {
+            normalized = trimmed
         }
-        return nil
+        return DateParserCache.shared.parse(normalized)
     }
 
     #if canImport(SQLite3)
 
+    private final class ConversationTokenCache: @unchecked Sendable {
+        static let shared = ConversationTokenCache()
+        struct Stamp: Equatable {
+            var mtime: Date
+            var size: UInt64
+            var walMtime: Date?
+            var walSize: UInt64
+        }
+        struct Entry {
+            var stamp: Stamp
+            var tokens: Int
+        }
+
+        private let lock = NSLock()
+        private var entries: [String: Entry] = [:]
+
+        func tokens(for path: String, stamp: Stamp) -> Int? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let entry = entries[path], entry.stamp == stamp else { return nil }
+            return entry.tokens
+        }
+
+        func store(path: String, stamp: Stamp, tokens: Int) {
+            lock.lock()
+            defer { lock.unlock() }
+            if entries.count > 512 { entries.removeAll(keepingCapacity: true) }
+            entries[path] = Entry(stamp: stamp, tokens: tokens)
+        }
+
+        func prune(keepingPrefix prefix: String, activePaths: Set<String>) {
+            let normalizedPrefix = prefix.hasSuffix("/") ? prefix : prefix + "/"
+            lock.lock()
+            defer { lock.unlock() }
+            for key in entries.keys where key.hasPrefix(normalizedPrefix) && !activePaths.contains(key) {
+                entries.removeValue(forKey: key)
+            }
+        }
+    }
+
+    private static func fileStamp(at path: String) -> ConversationTokenCache.Stamp? {
+        let fm = FileManager.default
+        guard let attrs = try? fm.attributesOfItem(atPath: path),
+              let mtime = attrs[.modificationDate] as? Date,
+              let sizeNum = attrs[.size] as? NSNumber else {
+            return nil
+        }
+        let walPath = path + "-wal"
+        let walAttrs = try? fm.attributesOfItem(atPath: walPath)
+        let walMtime = walAttrs?[.modificationDate] as? Date
+        let walSize = (walAttrs?[.size] as? NSNumber)?.uint64Value ?? 0
+        return ConversationTokenCache.Stamp(
+            mtime: mtime,
+            size: sizeNum.uint64Value,
+            walMtime: walMtime,
+            walSize: walSize
+        )
+    }
+
     private static func readConversationTokens(at path: String) -> Int {
-        guard FileManager.default.fileExists(atPath: path),
-              let opened = openAndPrepareReadOnly(path: path, sql: "SELECT data FROM gen_metadata") else {
+        guard let stamp = fileStamp(at: path) else { return 0 }
+        if let cached = ConversationTokenCache.shared.tokens(for: path, stamp: stamp) {
+            return cached
+        }
+        guard let opened = openAndPrepareReadOnly(path: path, sql: "SELECT data FROM gen_metadata") else {
             return 0
         }
         let db = opened.db
@@ -171,6 +268,7 @@ public enum AntigravityParser {
             let data = Data(bytes: bytes, count: count)
             total = saturatingAdd(total, decodeGenMetadataTokens(data))
         }
+        ConversationTokenCache.shared.store(path: path, stamp: stamp, tokens: total)
         return total
     }
 

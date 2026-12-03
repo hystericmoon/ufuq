@@ -19,11 +19,15 @@ final class SystemHUDMonitor {
     private var keyTap: CFMachPort?
     private var keyTapSource: CFRunLoopSource?
     private var defaultsObserver: NSObjectProtocol?
+    private var wakeObserver: NSObjectProtocol?
     private var lastBrightnessKeyAt: Date = .distantPast
     private var lastKeyboardKeyAt: Date = .distantPast
     private var defaultDeviceID: AudioDeviceID = kAudioObjectUnknown
     private var defaultDeviceListener: AudioObjectPropertyListenerBlock?
     private var devicePropertyListener: AudioObjectPropertyListenerBlock?
+    private var hasActiveVolumeListener = false
+
+    private static let fastPollWindow: TimeInterval = 2.5
 
     private typealias DisplayServicesGetBrightnessFn = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
     private typealias DisplayServicesSetBrightnessFn = @convention(c) (CGDirectDisplayID, Float) -> Int32
@@ -50,6 +54,29 @@ final class SystemHUDMonitor {
         dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_LAZY)
         guard let cls = NSClassFromString("KeyboardBrightnessClient") as? NSObject.Type else { return nil }
         return cls.init()
+    }()
+
+    private static let keyboardBrightnessGetterSelector = NSSelectorFromString("brightnessForKeyboard:")
+    private static let keyboardBrightnessSetterSelector = NSSelectorFromString("setBrightness:forKeyboard:")
+
+    private lazy var keyboardBrightnessGetterIMP: KeyboardBrightnessGetterIMP? = {
+        guard let client = keyboardBrightnessClient,
+              client.responds(to: Self.keyboardBrightnessGetterSelector),
+              let cls: AnyClass = object_getClass(client),
+              let method = class_getInstanceMethod(cls, Self.keyboardBrightnessGetterSelector) else {
+            return nil
+        }
+        return unsafeBitCast(method_getImplementation(method), to: KeyboardBrightnessGetterIMP.self)
+    }()
+
+    private lazy var keyboardBrightnessSetterIMP: KeyboardBrightnessSetterIMP? = {
+        guard let client = keyboardBrightnessClient,
+              client.responds(to: Self.keyboardBrightnessSetterSelector),
+              let cls: AnyClass = object_getClass(client),
+              let method = class_getInstanceMethod(cls, Self.keyboardBrightnessSetterSelector) else {
+            return nil
+        }
+        return unsafeBitCast(method_getImplementation(method), to: KeyboardBrightnessSetterIMP.self)
     }()
 
     static var isAccessibilityTrusted: Bool {
@@ -81,23 +108,27 @@ final class SystemHUDMonitor {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.syncKeyInterceptor() }
+            MainActor.assumeIsolated { self?.handleSettingsOrWake() }
+        }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handleSettingsOrWake() }
         }
         syncKeyInterceptor()
-
-        let timer = Timer(timeInterval: 0.35, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.poll() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
     }
 
     func stop() {
-        timer?.invalidate()
-        timer = nil
+        stopFastPollTimer()
         if let defaultsObserver {
             NotificationCenter.default.removeObserver(defaultsObserver)
             self.defaultsObserver = nil
+        }
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
         }
         disableKeyInterceptor()
         if let systemEventMonitor {
@@ -107,39 +138,69 @@ final class SystemHUDMonitor {
         unregisterCoreAudioListeners()
     }
 
-    private func poll() {
+    private func handleSettingsOrWake() {
         syncKeyInterceptor()
-        guard AppSettings.hudEnabled else { return }
+        if !AppSettings.hudEnabled {
+            stopFastPollTimer()
+        }
+    }
+
+    private func startFastPollTimerIfNeeded() {
+        guard AppSettings.hudEnabled, timer == nil else { return }
+        let timer = Timer(timeInterval: 0.35, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poll() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func stopFastPollTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func poll() {
+        guard AppSettings.hudEnabled else {
+            stopFastPollTimer()
+            return
+        }
         let now = Date()
-        if let vol = readVolume(at: now), let event = tracker.ingest(vol) {
+        if !hasActiveVolumeListener, let vol = readVolume(at: now), let event = tracker.ingest(vol) {
             onReading?(event)
         }
-        let dragAge = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDragged)
-        let clickAge = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
-        if let bright = readBrightness(at: now) {
-            let delta = bright.level - (tracker.baseline(for: .brightness)?.level ?? bright.level)
-            let userInitiated = HUDBrightnessGate.shouldShow(
-                delta: delta,
-                keyAge: now.timeIntervalSince(lastBrightnessKeyAt),
-                dragAge: dragAge,
-                clickAge: clickAge
-            )
-            if let event = tracker.ingest(bright, userInitiated: userInitiated) {
-                onReading?(event)
+        let brightnessAge = now.timeIntervalSince(lastBrightnessKeyAt)
+        let keyboardAge = now.timeIntervalSince(lastKeyboardKeyAt)
+        let inFastWindow = brightnessAge <= Self.fastPollWindow || keyboardAge <= Self.fastPollWindow
+        if inFastWindow {
+            let dragAge = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDragged)
+            let clickAge = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
+            if brightnessAge <= Self.fastPollWindow, let bright = readBrightness(at: now) {
+                let delta = bright.level - (tracker.baseline(for: .brightness)?.level ?? bright.level)
+                let userInitiated = HUDBrightnessGate.shouldShow(
+                    delta: delta,
+                    keyAge: brightnessAge,
+                    dragAge: dragAge,
+                    clickAge: clickAge
+                )
+                if let event = tracker.ingest(bright, userInitiated: userInitiated) {
+                    onReading?(event)
+                }
             }
-        }
-        if let kbd = readKeyboardBacklight(at: now) {
-            let delta = kbd.level - (tracker.baseline(for: .keyboardBacklight)?.level ?? kbd.level)
-            let userInitiated = HUDBrightnessGate.shouldShow(
-                kind: .keyboardBacklight,
-                delta: delta,
-                keyAge: now.timeIntervalSince(lastKeyboardKeyAt),
-                dragAge: dragAge,
-                clickAge: clickAge
-            )
-            if let event = tracker.ingest(kbd, userInitiated: userInitiated) {
-                onReading?(event)
+            if keyboardAge <= Self.fastPollWindow, let kbd = readKeyboardBacklight(at: now) {
+                let delta = kbd.level - (tracker.baseline(for: .keyboardBacklight)?.level ?? kbd.level)
+                let userInitiated = HUDBrightnessGate.shouldShow(
+                    kind: .keyboardBacklight,
+                    delta: delta,
+                    keyAge: keyboardAge,
+                    dragAge: dragAge,
+                    clickAge: clickAge
+                )
+                if let event = tracker.ingest(kbd, userInitiated: userInitiated) {
+                    onReading?(event)
+                }
             }
+        } else if hasActiveVolumeListener {
+            stopFastPollTimer()
         }
     }
 
@@ -151,13 +212,15 @@ final class SystemHUDMonitor {
             let keyState = (event.data1 & 0x0000FF00) >> 8
             guard keyState == 0x0A || keyState == 0x0B else { return }
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, AppSettings.hudEnabled else { return }
                 let now = Date()
                 // NX_KEYTYPE_BRIGHTNESS_UP = 2, DOWN = 3; ILLUMINATION_UP = 21, DOWN = 22
                 if keyCode == 2 || keyCode == 3 {
                     self.lastBrightnessKeyAt = now
+                    self.startFastPollTimerIfNeeded()
                 } else if keyCode == 21 || keyCode == 22 {
                     self.lastKeyboardKeyAt = now
+                    self.startFastPollTimerIfNeeded()
                 }
             }
         }
@@ -199,9 +262,7 @@ final class SystemHUDMonitor {
                 let monitor = Unmanaged<SystemHUDMonitor>.fromOpaque(refcon).takeUnretainedValue()
                 if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
                     MainActor.assumeIsolated {
-                        if let tap = monitor.keyTap {
-                            CGEvent.tapEnable(tap: tap, enable: true)
-                        }
+                        monitor.syncKeyInterceptor()
                     }
                     return Unmanaged.passUnretained(event)
                 }
@@ -324,15 +385,11 @@ final class SystemHUDMonitor {
     }
 
     private func setKeyboardBacklight(_ level: Float) -> Bool {
-        guard let client = keyboardBrightnessClient else { return false }
-        let sel = NSSelectorFromString("setBrightness:forKeyboard:")
-        guard client.responds(to: sel),
-              let cls: AnyClass = object_getClass(client),
-              let method = class_getInstanceMethod(cls, sel) else {
+        guard let client = keyboardBrightnessClient,
+              let imp = keyboardBrightnessSetterIMP else {
             return false
         }
-        let imp = unsafeBitCast(method_getImplementation(method), to: KeyboardBrightnessSetterIMP.self)
-        return imp(client, sel, level, 1)
+        return imp(client, Self.keyboardBrightnessSetterSelector, level, 1)
     }
 
     // MARK: - Readers
@@ -380,15 +437,11 @@ final class SystemHUDMonitor {
     }
 
     private func readKeyboardBacklight(at now: Date) -> HUDReading? {
-        guard let client = keyboardBrightnessClient else { return nil }
-        let sel = NSSelectorFromString("brightnessForKeyboard:")
-        guard client.responds(to: sel),
-              let cls: AnyClass = object_getClass(client),
-              let method = class_getInstanceMethod(cls, sel) else {
+        guard let client = keyboardBrightnessClient,
+              let imp = keyboardBrightnessGetterIMP else {
             return nil
         }
-        let imp = unsafeBitCast(method_getImplementation(method), to: KeyboardBrightnessGetterIMP.self)
-        let level = imp(client, sel, 1)
+        let level = imp(client, Self.keyboardBrightnessGetterSelector, 1)
         guard level.isFinite, level >= 0 else { return nil }
         return HUDReading(kind: .keyboardBacklight, level: Double(level), timestamp: now)
     }
@@ -435,7 +488,10 @@ final class SystemHUDMonitor {
     private func rebindDeviceListeners() {
         unregisterDeviceListeners()
         let device = currentDefaultOutputDevice()
-        guard device != kAudioObjectUnknown else { return }
+        guard device != kAudioObjectUnknown else {
+            hasActiveVolumeListener = false
+            return
+        }
         defaultDeviceID = device
 
         let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
@@ -450,14 +506,15 @@ final class SystemHUDMonitor {
             mScope: kAudioDevicePropertyScopeOutput,
             mElement: kAudioObjectPropertyElementMain
         )
-        AudioObjectAddPropertyListenerBlock(device, &volAddr, DispatchQueue.main, block)
+        let volStatus = AudioObjectAddPropertyListenerBlock(device, &volAddr, DispatchQueue.main, block)
 
         var muteAddr = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyMute,
             mScope: kAudioDevicePropertyScopeOutput,
             mElement: kAudioObjectPropertyElementMain
         )
-        AudioObjectAddPropertyListenerBlock(device, &muteAddr, DispatchQueue.main, block)
+        _ = AudioObjectAddPropertyListenerBlock(device, &muteAddr, DispatchQueue.main, block)
+        hasActiveVolumeListener = (volStatus == noErr)
     }
 
     private func unregisterCoreAudioListeners() {
@@ -479,6 +536,7 @@ final class SystemHUDMonitor {
     }
 
     private func unregisterDeviceListeners() {
+        hasActiveVolumeListener = false
         guard defaultDeviceID != kAudioObjectUnknown, let block = devicePropertyListener else { return }
         var volAddr = AudioObjectPropertyAddress(
             mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,

@@ -19,6 +19,8 @@ protocol SyncPeerTransport: Sendable {
 /// Plain HTTP/1.1 over `Network.framework` TCP (`NWConnection`), avoiding ATS restrictions while
 /// keeping all bodies encrypted via AES-256-GCM (`CryptoKitSealer`).
 final class NetworkSyncPeerTransport: SyncPeerTransport, @unchecked Sendable {
+    private let queue = DispatchQueue(label: "app.ufuq.sync.client", qos: .utility)
+
     func send(
         pairing: PairingPayload,
         requestData: Data,
@@ -61,7 +63,7 @@ final class NetworkSyncPeerTransport: SyncPeerTransport, @unchecked Sendable {
         readTimeout: TimeInterval
     ) async throws -> HTTPResponse {
         try await withCheckedThrowingContinuation { continuation in
-            let queue = DispatchQueue(label: "app.ufuq.sync.client.\(UUID().uuidString)")
+            let queue = self.queue
             let conn = NWConnection(to: endpoint, using: .tcp)
             let state = ConnectionAttemptState(continuation: continuation, connection: conn)
 

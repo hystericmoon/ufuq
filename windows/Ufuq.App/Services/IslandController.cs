@@ -86,7 +86,13 @@ internal sealed class IslandController : IDisposable
     private readonly Dictionary<string, AgentSessionState> _prevAgentStates = [];
     private readonly Dictionary<string, GitHubBuildState> _prevBuildStates = [];
     private readonly HashSet<string> _autoRepos = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _firedMeetingPeeks = [];
+    private readonly Dictionary<string, DateTimeOffset> _firedMeetingPeeks = [];
+
+    private CancellationTokenSource? _saveDebounceCts;
+    private DesktopSettings? _pendingSaveSettings;
+    private byte[]? _cachedSyncArtBytes;
+    private string? _cachedSyncArtBase64;
+    private string? _lastCollapsedVisualKey;
 
     private DesktopSettings _settings;
     private TrayDocument _trayDoc;
@@ -195,18 +201,46 @@ internal sealed class IslandController : IDisposable
     {
         bool loginChanged;
         bool syncChanged;
+        bool hudChanged;
         lock (_lock)
         {
             loginChanged = next.LaunchAtLogin != _settings.LaunchAtLogin;
             syncChanged = next.SyncEnabled != _settings.SyncEnabled;
+            hudChanged = next.HudEnabled != _settings.HudEnabled;
             _settings = next;
-            _settingsStore.Save(next);
             _usageDue = true;
+            ScheduleSettingsSaveLocked(next);
             Current = BuildSnapshot(DateTimeOffset.Now);
         }
         if (loginChanged) LaunchAtLogin.Set(next.LaunchAtLogin);
         if (syncChanged) Sync.Apply();
+        if (hudChanged) _hudMonitor.SetEnabled(next.HudEnabled);
         StateChanged?.Invoke();
+    }
+
+    private void ScheduleSettingsSaveLocked(DesktopSettings next)
+    {
+        _pendingSaveSettings = next;
+        _saveDebounceCts?.Cancel();
+        _saveDebounceCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _saveDebounceCts = cts;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(300, cts.Token);
+                DesktopSettings? toSave;
+                lock (_lock)
+                {
+                    if (cts.IsCancellationRequested) return;
+                    toSave = _pendingSaveSettings;
+                    _pendingSaveSettings = null;
+                }
+                if (toSave is not null) _settingsStore.Save(toSave);
+            }
+            catch (OperationCanceledException) { }
+        });
     }
 
     public void ToggleWithHotkey()
@@ -424,11 +458,13 @@ internal sealed class IslandController : IDisposable
         StateChanged?.Invoke();
     }
 
-    public void ZipTray()
+    public void ZipTray() => _ = ZipTrayAsync();
+
+    public async Task ZipTrayAsync()
     {
         List<string> paths;
         lock (_lock) paths = _trayDoc.Items.Select(i => i.Path).ToList();
-        var zip = TrayArchiveHelper.ZipItems(paths);
+        var zip = await Task.Run(() => TrayArchiveHelper.ZipItems(paths));
         if (zip is not null)
         {
             AddTrayPaths([zip]);
@@ -625,7 +661,7 @@ internal sealed class IslandController : IDisposable
     public void StartLoop()
     {
         Sync.Apply();
-        _hudMonitor.Start();
+        _hudMonitor.Start(_settings.HudEnabled);
         _dragMonitor.Start();
         _ = Task.Run(() => LoopAsync(_cts.Token));
     }
@@ -706,6 +742,8 @@ internal sealed class IslandController : IDisposable
                 }
             }
 
+            IslandViewSnapshot snap;
+            bool shouldNotify;
             lock (_lock)
             {
                 CheckAgentPeeks(activeAgents, now);
@@ -714,13 +752,69 @@ internal sealed class IslandController : IDisposable
                 CheckMeetingPeeks(_nextMeeting, now);
                 AdvanceTimer(now);
                 CheckPrayerPeeks(now);
-                Current = BuildSnapshot(now);
+                if (tickCount > 0 && tickCount % 300 == 0)
+                {
+                    PruneTransientCachesLocked(now);
+                }
+                snap = BuildSnapshot(now);
+                Current = snap;
+
+                var visualKey = ComputeCollapsedVisualKey(snap);
+                shouldNotify = snap.Mode == NotchStateKind.Expanded || !string.Equals(visualKey, _lastCollapsedVisualKey, StringComparison.Ordinal);
+                _lastCollapsedVisualKey = visualKey;
             }
-            StateChanged?.Invoke();
+            if (shouldNotify)
+            {
+                StateChanged?.Invoke();
+            }
 
             tickCount++;
             try { await Task.Delay(1000, ct); }
             catch (OperationCanceledException) { break; }
+        }
+    }
+
+    private static string ComputeCollapsedVisualKey(IslandViewSnapshot snap)
+    {
+        var right = snap.Wings.RightWingShown;
+        return string.Concat(
+            ((int)snap.Mode).ToString(), "|",
+            snap.Wings.Left?.Text ?? string.Empty, "|",
+            right?.Text ?? string.Empty, "|",
+            right?.IsAlert == true ? "1" : "0", "|",
+            snap.Peek?.Id ?? string.Empty, "|",
+            snap.Peek?.Message ?? string.Empty, "|",
+            snap.Hud?.Label ?? string.Empty, "|",
+            snap.Hud?.Fraction.ToString("F2") ?? string.Empty, "|",
+            snap.NowPlaying?.Title ?? string.Empty, "|",
+            snap.NowPlaying?.IsPlaying == true ? "1" : "0", "|",
+            snap.TrayItems.Count.ToString(), "|",
+            ((int)snap.Settings.Accent).ToString(), "|",
+            ((int)snap.Settings.ShapeStyle).ToString(), "|",
+            snap.Settings.GlassAmount.ToString("F2"));
+    }
+
+    private void PruneTransientCachesLocked(DateTimeOffset now)
+    {
+        var prayerCutoff = now - TimeSpan.FromHours(36);
+        foreach (var k in _firedPrayerPeeks.Where(kv => kv.Value < prayerCutoff).Select(kv => kv.Key).ToList())
+        {
+            _firedPrayerPeeks.Remove(k);
+        }
+
+        var meetingCutoff = now - TimeSpan.FromHours(24);
+        foreach (var k in _firedMeetingPeeks.Where(kv => kv.Value < meetingCutoff).Select(kv => kv.Key).ToList())
+        {
+            _firedMeetingPeeks.Remove(k);
+        }
+
+        if (_prevBuildStates.Count > 64)
+        {
+            var activeBuildIds = _builds.Select(b => b.Id).ToHashSet(StringComparer.Ordinal);
+            foreach (var k in _prevBuildStates.Keys.Where(id => !activeBuildIds.Contains(id)).ToList())
+            {
+                _prevBuildStates.Remove(k);
+            }
         }
     }
 
@@ -742,6 +836,15 @@ internal sealed class IslandController : IDisposable
                 }
             }
             _prevAgentStates[a.Id] = a.State;
+        }
+
+        if (_prevAgentStates.Count > curr.Count)
+        {
+            var activeIds = curr.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
+            foreach (var stale in _prevAgentStates.Keys.Where(id => !activeIds.Contains(id)).ToList())
+            {
+                _prevAgentStates.Remove(stale);
+            }
         }
     }
 
@@ -768,7 +871,7 @@ internal sealed class IslandController : IDisposable
     {
         if (meeting is null || string.IsNullOrWhiteSpace(meeting.JoinUrl)) return;
         var rem = meeting.StartDate - now;
-        if (rem <= TimeSpan.FromMinutes(5) && rem > TimeSpan.Zero && _firedMeetingPeeks.Add(meeting.Id))
+        if (rem <= TimeSpan.FromMinutes(5) && rem > TimeSpan.Zero && _firedMeetingPeeks.TryAdd(meeting.Id, now))
         {
             EmitPeekAndSync(new PeekEvent(
                 $"meeting.{meeting.Id}", "meetings", meeting.Title,
@@ -842,9 +945,22 @@ internal sealed class IslandController : IDisposable
         });
     }
 
-    private static SyncMacStatus BuildSyncMacStatus(IslandViewSnapshot snap, DateTimeOffset now)
+    private SyncMacStatus BuildSyncMacStatus(IslandViewSnapshot snap, DateTimeOffset now)
     {
         var (vol, muted) = AudioEndpointService.ReadSpeaker();
+        string? artworkB64 = null;
+        if (snap.NowPlaying?.ArtworkBytes is { Length: > 0 } b)
+        {
+            lock (_lock)
+            {
+                if (!ReferenceEquals(b, _cachedSyncArtBytes))
+                {
+                    _cachedSyncArtBytes = b;
+                    _cachedSyncArtBase64 = Convert.ToBase64String(b);
+                }
+                artworkB64 = _cachedSyncArtBase64;
+            }
+        }
         SyncNowPlaying? np = snap.NowPlaying is { } p
             ? new SyncNowPlaying
             {
@@ -852,7 +968,7 @@ internal sealed class IslandController : IDisposable
                 Artist = string.IsNullOrWhiteSpace(p.Artist) ? null : p.Artist,
                 Album = p.Album,
                 AppName = p.AppName,
-                ArtworkBase64 = p.ArtworkBytes is { Length: > 0 } b ? Convert.ToBase64String(b) : null,
+                ArtworkBase64 = artworkB64,
                 DurationSeconds = p.DurationSeconds,
                 ElapsedSeconds = p.CurrentElapsed(now),
                 IsPlaying = p.IsPlaying,
@@ -1310,10 +1426,22 @@ internal sealed class IslandController : IDisposable
     public void Dispose()
     {
         _cts.Cancel();
+        DesktopSettings? pending;
+        lock (_lock)
+        {
+            _saveDebounceCts?.Cancel();
+            _saveDebounceCts?.Dispose();
+            _saveDebounceCts = null;
+            pending = _pendingSaveSettings;
+            _pendingSaveSettings = null;
+        }
+        if (pending is not null) _settingsStore.Save(pending);
         Sync.Dispose();
         _hudMonitor.Dispose();
         _dragMonitor.Dispose();
         _speech.Dispose();
+        _meetings.Dispose();
+        _ghPoller.Dispose();
         if (_stayAwake) NativeWin32.SetStayAwake(false);
     }
 }

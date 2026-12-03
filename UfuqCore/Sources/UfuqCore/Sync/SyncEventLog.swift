@@ -2,14 +2,18 @@ import Foundation
 
 /// Recent peek events with increasing sequence numbers, for `GET /v1/events` long-polls.
 public actor SyncEventLog {
+    private struct Waiter {
+        var since: Int
+        var continuation: CheckedContinuation<[SyncEvent], Never>
+    }
+
     private var events: [SyncEvent] = []
     private var nextSeq = 1
     private let capacity: Int
-    private let pollInterval: Duration
+    private var waiters: [UUID: Waiter] = [:]
 
     public init(capacity: Int = 200, pollInterval: Duration = .milliseconds(200)) {
         self.capacity = capacity
-        self.pollInterval = pollInterval
     }
 
     public var latestSeq: Int { nextSeq - 1 }
@@ -22,6 +26,13 @@ public actor SyncEventLog {
         nextSeq += 1
         events.append(event)
         if events.count > capacity { events.removeFirst(events.count - capacity) }
+
+        let readyIDs = waiters.compactMap { id, waiter in
+            event.seq > waiter.since ? id : nil
+        }
+        for waiterID in readyIDs {
+            finishWaiter(id: waiterID)
+        }
         return event
     }
 
@@ -37,11 +48,33 @@ public actor SyncEventLog {
 
     /// Returns as soon as an event newer than `seq` exists, or an empty list after `timeout` seconds.
     public func wait(since seq: Int, timeout: TimeInterval) async -> [SyncEvent] {
-        let deadline = ContinuousClock.now + .seconds(timeout)
-        while true {
-            let found = events(since: seq)
-            if !found.isEmpty || ContinuousClock.now >= deadline || Task.isCancelled { return found }
-            try? await Task.sleep(for: pollInterval)
+        let immediate = events(since: seq)
+        if !immediate.isEmpty || timeout <= 0 || Task.isCancelled { return immediate }
+
+        let id = UUID()
+        let timeoutTask = Task { [weak self] in
+            let ns = UInt64(max(0, timeout) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: ns)
+            await self?.finishWaiter(id: id)
         }
+        defer { timeoutTask.cancel() }
+
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let current = events(since: seq)
+                if !current.isEmpty || Task.isCancelled {
+                    continuation.resume(returning: current)
+                    return
+                }
+                waiters[id] = Waiter(since: seq, continuation: continuation)
+            }
+        } onCancel: {
+            Task { await self.finishWaiter(id: id) }
+        }
+    }
+
+    private func finishWaiter(id: UUID) {
+        guard let waiter = waiters.removeValue(forKey: id) else { return }
+        waiter.continuation.resume(returning: events(since: waiter.since))
     }
 }

@@ -111,10 +111,7 @@ struct ExpandedView: View {
     ]
 
     private var resolvedGlassAmount: Double {
-        if UserDefaults.standard.object(forKey: AppSettings.glassAmountKey) != nil {
-            return UfuqGlassMix.clamp(storedGlassAmount)
-        }
-        return AppSettings.glassAmount
+        UfuqGlassMix.clamp(storedGlassAmount)
     }
 
     private var resolvedShapeStyle: UfuqShapeStyle {
@@ -1772,9 +1769,30 @@ enum AgentTileFormat {
         }
     }
 
+    private static let appNameLock = NSLock()
+    private static var appNameCache: [String: String?] = [:]
+
     static func appName(_ bundleID: String?) -> String? {
-        guard let bundleID, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
-        return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+        guard let bundleID else { return nil }
+        appNameLock.lock()
+        if let cached = appNameCache[bundleID] {
+            appNameLock.unlock()
+            return cached
+        }
+        appNameLock.unlock()
+
+        let resolved: String?
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            resolved = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+        } else {
+            resolved = nil
+        }
+
+        appNameLock.lock()
+        if appNameCache.count > 128 { appNameCache.removeAll(keepingCapacity: true) }
+        appNameCache[bundleID] = resolved
+        appNameLock.unlock()
+        return resolved
     }
 
     static func open(_ bundleID: String?) {

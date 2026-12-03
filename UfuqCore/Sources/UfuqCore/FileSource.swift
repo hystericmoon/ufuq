@@ -6,6 +6,8 @@ public protocol FileSource: Sendable {
     /// directory is missing or unreadable.
     func files(under directory: String, suffix: String) throws -> [String]
     func read(_ path: String) throws -> Data
+    /// Reads at most the trailing `maxBytes` (starting on a line boundary if truncated).
+    func readTail(_ path: String, maxBytes: Int) throws -> (data: Data, wasTruncated: Bool)
     /// Last modification date of `path`; nil when unknown.
     func modificationDate(_ path: String) -> Date?
     /// Size of `path` in bytes; nil when unknown.
@@ -15,6 +17,18 @@ public protocol FileSource: Sendable {
 public extension FileSource {
     func modificationDate(_ path: String) -> Date? { nil }
     func size(_ path: String) -> Int? { nil }
+    func readTail(_ path: String, maxBytes: Int) throws -> (data: Data, wasTruncated: Bool) {
+        let data = try read(path)
+        let cap = max(maxBytes, 1)
+        guard data.count > cap else { return (data, false) }
+        var tail = data.suffix(cap)
+        if let newline = tail.firstIndex(of: 0x0A) {
+            tail = tail[tail.index(after: newline)...]
+        } else {
+            tail = Data()
+        }
+        return (Data(tail), true)
+    }
 }
 
 public struct FileSourceError: Error, Equatable, CustomStringConvertible {
@@ -35,16 +49,34 @@ public struct LocalFileSource: FileSource {
         guard FileManager.default.fileExists(atPath: directory, isDirectory: &isDir), isDir.boolValue else {
             throw FileSourceError("directory not found: \(directory)")
         }
-        guard let enumerator = FileManager.default.enumerator(atPath: directory) else {
+        let dirURL = URL(fileURLWithPath: directory, isDirectory: true)
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey]
+        guard let enumerator = FileManager.default.enumerator(
+            at: dirURL,
+            includingPropertiesForKeys: keys,
+            options: []
+        ) else {
             throw FileSourceError("directory not readable: \(directory)")
         }
         var result: [String] = []
-        for case let relative as String in enumerator where relative.hasSuffix(suffix) {
-            let full = (directory as NSString).appendingPathComponent(relative)
-            // Skip directories named like a log and dangling symlinks.
-            var entryIsDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: full, isDirectory: &entryIsDir), !entryIsDir.boolValue else { continue }
-            result.append(full)
+        for case let fileURL as URL in enumerator {
+            guard fileURL.lastPathComponent.hasSuffix(suffix) || fileURL.path.hasSuffix(suffix) else { continue }
+            let values = try? fileURL.resourceValues(forKeys: Set(keys))
+            if values?.isSymbolicLink == true {
+                var entryIsDir: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: fileURL.path, isDirectory: &entryIsDir), !entryIsDir.boolValue else {
+                    continue
+                }
+                result.append(fileURL.path)
+            } else if values?.isRegularFile == true {
+                result.append(fileURL.path)
+            } else if values == nil {
+                var entryIsDir: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: fileURL.path, isDirectory: &entryIsDir), !entryIsDir.boolValue else {
+                    continue
+                }
+                result.append(fileURL.path)
+            }
         }
         return result.sorted()
     }
@@ -58,27 +90,32 @@ public struct LocalFileSource: FileSource {
     }
 
     public func read(_ path: String) throws -> Data {
+        try readTail(path, maxBytes: maxFileBytes).data
+    }
+
+    public func readTail(_ path: String, maxBytes: Int) throws -> (data: Data, wasTruncated: Bool) {
         // Plain reads, not mmap: a file truncated while mapped would kill the app with SIGBUS.
         guard let handle = FileHandle(forReadingAtPath: path) else {
             throw FileSourceError("file not readable: \(path)")
         }
         defer { try? handle.close() }
         do {
+            let limit = max(maxBytes, 1)
             let size = try handle.seekToEnd()
-            let cap = UInt64(maxFileBytes)
+            let cap = UInt64(limit)
             if size <= cap {
                 try handle.seek(toOffset: 0)
-                guard let data = try handle.read(upToCount: maxFileBytes) else { return Data() }
-                return data
+                guard let data = try handle.read(upToCount: limit) else { return (Data(), false) }
+                return (data, false)
             }
             try handle.seek(toOffset: size - cap)
-            var data = try handle.read(upToCount: maxFileBytes) ?? Data()
+            var data = try handle.read(upToCount: limit) ?? Data()
             if let newline = data.firstIndex(of: 0x0A) {
                 data = Data(data[data.index(after: newline)...])
             } else {
                 data = Data()
             }
-            return data
+            return (data, true)
         } catch {
             throw FileSourceError("file not readable: \(path)")
         }

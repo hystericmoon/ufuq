@@ -1,10 +1,12 @@
 package app.ufuq.android.data
 
 import android.content.Context
+import android.net.Uri
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import app.ufuq.core.sync.SyncEvent
+import java.io.File
 import kotlinx.coroutines.flow.Flow
 
 @Database(
@@ -37,7 +39,10 @@ abstract class CompanionDatabase : RoomDatabase() {
     }
 }
 
-class CompanionRepository(private val dao: CompanionDao) {
+class CompanionRepository(
+    private val dao: CompanionDao,
+    private val beamDir: File? = null,
+) {
     val shelfItems: Flow<List<ShelfItemEntity>> = dao.observeShelfItems()
     val clipboardItems: Flow<List<ClipboardEntity>> = dao.observeClipboardItems()
     val quickNotes: Flow<List<QuickNoteEntity>> = dao.observeNotes()
@@ -64,8 +69,32 @@ class CompanionRepository(private val dao: CompanionDao) {
     }
 
     suspend fun toggleShelfPin(item: ShelfItemEntity) = dao.setShelfItemPinned(item.id, !item.isPinned)
-    suspend fun deleteShelfItem(id: Long) = dao.deleteShelfItem(id)
-    suspend fun clearUnpinnedShelf() = dao.clearUnpinnedShelfItems()
+
+    suspend fun deleteShelfItem(id: Long) {
+        val uri = dao.getShelfItemUri(id)
+        dao.deleteShelfItem(id)
+        deleteCachedBeamFile(uri)
+    }
+
+    suspend fun clearUnpinnedShelf() {
+        val uris = dao.getUnpinnedShelfUris()
+        dao.clearUnpinnedShelfItems()
+        uris.forEach(::deleteCachedBeamFile)
+    }
+
+    private fun deleteCachedBeamFile(uriString: String?) {
+        val dir = beamDir ?: return
+        val raw = uriString ?: return
+        val uri = runCatching { Uri.parse(raw) }.getOrNull() ?: return
+        val segments = uri.pathSegments
+        if (segments.size == 2 && segments[0] == "beam") {
+            val name = segments[1]
+            if (name.isNotBlank() && !name.contains('/') && !name.contains("..")) {
+                val target = File(dir, name)
+                runCatching { if (target.exists()) target.delete() }
+            }
+        }
+    }
 
     suspend fun addClipboardClip(content: String, originLabel: String = "This Phone") {
         val trimmed = content.trim()
@@ -109,6 +138,7 @@ class CompanionRepository(private val dao: CompanionDao) {
                 createdAtMillis = event.createdAt.toEpochMilli(),
             ),
         )
+        dao.pruneOldSyncEvents()
     }
 
     suspend fun clearSyncEvents() = dao.clearSyncEvents()

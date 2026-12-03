@@ -52,11 +52,24 @@ public final class AIUsageModule: UfuqModule {
     public let title = "AI usage"
     public var isEnabled = true
 
+    private struct CachedClaudeSummary: Sendable {
+        var validFrom: Date
+        var validUntil: Date
+        var includePaceAndCost: Bool
+        var blockTokens: Int
+        var resetsAt: Date?
+        var paceTokensPerHour: Int?
+        var estimatedCostUSD: Double?
+        var weeklyTokens: Int
+        var weeklyEstimatedCostUSD: Double?
+    }
+
     private struct Account: Sendable {
         var dir: String
         var name: String
         var result: UsageResult<ClaudeUsageReport>?
         var liveLimits: [UsageWindowReading]?
+        var summary: CachedClaudeSummary?
     }
 
     private struct State {
@@ -108,9 +121,15 @@ public final class AIUsageModule: UfuqModule {
         let exists = directoryExists
         let cache = cache
         let limitSource = claudeLimitSource
-        let (claude, liveLimits, codex, antigravity) = await Task.detached {
-            () -> ([UsageResult<ClaudeUsageReport>], [[UsageWindowReading]?], UsageResult<CodexRateLimits>?, UsageResult<AntigravityUsageReport>?) in
+        let includePaceAndCost = claudeEstimate == nil
+        let (claude, summaries, liveLimits, codex, antigravity) = await Task.detached {
+            () -> ([UsageResult<ClaudeUsageReport>], [CachedClaudeSummary?], [[UsageWindowReading]?], UsageResult<CodexRateLimits>?, UsageResult<AntigravityUsageReport>?) in
             let claude = accounts.map { ClaudeLogParser.parse(configDir: $0.0, source: source, cache: cache) }
+            let now = Date()
+            let summaries: [CachedClaudeSummary?] = claude.map { result in
+                guard case .available(let report) = result else { return nil }
+                return Self.computeClaudeSummary(from: report, at: now, includePaceAndCost: includePaceAndCost)
+            }
             var fetchedLimits: [[UsageWindowReading]?] = Array(repeating: nil, count: accounts.count)
             if let limitSource {
                 for (i, acct) in accounts.enumerated() {
@@ -128,12 +147,13 @@ public final class AIUsageModule: UfuqModule {
             if let agDir, exists(agDir) {
                 antigravity = AntigravityParser.parse(configDir: agDir, now: Date())
             }
-            return (claude, fetchedLimits, codex, antigravity)
+            return (claude, summaries, fetchedLimits, codex, antigravity)
         }.value
 
         let (continuation, events) = withLock { state -> (AsyncStream<PeekEvent>.Continuation?, [PeekEvent]) in
             for (i, result) in claude.enumerated() where i < state.claude.count {
                 state.claude[i].result = result
+                state.claude[i].summary = i < summaries.count ? summaries[i] : nil
                 state.claude[i].liveLimits = i < liveLimits.count ? liveLimits[i] : nil
             }
             state.codex = codex
@@ -146,7 +166,25 @@ public final class AIUsageModule: UfuqModule {
     // MARK: - Lines
 
     public func lines(at now: Date) -> [AIUsageLine] {
-        let snapshot = withLock { $0 }
+        let includePaceAndCost = claudeEstimate == nil
+        let snapshot = withLock { state -> State in
+            for i in state.claude.indices {
+                guard state.claude[i].liveLimits?.isEmpty != false,
+                      case .available(let report)? = state.claude[i].result else { continue }
+                if let cached = state.claude[i].summary,
+                   cached.includePaceAndCost == includePaceAndCost,
+                   now >= cached.validFrom,
+                   now < cached.validUntil {
+                    continue
+                }
+                state.claude[i].summary = Self.computeClaudeSummary(
+                    from: report,
+                    at: now,
+                    includePaceAndCost: includePaceAndCost
+                )
+            }
+            return state
+        }
         var out: [AIUsageLine] = []
         for account in snapshot.claude {
             let id = "claude.\(account.dir)"
@@ -157,40 +195,51 @@ public final class AIUsageModule: UfuqModule {
             guard let result = account.result else { continue }
             switch result {
             case .available(let report):
+                let summary = account.summary ?? Self.computeClaudeSummary(
+                    from: report,
+                    at: now,
+                    includePaceAndCost: includePaceAndCost
+                )
                 if let estimate = claudeEstimate {
+                    var readings: [UsageWindowReading] = []
+                    if estimate.sessionBudgetTokens > 0 {
+                        readings.append(UsageWindowReading(
+                            kind: .session5h,
+                            snapshot: UsageSnapshot(
+                                fraction: Double(summary.blockTokens) / Double(estimate.sessionBudgetTokens),
+                                capturedAt: now,
+                                resetsAt: summary.resetsAt
+                            ),
+                            isEstimated: true
+                        ))
+                    }
+                    if estimate.weeklyBudgetTokens > 0 {
+                        readings.append(UsageWindowReading(
+                            kind: .weekly,
+                            snapshot: UsageSnapshot(
+                                fraction: Double(summary.weeklyTokens) / Double(estimate.weeklyBudgetTokens),
+                                capturedAt: now
+                            ),
+                            isEstimated: true
+                        ))
+                    }
                     out.append(AIUsageLine(
                         id: id,
                         provider: .claude,
                         name: account.name,
-                        value: .limits(estimate.readings(from: report, at: now))
+                        value: .limits(readings)
                     ))
                     continue
                 }
-                let block = report.currentBlock(at: now)
-                let pace: Int?
-                let cost: Double?
-                if let block {
-                    let blockEntries = report.entries.filter { $0.timestamp >= block.start && $0.timestamp < block.end }
-                    pace = ClaudePace.tokensPerHour(entries: blockEntries, resetsAt: block.end)
-                    let usd = ClaudeCost.estimateUSD(entries: blockEntries)
-                    cost = usd > 0 ? usd : nil
-                } else {
-                    pace = nil
-                    cost = nil
-                }
-                let weekStart = now.addingTimeInterval(-ClaudeLogParser.weekLength)
-                let weeklyEntries = report.entries.filter { $0.timestamp > weekStart && $0.timestamp <= now }
-                let weeklyTotal = weeklyEntries.reduce(TokenCounts()) { $0 + $1.tokens }.total
-                let weeklyUSD = ClaudeCost.estimateUSD(entries: weeklyEntries)
                 out.append(AIUsageLine(
                     id: id,
                     provider: .claude,
                     name: account.name,
-                    value: .tokens(count: block?.tokens.total ?? 0, resetsAt: block?.end),
-                    paceTokensPerHour: pace,
-                    estimatedCostUSD: cost,
-                    weeklyTokens: weeklyTotal > 0 ? weeklyTotal : nil,
-                    weeklyEstimatedCostUSD: weeklyUSD > 0 ? weeklyUSD : nil
+                    value: .tokens(count: summary.blockTokens, resetsAt: summary.resetsAt),
+                    paceTokensPerHour: summary.paceTokensPerHour,
+                    estimatedCostUSD: summary.estimatedCostUSD,
+                    weeklyTokens: summary.weeklyTokens > 0 ? summary.weeklyTokens : nil,
+                    weeklyEstimatedCostUSD: summary.weeklyEstimatedCostUSD
                 ))
             case .unavailable(let reason):
                 out.append(AIUsageLine(id: id, provider: .claude, name: account.name, value: .unavailable(reason: reason)))
@@ -399,5 +448,99 @@ public final class AIUsageModule: UfuqModule {
     private static func resetPhrase(_ date: Date?, now: Date) -> String {
         guard let date, date > now else { return "" }
         return ", resets in \(PrayerFormat.spoken(date.timeIntervalSince(now)))"
+    }
+
+    private static func computeClaudeSummary(
+        from report: ClaudeUsageReport,
+        at now: Date,
+        includePaceAndCost: Bool
+    ) -> CachedClaudeSummary {
+        let entries = report.entries
+        let block = report.currentBlock(at: now)
+        let pace: Int?
+        let cost: Double?
+        if includePaceAndCost, let block {
+            let startIdx = firstIndex(in: entries, atOrAfter: block.start)
+            let endIdx = firstIndex(in: entries, atOrAfter: block.end)
+            let blockEntries = Array(entries[startIdx..<endIdx])
+            pace = ClaudePace.tokensPerHour(entries: blockEntries, resetsAt: block.end)
+            let usd = ClaudeCost.estimateUSD(entries: blockEntries)
+            cost = usd > 0 ? usd : nil
+        } else {
+            pace = nil
+            cost = nil
+        }
+
+        let blockValidFrom = block?.start ?? (report.blocks.last { $0.end <= now }?.end ?? .distantPast)
+        let blockValidUntil = block?.end ?? (report.blocks.first { $0.start > now }?.start ?? .distantFuture)
+
+        let weekStart = now.addingTimeInterval(-ClaudeLogParser.weekLength)
+        let firstWeekIdx = firstIndex(in: entries, strictlyAfter: weekStart)
+        let endWeekIdx = firstIndex(in: entries, strictlyAfter: now)
+        let weeklySlice = entries[firstWeekIdx..<endWeekIdx]
+        let weeklyTotal = weeklySlice.reduce(TokenCounts()) { $0 + $1.tokens }.total
+        let weeklyUSD: Double?
+        if includePaceAndCost {
+            let usd = ClaudeCost.estimateUSD(entries: Array(weeklySlice))
+            weeklyUSD = usd > 0 ? usd : nil
+        } else {
+            weeklyUSD = nil
+        }
+
+        var weekValidFrom = Date.distantPast
+        if endWeekIdx > 0 {
+            weekValidFrom = max(weekValidFrom, entries[endWeekIdx - 1].timestamp)
+        }
+        if firstWeekIdx > 0 {
+            weekValidFrom = max(weekValidFrom, entries[firstWeekIdx - 1].timestamp.addingTimeInterval(ClaudeLogParser.weekLength))
+        }
+
+        var weekValidUntil = Date.distantFuture
+        if firstWeekIdx < endWeekIdx {
+            weekValidUntil = min(weekValidUntil, entries[firstWeekIdx].timestamp.addingTimeInterval(ClaudeLogParser.weekLength))
+        }
+        if endWeekIdx < entries.count {
+            weekValidUntil = min(weekValidUntil, entries[endWeekIdx].timestamp)
+        }
+
+        return CachedClaudeSummary(
+            validFrom: max(blockValidFrom, weekValidFrom),
+            validUntil: min(blockValidUntil, weekValidUntil),
+            includePaceAndCost: includePaceAndCost,
+            blockTokens: block?.tokens.total ?? 0,
+            resetsAt: block?.end,
+            paceTokensPerHour: pace,
+            estimatedCostUSD: cost,
+            weeklyTokens: weeklyTotal,
+            weeklyEstimatedCostUSD: weeklyUSD
+        )
+    }
+
+    private static func firstIndex(in entries: [ClaudeUsageEntry], atOrAfter target: Date) -> Int {
+        var lo = 0
+        var hi = entries.count
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if entries[mid].timestamp < target {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        return lo
+    }
+
+    private static func firstIndex(in entries: [ClaudeUsageEntry], strictlyAfter target: Date) -> Int {
+        var lo = 0
+        var hi = entries.count
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if entries[mid].timestamp <= target {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        return lo
     }
 }

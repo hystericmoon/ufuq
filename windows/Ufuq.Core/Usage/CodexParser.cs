@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 
 namespace Ufuq.Core.Usage;
@@ -6,6 +7,11 @@ public sealed record CodexRateLimits(DateTimeOffset CapturedAt, IReadOnlyList<Us
 
 public static class CodexParser
 {
+    private sealed record CachedFile(long Length, DateTime LastWriteUtc, CodexRateLimits? Summary);
+
+    private static readonly object CacheLock = new();
+    private static readonly Dictionary<string, CachedFile> FileCache = new(StringComparer.OrdinalIgnoreCase);
+
     public static string DefaultSessionsDir(string? home = null)
     {
         var userHome = home ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -32,13 +38,68 @@ public static class CodexParser
         if (rollouts.Length == 0) return null;
 
         var resolvedNow = now ?? DateTimeOffset.UtcNow;
-        var files = new List<byte[]>();
+        var latestAllowed = resolvedNow.AddDays(1);
+        CodexRateLimits? best = null;
+        var anyRead = false;
+
         foreach (var path in rollouts)
         {
-            try { files.Add(ClaudeLogParser.ReadTailSafe(path)); }
-            catch { /* skip unreadable rollout */ }
+            long length;
+            DateTime lastWriteUtc;
+            try
+            {
+                var info = new FileInfo(path);
+                if (!info.Exists) continue;
+                length = info.Length;
+                lastWriteUtc = info.LastWriteTimeUtc;
+            }
+            catch
+            {
+                continue;
+            }
+
+            anyRead = true;
+            CachedFile? cached = null;
+            lock (CacheLock)
+            {
+                if (FileCache.TryGetValue(path, out var hit) &&
+                    hit.Length == length &&
+                    hit.LastWriteUtc == lastWriteUtc &&
+                    (hit.Summary is null || hit.Summary.CapturedAt <= latestAllowed))
+                {
+                    cached = hit;
+                }
+            }
+
+            CodexRateLimits? fileBest;
+            if (cached is not null)
+            {
+                fileBest = cached.Summary;
+            }
+            else
+            {
+                try
+                {
+                    fileBest = ParseFileStreaming(path, latestAllowed);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                lock (CacheLock)
+                {
+                    if (FileCache.Count > 128) FileCache.Clear();
+                    FileCache[path] = new CachedFile(length, lastWriteUtc, fileBest);
+                }
+            }
+
+            if (fileBest is not null && (best is null || fileBest.CapturedAt >= best.CapturedAt))
+            {
+                best = fileBest;
+            }
         }
-        return files.Count == 0 ? null : ParseBytes(files, resolvedNow);
+        return anyRead ? best : null;
     }
 
     public static CodexRateLimits? ParseBytes(IEnumerable<byte[]> files, DateTimeOffset? now = null)
@@ -54,23 +115,75 @@ public static class CodexParser
                 if (doc is null) continue;
                 using (doc)
                 {
-                    var root = doc.RootElement;
-                    if (!root.TryGetProperty("payload", out var payload) || payload.ValueKind != JsonValueKind.Object) continue;
-                    if (ClaudeLogParser.GetString(payload, "type") != "token_count") continue;
-                    if (!payload.TryGetProperty("rate_limits", out var limits) || limits.ValueKind != JsonValueKind.Object) continue;
-                    var ts = ClaudeLogParser.ParseTimestamp(root, "timestamp");
-                    if (ts is null || ts > latestAllowed) continue;
-
-                    var readings = ReadLimits(limits, ts.Value);
-                    if (readings.Count == 0) continue;
-                    if (best is null || ts.Value >= best.CapturedAt)
+                    if (TryExtractRateLimits(doc.RootElement, latestAllowed) is { } found &&
+                        (best is null || found.CapturedAt >= best.CapturedAt))
                     {
-                        best = new CodexRateLimits(ts.Value, readings);
+                        best = found;
                     }
                 }
             }
         }
         return best;
+    }
+
+    private static CodexRateLimits? ParseFileStreaming(string path, DateTimeOffset latestAllowed)
+    {
+        const long tailBytes = 256L * 1024;
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 65536);
+        if (fs.Length > tailBytes)
+        {
+            var tailBest = ScanStream(fs, fs.Length - tailBytes, skipFirstPartialLine: true, latestAllowed);
+            if (tailBest is not null) return tailBest;
+            fs.Seek(0, SeekOrigin.Begin);
+        }
+        return ScanStream(fs, 0, skipFirstPartialLine: false, latestAllowed);
+    }
+
+    private static CodexRateLimits? ScanStream(
+        FileStream fs,
+        long startOffset,
+        bool skipFirstPartialLine,
+        DateTimeOffset latestAllowed)
+    {
+        fs.Seek(startOffset, SeekOrigin.Begin);
+        using var reader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: startOffset == 0, bufferSize: 65536, leaveOpen: true);
+        if (skipFirstPartialLine)
+        {
+            _ = reader.ReadLine();
+        }
+
+        CodexRateLimits? best = null;
+        while (reader.ReadLine() is { } line)
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            try
+            {
+                using var doc = JsonDocument.Parse(line, JsonLinesReader.Options);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object) continue;
+                if (TryExtractRateLimits(doc.RootElement, latestAllowed) is { } found &&
+                    (best is null || found.CapturedAt >= best.CapturedAt))
+                {
+                    best = found;
+                }
+            }
+            catch
+            {
+                // skip malformed/incomplete line
+            }
+        }
+        return best;
+    }
+
+    private static CodexRateLimits? TryExtractRateLimits(JsonElement root, DateTimeOffset latestAllowed)
+    {
+        if (!root.TryGetProperty("payload", out var payload) || payload.ValueKind != JsonValueKind.Object) return null;
+        if (ClaudeLogParser.GetString(payload, "type") != "token_count") return null;
+        if (!payload.TryGetProperty("rate_limits", out var limits) || limits.ValueKind != JsonValueKind.Object) return null;
+        var ts = ClaudeLogParser.ParseTimestamp(root, "timestamp");
+        if (ts is null || ts > latestAllowed) return null;
+
+        var readings = ReadLimits(limits, ts.Value);
+        return readings.Count == 0 ? null : new CodexRateLimits(ts.Value, readings);
     }
 
     private static List<UsageWindowReading> ReadLimits(JsonElement limits, DateTimeOffset capturedAt)

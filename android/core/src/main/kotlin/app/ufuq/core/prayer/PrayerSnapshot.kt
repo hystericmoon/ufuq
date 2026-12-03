@@ -32,6 +32,23 @@ data class PrayerSnapshot(
 }
 
 object PrayerSnapshots {
+    private data class ScheduleKey(
+        val date: LocalDate,
+        val location: PrayerLocation,
+        val settings: CalculationSettings,
+    )
+
+    private class CachedDay(
+        val today: PrayerSchedule,
+        val tomorrow: PrayerSchedule,
+        val slots: List<SlotTime>,
+    )
+
+    private const val MAX_CACHE_ENTRIES = 16
+    private val scheduleCache = object : LinkedHashMap<ScheduleKey, CachedDay?>(MAX_CACHE_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ScheduleKey, CachedDay?>?): Boolean =
+            size > MAX_CACHE_ENTRIES
+    }
 
     /**
      * Null when no location is set, or when the calculator cannot produce times for the place
@@ -47,20 +64,35 @@ object PrayerSnapshots {
         location ?: return null
         val zone = location.zone
         val date = now.atZone(zone).toLocalDate()
-        fun schedule(d: LocalDate) =
-            calculator.schedule(d, location.latitude, location.longitude, zone, settings, location.elevation)
-        return runCatching {
-            val today = schedule(date)
-            val next = nextPrayer(now, listOf(today, schedule(date.plusDays(1))), iqamahOffsets)
-            PrayerSnapshot(
-                locationName = location.name,
-                zone = zone,
-                date = date,
-                today = PrayerTimeSlot.entries.map { SlotTime(it, today.time(it)) },
-                next = next,
-            )
-        }.getOrNull()
+        val key = ScheduleKey(date, location, settings)
+        val cached = synchronized(scheduleCache) {
+            if (scheduleCache.containsKey(key)) return@synchronized scheduleCache[key]
+            val computed = computeDay(date, location, settings, calculator)
+            scheduleCache[key] = computed
+            computed
+        } ?: return null
+        val next = nextPrayer(now, listOf(cached.today, cached.tomorrow), iqamahOffsets)
+        return PrayerSnapshot(
+            locationName = location.name,
+            zone = zone,
+            date = date,
+            today = cached.slots,
+            next = next,
+        )
     }
+
+    private fun computeDay(
+        date: LocalDate,
+        location: PrayerLocation,
+        settings: CalculationSettings,
+        calculator: PrayerCalculator,
+    ): CachedDay? = runCatching {
+        val zone = location.zone
+        val today = calculator.schedule(date, location.latitude, location.longitude, zone, settings, location.elevation)
+        val tomorrow = calculator.schedule(date.plusDays(1), location.latitude, location.longitude, zone, settings, location.elevation)
+        val slots = PrayerTimeSlot.entries.map { SlotTime(it, today.time(it)) }
+        CachedDay(today, tomorrow, slots)
+    }.getOrNull()
 
     /** The first of the five prayers strictly after [now], across the given consecutive days. */
     fun nextPrayer(now: Instant, days: List<PrayerSchedule>, iqamahOffsets: Map<Prayer, Int> = emptyMap()): NextPrayer {

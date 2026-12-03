@@ -4,14 +4,24 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Ufuq Updates">
 
-    <StackPanel Padding="24" Spacing="12">
-        <TextBlock Text="Ufuq Updates" Style="{ThemeResource TitleTextBlockStyle}" />
-        <TextBlock x:Name="VersionText" Style="{ThemeResource CaptionTextBlockStyle}" />
-        <TextBlock x:Name="StatusText" TextWrapping="Wrap" />
-        <ProgressBar x:Name="DownloadProgress" Minimum="0" Maximum="100" Visibility="Collapsed" />
-        <StackPanel Orientation="Horizontal" Spacing="8">
+    <Grid Padding="24" RowSpacing="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <ScrollViewer Grid.Row="0"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Spacing="12">
+                <TextBlock Text="Ufuq Updates" Style="{ThemeResource TitleTextBlockStyle}" />
+                <TextBlock x:Name="VersionText" Style="{ThemeResource CaptionTextBlockStyle}" />
+                <TextBlock x:Name="StatusText" TextWrapping="Wrap" />
+                <ProgressBar x:Name="DownloadProgress" Minimum="0" Maximum="100" Visibility="Collapsed" />
+            </StackPanel>
+        </ScrollViewer>
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
             <Button x:Name="PrimaryButton" Content="Check for updates" Click="OnPrimaryClicked" />
             <Button Content="Close" Click="OnCloseClicked" />
         </StackPanel>
-    </StackPanel>
+    </Grid>
 </Window>

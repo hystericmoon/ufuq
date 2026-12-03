@@ -149,4 +149,14 @@ final class Phase7bTests: XCTestCase {
         history.clearUnpinned()
         XCTAssertEqual(history.items.map(\.text), ["first"])
     }
+
+    func testClipboardHistoryClampsOversizedTextAndMakesPrefixPreview() {
+        let huge = String(repeating: "a", count: ClipboardItem.maxStoredBytes + 4096)
+        var history = ClipboardHistory(maxItems: 5)
+        XCTAssertTrue(history.record(text: huge, at: t0))
+        let item = history.items[0]
+        XCTAssertEqual(item.text.utf8.count, ClipboardItem.maxStoredBytes)
+        XCTAssertEqual(item.preview.count, 101)
+        XCTAssertTrue(item.preview.hasSuffix("…"))
+    }
 }

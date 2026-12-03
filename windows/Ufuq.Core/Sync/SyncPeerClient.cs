@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Net.Sockets;
 using System.Text;
@@ -203,20 +204,27 @@ public sealed class TcpSyncPeerTransport : ISyncPeerTransport
         using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         readCts.CancelAfter(readTimeoutMs);
 
-        var ms = new MemoryStream();
-        var buf = new byte[16 * 1024];
-        while (true)
+        using var ms = new MemoryStream();
+        var buf = ArrayPool<byte>.Shared.Rent(16 * 1024);
+        try
         {
-            var n = await stream.ReadAsync(buf, readCts.Token).ConfigureAwait(false);
-            if (n == 0)
+            while (true)
             {
-                var final = SyncHttpWire.TryParseResponse(ms.GetBuffer().AsSpan(0, (int)ms.Length), streamClosed: true);
-                return final ?? throw new IOException("Incomplete HTTP response");
+                var n = await stream.ReadAsync(buf, readCts.Token).ConfigureAwait(false);
+                if (n == 0)
+                {
+                    var final = SyncHttpWire.TryParseResponse(ms.GetBuffer().AsSpan(0, (int)ms.Length), streamClosed: true);
+                    return final ?? throw new IOException("Incomplete HTTP response");
+                }
+                ms.Write(buf, 0, n);
+                if (ms.Length > 32 * 1024 * 1024) throw new IOException("Response too large");
+                var parsed = SyncHttpWire.TryParseResponse(ms.GetBuffer().AsSpan(0, (int)ms.Length), streamClosed: false);
+                if (parsed is not null) return parsed;
             }
-            ms.Write(buf, 0, n);
-            if (ms.Length > 32 * 1024 * 1024) throw new IOException("Response too large");
-            var parsed = SyncHttpWire.TryParseResponse(ms.GetBuffer().AsSpan(0, (int)ms.Length), streamClosed: false);
-            if (parsed is not null) return parsed;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buf);
         }
     }
 }

@@ -59,12 +59,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -711,8 +713,10 @@ private fun ProgressLine(
     onDragCancel: () -> Unit = {},
 ) {
     val drag by rememberUpdatedState(onDrag)
+    val cancelDrag by rememberUpdatedState(onDragCancel)
     val toneColor = IslandColors.tone(level)
-    BoxWithConstraints(
+    val clamped = fraction.coerceIn(0f, 1f)
+    Box(
         modifier
             .fillMaxWidth()
             .height(if (onDrag != null) 24.dp else 14.dp)
@@ -727,7 +731,7 @@ private fun ProgressLine(
                             detectHorizontalDragGestures(
                                 onDragStart = { offset -> last = (offset.x / size.width).coerceIn(0f, 1f); drag?.invoke(last, false) },
                                 onDragEnd = { drag?.invoke(last, true) },
-                                onDragCancel = onDragCancel,
+                                onDragCancel = { cancelDrag() },
                             ) { change, _ ->
                                 change.consume()
                                 last = (change.position.x / size.width).coerceIn(0f, 1f)
@@ -738,41 +742,55 @@ private fun ProgressLine(
                     Modifier
                 },
             )
+            .drawWithCache {
+                val barHeight = 7.dp.toPx()
+                val barTop = (size.height - barHeight) / 2f
+                val corner = CornerRadius(barHeight / 2f, barHeight / 2f)
+                val fillWidth = size.width * clamped
+                val fillBrush = Brush.horizontalGradient(
+                    colors = listOf(toneColor.copy(alpha = 0.78f), toneColor),
+                    startX = 0f,
+                    endX = fillWidth.coerceAtLeast(1f),
+                )
+                val thumbDiameter = 11.dp.toPx()
+                val thumbRadius = thumbDiameter / 2f
+                val thumbBorderPx = 2.dp.toPx()
+                val thumbBorderStyle = Stroke(width = thumbBorderPx)
+                val thumbCenterX = ((size.width - thumbDiameter) * clamped).coerceAtLeast(0f) + thumbRadius
+                val cy = size.height / 2f
+
+                onDrawBehind {
+                    drawRoundRect(
+                        color = IslandColors.Track,
+                        topLeft = Offset(0f, barTop),
+                        size = Size(size.width, barHeight),
+                        cornerRadius = corner,
+                    )
+                    if (clamped > 0f && fillWidth > 0f) {
+                        drawRoundRect(
+                            brush = fillBrush,
+                            topLeft = Offset(0f, barTop),
+                            size = Size(fillWidth, barHeight),
+                            cornerRadius = corner,
+                        )
+                    }
+                    if (showThumb) {
+                        drawCircle(
+                            color = Color.White,
+                            radius = thumbRadius,
+                            center = Offset(thumbCenterX, cy),
+                        )
+                        drawCircle(
+                            color = toneColor,
+                            radius = thumbRadius - thumbBorderPx / 2f,
+                            center = Offset(thumbCenterX, cy),
+                            style = thumbBorderStyle,
+                        )
+                    }
+                }
+            }
             .clearAndSetSemantics { },
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(7.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(IslandColors.Track),
-        )
-        if (fraction > 0f) {
-            Box(
-                Modifier
-                    .width(maxWidth * fraction)
-                    .height(7.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(toneColor.copy(alpha = 0.78f), toneColor),
-                        ),
-                    ),
-            )
-        }
-        if (showThumb) {
-            val thumbOffset = ((maxWidth - 11.dp) * fraction).coerceAtLeast(0.dp)
-            Box(
-                Modifier
-                    .offset(x = thumbOffset)
-                    .size(11.dp)
-                    .clip(CircleShape)
-                    .background(Color.White)
-                    .border(2.dp, toneColor, CircleShape),
-            )
-        }
-    }
+    )
 }
 
 /** The collapsed pill: prayer on the left, the right wing on the other side of the camera gap. */

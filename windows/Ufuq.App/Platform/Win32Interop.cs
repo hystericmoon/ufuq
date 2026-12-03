@@ -47,6 +47,8 @@ internal static class NativeWin32
     public const int WM_NCCALCSIZE = 0x0083;
     public const int WM_ACTIVATE = 0x0006;
     public const int WA_INACTIVE = 0;
+    public const int WM_DISPLAYCHANGE = 0x007E;
+    public const int WM_DPICHANGED = 0x02E0;
     public const int WM_CLIPBOARDUPDATE = 0x031D;
     public const int WM_COMMAND = 0x0111;
     public const int WM_USER = 0x0400;
@@ -112,7 +114,10 @@ internal static class NativeWin32
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+    [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFO lpmi);
+    [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+    [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
@@ -146,6 +151,7 @@ internal static class NativeWin32
     [DllImport("kernel32.dll")] public static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
     [DllImport("kernel32.dll")] public static extern IntPtr GlobalLock(IntPtr hMem);
     [DllImport("kernel32.dll")] public static extern bool GlobalUnlock(IntPtr hMem);
+    [DllImport("kernel32.dll")] private static extern UIntPtr GlobalSize(IntPtr hMem);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref uint pvAttribute, int cbAttribute);
     [DllImport("dwmapi.dll")] private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS pMarInset);
     [DllImport("user32.dll")] public static extern bool LockWorkStation();
@@ -245,6 +251,53 @@ internal static class NativeWin32
             : new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
     }
 
+    public static RECT MonitorWorkAreaAt(int x, int y)
+    {
+        const uint MONITOR_DEFAULTTONEAREST = 2;
+        var mon = MonitorFromPoint(new POINT { X = x, Y = y }, MONITOR_DEFAULTTONEAREST);
+        var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        return GetMonitorInfoW(mon, ref info)
+            ? info.rcWork
+            : new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1040 };
+    }
+
+    public static RECT PrimaryMonitorWorkArea()
+    {
+        const uint MONITOR_DEFAULTTOPRIMARY = 1;
+        var mon = MonitorFromPoint(new POINT { X = 0, Y = 0 }, MONITOR_DEFAULTTOPRIMARY);
+        var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        return GetMonitorInfoW(mon, ref info)
+            ? info.rcWork
+            : new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1040 };
+    }
+
+    public static RECT MonitorWorkAreaForWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return PrimaryMonitorWorkArea();
+        const uint MONITOR_DEFAULTTONEAREST = 2;
+        var mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        return GetMonitorInfoW(mon, ref info)
+            ? info.rcWork
+            : PrimaryMonitorWorkArea();
+    }
+
+    public static uint GetDpiForMonitorAt(int x, int y)
+    {
+        try
+        {
+            const uint MONITOR_DEFAULTTONEAREST = 2;
+            const int MDT_EFFECTIVE_DPI = 0;
+            var mon = MonitorFromPoint(new POINT { X = x, Y = y }, MONITOR_DEFAULTTONEAREST);
+            if (mon != IntPtr.Zero && GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, out var dpiX, out _) == 0 && dpiX > 0)
+            {
+                return dpiX;
+            }
+        }
+        catch { }
+        return 96;
+    }
+
     public static (double CpuPercent, double RamPercent) ReadSystemStats(ref ulong prevIdle, ref ulong prevTotal)
     {
         var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
@@ -269,7 +322,7 @@ internal static class NativeWin32
         return (cpu, ram);
     }
 
-    public static string? TryReadClipboardText()
+    public static string? TryReadClipboardText(int maxBytes = 512 * 1024)
     {
         if (!OpenClipboard(IntPtr.Zero)) return null;
         try
@@ -277,6 +330,8 @@ internal static class NativeWin32
             const uint CF_UNICODETEXT = 13;
             var h = GetClipboardData(CF_UNICODETEXT);
             if (h == IntPtr.Zero) return null;
+            var size = (ulong)GlobalSize(h).ToUInt64();
+            if (size == 0 || size > (ulong)maxBytes) return null;
             var ptr = GlobalLock(h);
             if (ptr == IntPtr.Zero) return null;
             try
@@ -423,5 +478,48 @@ internal sealed class GlobalHotkey : IDisposable
             NativeWin32.UnhookWindowsHookEx(_hook);
             _hook = IntPtr.Zero;
         }
+    }
+}
+
+internal static class WindowHelpers
+{
+    public static void SizeAndClampToWorkArea(Microsoft.UI.Xaml.Window window, double idealDipW, double idealDipH)
+    {
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
+        var dpi = hwnd != IntPtr.Zero ? NativeWin32.GetDpiForWindow(hwnd) : 0u;
+        NativeWin32.RECT work;
+        if (hwnd != IntPtr.Zero)
+        {
+            work = NativeWin32.MonitorWorkAreaForWindow(hwnd);
+        }
+        else if (NativeWin32.GetCursorPos(out var pt))
+        {
+            work = NativeWin32.MonitorWorkAreaAt(pt.X, pt.Y);
+            if (dpi == 0) dpi = NativeWin32.GetDpiForMonitorAt(pt.X, pt.Y);
+        }
+        else
+        {
+            work = NativeWin32.PrimaryMonitorWorkArea();
+        }
+        if (dpi == 0)
+        {
+            dpi = NativeWin32.GetDpiForMonitorAt((work.Left + work.Right) / 2, (work.Top + work.Bottom) / 2);
+        }
+
+        var scale = dpi > 0 ? dpi / 96.0 : 1.0;
+        var workW = Math.Max(320, work.Right - work.Left);
+        var workH = Math.Max(240, work.Bottom - work.Top);
+        var workDipW = workW / scale;
+        var workDipH = workH / scale;
+
+        var clampedDipW = Math.Max(260.0, Math.Min(idealDipW, workDipW - 32.0));
+        var clampedDipH = Math.Max(180.0, Math.Min(idealDipH, workDipH - 32.0));
+
+        var pxW = Math.Min(workW, (int)Math.Ceiling(clampedDipW * scale));
+        var pxH = Math.Min(workH, (int)Math.Ceiling(clampedDipH * scale));
+        var pxX = work.Left + Math.Max(0, (workW - pxW) / 2);
+        var pxY = work.Top + Math.Max(0, (workH - pxH) / 2);
+
+        window.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(pxX, pxY, pxW, pxH));
     }
 }

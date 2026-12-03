@@ -19,7 +19,7 @@ internal sealed partial class UpdateWindow : Window
 
         InitializeComponent();
         SystemBackdrop = new MicaBackdrop();
-        this.SetWindowSize(440, 260);
+        WindowHelpers.SizeAndClampToWorkArea(this, 440, 260);
         VersionText.Text = $"Current version: {BuildInfo.Version}";
 
         _updater.StateChanged += OnStateChanged;

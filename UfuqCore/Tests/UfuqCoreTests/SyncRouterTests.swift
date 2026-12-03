@@ -345,6 +345,25 @@ final class SyncRouterTests: XCTestCase {
         XCTAssertEqual(HTTPResponseParser.parse(Data(half)), .incomplete)
         XCTAssertEqual(HTTPResponseParser.parse(wire), .response(resp))
     }
+
+    func testEventLogWaitRespectsCancellationAndWakesImmediately() async throws {
+        let log = SyncEventLog()
+        let waitTask = Task {
+            await log.wait(since: 0, timeout: 10)
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        waitTask.cancel()
+        let cancelledResult = await waitTask.value
+        XCTAssertTrue(cancelledResult.isEmpty)
+
+        let wakeTask = Task {
+            await log.wait(since: 0, timeout: 10)
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        await log.append(id: "wake", moduleId: "agents", title: "Done", message: "ok", priority: .normal, at: now)
+        let woken = await wakeTask.value
+        XCTAssertEqual(woken.map(\.id), ["wake"])
+    }
 }
 
 private final class PeerRecorder: @unchecked Sendable {

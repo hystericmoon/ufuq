@@ -11,22 +11,40 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.ufuq.core.prayer.AsrMethod
 import app.ufuq.core.prayer.CalcMethod
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
 
 private val Context.settingsStore: DataStore<Preferences> by preferencesDataStore(name = "ufuq_settings")
 
 /** Settings in a DataStore (Preferences). One instance per process, held by the app graph. */
-class SettingsRepository(private val store: DataStore<Preferences>) {
+class SettingsRepository(
+    private val store: DataStore<Preferences>,
+    scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+) {
     constructor(context: Context) : this(context.applicationContext.settingsStore)
 
-    val settings: Flow<AppSettings> = store.data.map(::read)
+    private val upstream: Flow<AppSettings> = store.data.map(::read)
 
-    suspend fun current(): AppSettings = settings.first()
+    @Volatile
+    private var cached: AppSettings? = null
+
+    val settings: StateFlow<AppSettings> = upstream
+        .onEach { cached = it }
+        .stateIn(scope, SharingStarted.Eagerly, AppSettings())
+
+    suspend fun current(): AppSettings = cached ?: upstream.first().also { cached = it }
 
     suspend fun update(transform: (AppSettings) -> AppSettings) {
-        store.edit { prefs -> write(prefs, transform(read(prefs))) }
+        val prefs = store.edit { write(it, transform(read(it))) }
+        cached = read(prefs)
     }
 
     private fun read(p: Preferences): AppSettings {

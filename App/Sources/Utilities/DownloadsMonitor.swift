@@ -6,6 +6,8 @@ enum DownloadsMonitor {
     private static let lock = NSLock()
     private static var inFlight = false
     private static var cached: [ActiveDownload]? = nil
+    private static var lastDirMtime: Date? = nil
+    private static var hasActivePartials = false
 
     static func scan(directory: URL? = nil) -> [ActiveDownload] {
         if let directory {
@@ -27,10 +29,24 @@ enum DownloadsMonitor {
 
         if shouldStart {
             scanQueue.async {
+                let dirMtime = (try? FileManager.default.attributesOfItem(atPath: dir.path))?[.modificationDate] as? Date
+                lock.lock()
+                let canSkip = cached != nil && !hasActivePartials && dirMtime != nil && dirMtime == lastDirMtime
+                lock.unlock()
+
+                if canSkip {
+                    lock.lock()
+                    inFlight = false
+                    lock.unlock()
+                    return
+                }
+
                 let items = scanSync(directory: dir)
                 lock.lock()
                 if let items {
                     cached = items
+                    lastDirMtime = dirMtime
+                    hasActivePartials = items.contains(where: \.isInProgress)
                 }
                 inFlight = false
                 lock.unlock()

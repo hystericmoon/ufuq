@@ -81,7 +81,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -507,31 +509,31 @@ fun AudioWaveformIndicator(
         }.getOrDefault(true)
     }
 
-    val heights: List<Float> = if (isPlaying && animationsEnabled) {
+    val barFractions: List<() -> Float> = if (isPlaying && animationsEnabled) {
         val transition = rememberInfiniteTransition(label = "waveform")
-        val bar1 by transition.animateFloat(
+        val bar1 = transition.animateFloat(
             initialValue = 0.25f,
             targetValue = 1.0f,
             animationSpec = infiniteRepeatable(tween(420, easing = FastOutSlowInEasing), RepeatMode.Reverse),
             label = "bar1",
         )
-        val bar2 by transition.animateFloat(
+        val bar2 = transition.animateFloat(
             initialValue = 0.9f,
             targetValue = 0.28f,
             animationSpec = infiniteRepeatable(tween(340, easing = FastOutSlowInEasing), RepeatMode.Reverse),
             label = "bar2",
         )
-        val bar3 by transition.animateFloat(
+        val bar3 = transition.animateFloat(
             initialValue = 0.4f,
             targetValue = 0.95f,
             animationSpec = infiniteRepeatable(tween(500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
             label = "bar3",
         )
-        listOf(bar1, bar2, bar3)
+        listOf({ bar1.value }, { bar2.value }, { bar3.value })
     } else if (isPlaying) {
-        listOf(0.55f, 0.9f, 0.65f)
+        listOf({ 0.55f }, { 0.9f }, { 0.65f })
     } else {
-        listOf(0.32f, 0.55f, 0.32f)
+        listOf({ 0.32f }, { 0.55f }, { 0.32f })
     }
 
     Row(
@@ -539,11 +541,15 @@ fun AudioWaveformIndicator(
         horizontalArrangement = Arrangement.spacedBy(2.5.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
-        heights.forEach { frac ->
+        barFractions.forEach { readFrac ->
             Box(
                 modifier = Modifier
                     .width(3.dp)
-                    .fillMaxHeight(frac)
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        scaleY = readFrac()
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                    }
                     .clip(RoundedCornerShape(99.dp))
                     .background(color),
             )

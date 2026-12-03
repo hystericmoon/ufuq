@@ -365,16 +365,19 @@ public sealed class SyncEventLog
 {
     private readonly object _lock = new();
     private readonly List<SyncEvent> _events = [];
+    private TaskCompletionSource<bool> _signal = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _seq;
 
     public int LatestSeq { get { lock (_lock) return _seq; } }
 
     public SyncEvent Append(string id, string moduleId, string title, string message, string priority, DateTimeOffset now)
     {
+        SyncEvent ev;
+        TaskCompletionSource<bool> prevSignal;
         lock (_lock)
         {
             _seq++;
-            var ev = new SyncEvent
+            ev = new SyncEvent
             {
                 Seq = _seq,
                 Id = id,
@@ -389,19 +392,39 @@ public sealed class SyncEventLog
             {
                 _events.RemoveAt(0);
             }
-            return ev;
+            prevSignal = _signal;
+            _signal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         }
+        prevSignal.TrySetResult(true);
+        return ev;
     }
 
     public (IReadOnlyList<SyncEvent> Events, int LatestSeq) Since(int since)
+    {
+        var (events, latest, _) = SinceWithSeq(since);
+        return (events, latest);
+    }
+
+    internal (IReadOnlyList<SyncEvent> Events, int LatestSeq, int CurrentSeq) SinceWithSeq(int since)
     {
         lock (_lock)
         {
             var cursor = (since < 0 || since > _seq) ? 0 : since;
             var list = _events.Where(e => e.Seq > cursor).ToList();
             var latest = list.Count > 0 ? list[^1].Seq : cursor;
-            return (list, latest);
+            return (list, latest, _seq);
         }
+    }
+
+    internal Task WaitForEventAfterAsync(int seenSeq, TimeSpan timeout, CancellationToken ct)
+    {
+        Task waitTask;
+        lock (_lock)
+        {
+            if (_seq != seenSeq) return Task.CompletedTask;
+            waitTask = _signal.Task;
+        }
+        return waitTask.WaitAsync(timeout, ct);
     }
 }
 

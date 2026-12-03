@@ -315,4 +315,21 @@ final class UsageHardeningTests: XCTestCase {
         let limits = try XCTUnwrap(CodexParser.parse(files: [data], now: utc("2026-11-26T12:00:00Z")).value)
         XCTAssertEqual(limits.readings.first?.snapshot.fraction ?? 0, 0.20, accuracy: 1e-9)
     }
+
+    func testCodexTailReadFallsBackWhenSnapshotIsOlderThanTail() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ufuq-codex-tail-\(UUID().uuidString)")
+        let dayDir = dir.appendingPathComponent("2026/11/26")
+        try FileManager.default.createDirectory(at: dayDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let header = #"{"timestamp":"2026-11-26T10:00:00Z","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":67,"window_minutes":300}}}}"#
+        let fillerLine = #"{"timestamp":"2026-11-26T10:01:00Z","payload":{"type":"message","text":"\#(String(repeating: "x", count: 1024))"}}"#
+        let lines = [header] + Array(repeating: fillerLine, count: 160) // > 160 KB tail
+        let filePath = dayDir.appendingPathComponent("rollout-large.jsonl").path
+        try lines.joined(separator: "\n").write(toFile: filePath, atomically: true, encoding: .utf8)
+
+        let limits = try XCTUnwrap(CodexParser.parse(sessionsDir: dir.path, now: utc("2026-11-26T12:00:00Z")).value)
+        XCTAssertEqual(limits.readings.first?.snapshot.fraction ?? 0, 0.67, accuracy: 1e-9)
+    }
 }

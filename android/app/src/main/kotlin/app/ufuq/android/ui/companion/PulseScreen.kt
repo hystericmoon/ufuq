@@ -86,7 +86,6 @@ fun PulseScreen(
     syncState: CompanionSyncUiState,
     events: List<SyncEventEntity>,
     nowPlaying: CompanionNowPlayingState,
-    mediaPositionMs: Long,
     lyricsState: LyricsState,
     telemetry: DeviceTelemetry,
     focusTimer: FocusTimerState,
@@ -106,6 +105,7 @@ fun PulseScreen(
     onCaptureClipboard: () -> Unit,
     onNavigateTab: (CompanionTab) -> Unit,
     modifier: Modifier = Modifier,
+    mediaPositionMs: Long = 0L,
     isMacRemote: Boolean = false,
     effectiveDndActive: Boolean = telemetry.isDndEnabled,
     effectiveDndReady: Boolean = telemetry.hasDndPermission,
@@ -256,9 +256,10 @@ private fun MediaLyricsDeck(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            if (nowPlaying.artwork != null) {
+                            val artworkBitmap = remember(nowPlaying.artwork) { nowPlaying.artwork?.asImageBitmap() }
+                            if (artworkBitmap != null) {
                                 Image(
-                                    bitmap = nowPlaying.artwork.asImageBitmap(),
+                                    bitmap = artworkBitmap,
                                     contentDescription = nowPlaying.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
@@ -347,17 +348,35 @@ private fun MediaLyricsDeck(
                 )
                 Spacer(Modifier.height(8.dp))
                 GlassCard(accentGlow = accent) {
-                    Box(modifier = Modifier.heightIn(min = 190.dp, max = 330.dp)) {
-                        SyncedLyricsViewer(
-                            lyricsState = lyricsState,
-                            positionMs = positionMs,
-                            accent = accent,
-                            onSeekTo = onSeekTo,
-                        )
-                    }
+                    LiveSyncedLyricsBox(
+                        nowPlaying = nowPlaying,
+                        explicitPositionMs = positionMs,
+                        lyricsState = lyricsState,
+                        accent = accent,
+                        onSeekTo = onSeekTo,
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LiveSyncedLyricsBox(
+    nowPlaying: CompanionNowPlayingState,
+    explicitPositionMs: Long,
+    lyricsState: LyricsState,
+    accent: Color,
+    onSeekTo: (Long) -> Unit,
+) {
+    val livePositionMs = if (explicitPositionMs > 0L) explicitPositionMs else rememberLiveMediaPositionMs(nowPlaying)
+    Box(modifier = Modifier.heightIn(min = 190.dp, max = 330.dp)) {
+        SyncedLyricsViewer(
+            lyricsState = lyricsState,
+            positionMs = livePositionMs,
+            accent = accent,
+            onSeekTo = onSeekTo,
+        )
     }
 }
 

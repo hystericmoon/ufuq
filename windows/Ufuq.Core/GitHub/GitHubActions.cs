@@ -121,8 +121,10 @@ public static class GitHubBuildGrouping
 public sealed class GitHubTokenStore
 {
     private readonly string _tokenPath;
+    private readonly object _lock = new();
     private string? _cachedToken;
     private DateTimeOffset _cachedAt = DateTimeOffset.MinValue;
+    private bool _hasCachedResult;
 
     public GitHubTokenStore(string tokenPath)
     {
@@ -140,17 +142,44 @@ public sealed class GitHubTokenStore
 
     public string? GetToken()
     {
-        if (_cachedToken is not null && (DateTimeOffset.UtcNow - _cachedAt) < TimeSpan.FromMinutes(10))
-            return _cachedToken;
-
-        var gh = TryGhCliToken();
-        if (!string.IsNullOrWhiteSpace(gh))
+        var now = DateTimeOffset.UtcNow;
+        lock (_lock)
         {
-            _cachedToken = gh;
-            _cachedAt = DateTimeOffset.UtcNow;
-            return gh;
+            if (_hasCachedResult && (now - _cachedAt) < TimeSpan.FromMinutes(10))
+                return _cachedToken;
         }
 
+        string? token = TryReadTokenFile();
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            token = TryGhCliToken();
+        }
+
+        lock (_lock)
+        {
+            _cachedToken = string.IsNullOrWhiteSpace(token) ? null : token;
+            _cachedAt = DateTimeOffset.UtcNow;
+            _hasCachedResult = true;
+            return _cachedToken;
+        }
+    }
+
+    public void SaveToken(string token)
+    {
+        var trimmed = token.Trim();
+        var dir = Path.GetDirectoryName(_tokenPath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        File.WriteAllText(_tokenPath, trimmed);
+        lock (_lock)
+        {
+            _cachedToken = trimmed;
+            _cachedAt = DateTimeOffset.UtcNow;
+            _hasCachedResult = true;
+        }
+    }
+
+    private string? TryReadTokenFile()
+    {
         try
         {
             if (File.Exists(_tokenPath))
@@ -161,15 +190,6 @@ public sealed class GitHubTokenStore
         }
         catch { }
         return null;
-    }
-
-    public void SaveToken(string token)
-    {
-        var dir = Path.GetDirectoryName(_tokenPath);
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        File.WriteAllText(_tokenPath, token.Trim());
-        _cachedToken = token.Trim();
-        _cachedAt = DateTimeOffset.UtcNow;
     }
 
     private static string? TryGhCliToken()
@@ -184,9 +204,14 @@ public sealed class GitHubTokenStore
                 CreateNoWindow = true,
             });
             if (p is null) return null;
+            if (!p.WaitForExit(1500))
+            {
+                try { p.Kill(); } catch { }
+                return null;
+            }
+            if (p.ExitCode != 0) return null;
             var outText = p.StandardOutput.ReadToEnd().Trim();
-            p.WaitForExit(1500);
-            return p.ExitCode == 0 && !string.IsNullOrEmpty(outText) ? outText : null;
+            return !string.IsNullOrEmpty(outText) ? outText : null;
         }
         catch
         {
@@ -195,7 +220,7 @@ public sealed class GitHubTokenStore
     }
 }
 
-public sealed class GitHubActionsPoller
+public sealed class GitHubActionsPoller : IDisposable
 {
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(10) };
     private readonly GitHubTokenStore _tokens;
@@ -291,4 +316,6 @@ public sealed class GitHubActionsPoller
         }
         catch { }
     }
+
+    public void Dispose() => _http.Dispose();
 }

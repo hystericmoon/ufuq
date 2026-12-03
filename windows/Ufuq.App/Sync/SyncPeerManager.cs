@@ -27,11 +27,15 @@ internal sealed record LinkedPeerState
 
 internal sealed class SyncPeerManager : IDisposable
 {
+    private sealed record CachedEndpoint(string Host, int Port, DateTimeOffset ResolvedAt, SyncPeerClient Client);
+
     private readonly SyncPeerStore _store;
     private readonly string _clientName;
     private readonly object _lock = new();
     private readonly Dictionary<string, LinkedPeerState> _peers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CancellationTokenSource> _loops = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CachedEndpoint> _clients = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Task<SyncPeerClient>> _inflightResolutions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<string>> _seenBeamIdsByPeer = new(StringComparer.Ordinal);
     private readonly HashSet<string> _globalInboundBeamIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<string, string>> _lastAgentStatesByPeer = new(StringComparer.Ordinal);
@@ -76,6 +80,8 @@ internal sealed class SyncPeerManager : IDisposable
                 _loops[staleId].Dispose();
                 _loops.Remove(staleId);
                 _peers.Remove(staleId);
+                _clients.Remove(staleId);
+                _inflightResolutions.Remove(staleId);
             }
             foreach (var p in saved)
             {
@@ -103,6 +109,8 @@ internal sealed class SyncPeerManager : IDisposable
                 cts.Dispose();
             }
             _loops.Clear();
+            _clients.Clear();
+            _inflightResolutions.Clear();
             foreach (var id in _peers.Keys.ToList())
             {
                 _peers[id] = _peers[id] with { Status = PeerLinkStatus.Connecting, StatusDetail = null };
@@ -184,6 +192,8 @@ internal sealed class SyncPeerManager : IDisposable
                 _loops.Remove(deviceId);
             }
             _peers.Remove(deviceId);
+            _clients.Remove(deviceId);
+            _inflightResolutions.Remove(deviceId);
             _seenBeamIdsByPeer.Remove(deviceId);
             _lastAgentStatesByPeer.Remove(deviceId);
             _mutualDeviceIds.Remove(deviceId);
@@ -211,8 +221,7 @@ internal sealed class SyncPeerManager : IDisposable
         {
             try
             {
-                var (host, port) = await MdnsResolver.ResolveAsync(target.Payload);
-                var client = new SyncPeerClient(target.Payload, host, port, _clientName);
+                var client = await GetOrResolveClientAsync(target.Payload, forceRelocate: false, CancellationToken.None);
                 await client.SendBeamAsync(payload);
             }
             catch { }
@@ -244,8 +253,7 @@ internal sealed class SyncPeerManager : IDisposable
         {
             try
             {
-                var (host, port) = await MdnsResolver.ResolveAsync(target.Payload);
-                var client = new SyncPeerClient(target.Payload, host, port, _clientName);
+                var client = await GetOrResolveClientAsync(target.Payload, forceRelocate: false, CancellationToken.None);
                 await client.SendBeamAsync(payload);
             }
             catch { }
@@ -341,11 +349,61 @@ internal sealed class SyncPeerManager : IDisposable
         _ = Task.Run(() => RunPeerLoopAsync(payload, cts.Token));
     }
 
+    private async Task<SyncPeerClient> GetOrResolveClientAsync(PairingPayload payload, bool forceRelocate, CancellationToken ct)
+    {
+        Task<SyncPeerClient> resolveTask;
+        lock (_lock)
+        {
+            if (!forceRelocate &&
+                _clients.TryGetValue(payload.DeviceId, out var cached) &&
+                (DateTimeOffset.UtcNow - cached.ResolvedAt) < TimeSpan.FromMinutes(5))
+            {
+                return cached.Client;
+            }
+
+            if (_inflightResolutions.TryGetValue(payload.DeviceId, out var existingTask))
+            {
+                resolveTask = existingTask;
+            }
+            else
+            {
+                resolveTask = ResolveAndCacheClientAsync(payload);
+                _inflightResolutions[payload.DeviceId] = resolveTask;
+            }
+        }
+        return await resolveTask.WaitAsync(ct);
+    }
+
+    private async Task<SyncPeerClient> ResolveAndCacheClientAsync(PairingPayload payload)
+    {
+        try
+        {
+            var (host, port) = await MdnsResolver.ResolveAsync(payload);
+            lock (_lock)
+            {
+                if (_clients.TryGetValue(payload.DeviceId, out var existing) &&
+                    string.Equals(existing.Host, host, StringComparison.OrdinalIgnoreCase) &&
+                    existing.Port == port)
+                {
+                    var refreshed = existing with { ResolvedAt = DateTimeOffset.UtcNow };
+                    _clients[payload.DeviceId] = refreshed;
+                    return refreshed.Client;
+                }
+                var client = new SyncPeerClient(payload, host, port, _clientName);
+                _clients[payload.DeviceId] = new CachedEndpoint(host, port, DateTimeOffset.UtcNow, client);
+                return client;
+            }
+        }
+        finally
+        {
+            lock (_lock) _inflightResolutions.Remove(payload.DeviceId);
+        }
+    }
+
     private async Task RunPeerLoopAsync(PairingPayload payload, CancellationToken ct)
     {
         var peerName = !string.IsNullOrWhiteSpace(payload.Name) ? payload.Name! : payload.Host;
-        var (host, port) = await MdnsResolver.ResolveAsync(payload, ct: ct);
-        var client = new SyncPeerClient(payload, host, port, _clientName);
+        var client = await GetOrResolveClientAsync(payload, forceRelocate: false, ct);
 
         var initialBeams = await client.GetBeamItemsAsync(ct);
         if (initialBeams.IsAvailable && initialBeams.Value is not null)
@@ -370,18 +428,12 @@ internal sealed class SyncPeerManager : IDisposable
     {
         var backoffSec = 2;
         var relocate = false;
-        var host = payload.Host;
-        var port = payload.Port;
 
         while (!ct.IsCancellationRequested)
         {
-            if (relocate)
-            {
-                (host, port) = await MdnsResolver.ResolveAsync(payload, ct: ct);
-                relocate = false;
-            }
+            var client = await GetOrResolveClientAsync(payload, relocate, ct);
+            relocate = false;
 
-            var client = new SyncPeerClient(payload, host, port, _clientName);
             var res = await client.GetSnapshotAsync(ct);
             if (res.IsAvailable && res.Value is not null)
             {
@@ -418,18 +470,12 @@ internal sealed class SyncPeerManager : IDisposable
         var cursor = 0;
         var backoffSec = 2;
         var relocate = false;
-        var host = payload.Host;
-        var port = payload.Port;
 
         while (!ct.IsCancellationRequested)
         {
-            if (relocate)
-            {
-                (host, port) = await MdnsResolver.ResolveAsync(payload, ct: ct);
-                relocate = false;
-            }
+            var client = await GetOrResolveClientAsync(payload, relocate, ct);
+            relocate = false;
 
-            var client = new SyncPeerClient(payload, host, port, _clientName);
             var res = await client.GetEventsAsync(cursor, ct);
             if (res.IsAvailable && res.Value is not null)
             {

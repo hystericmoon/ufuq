@@ -109,10 +109,7 @@ struct FloatingNowPlayingView: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     private var resolvedGlassAmount: Double {
-        if UserDefaults.standard.object(forKey: AppSettings.glassAmountKey) != nil {
-            return UfuqGlassMix.clamp(storedGlassAmount)
-        }
-        return AppSettings.glassAmount
+        UfuqGlassMix.clamp(storedGlassAmount)
     }
 
     private var resolvedAccent: Color {

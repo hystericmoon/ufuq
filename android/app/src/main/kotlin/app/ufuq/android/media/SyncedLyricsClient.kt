@@ -1,5 +1,6 @@
 package app.ufuq.android.media
 
+import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -7,7 +8,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 data class SyncedLyricLine(
@@ -28,7 +28,7 @@ sealed interface LyricsState {
  * and parses `[mm:ss.xx]` timestamps for live animated lyrics.
  */
 object SyncedLyricsClient {
-    private val cache = ConcurrentHashMap<String, LyricsState>()
+    private val cache = LruCache<String, LyricsState>(50)
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
@@ -45,8 +45,9 @@ object SyncedLyricsClient {
     ): LyricsState {
         if (title.isBlank()) return LyricsState.Idle
         val cacheKey = "${artist.lowercase()}::${title.lowercase()}::${durationMs / 1000L}"
-        cache[cacheKey]?.let { return it }
+        cache.get(cacheKey)?.let { return it }
 
+        var shouldCache = true
         val result = withContext(Dispatchers.IO) {
             runCatching {
                 val exact = fetchExact(title, artist, album, durationMs)
@@ -55,10 +56,13 @@ object SyncedLyricsClient {
                 if (searched != null) return@runCatching searched
                 LyricsState.Unavailable("No synced lyrics found for this track")
             }.getOrElse {
+                shouldCache = false
                 LyricsState.Unavailable("Could not load lyrics offline")
             }
         }
-        cache[cacheKey] = result
+        if (shouldCache) {
+            cache.put(cacheKey, result)
+        }
         return result
     }
 

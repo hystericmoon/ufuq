@@ -10,6 +10,36 @@ public struct CodexRateLimits: Equatable, Sendable {
 /// on a real Mac: `payload.type == "token_count"`, `payload.rate_limits.{primary,secondary}` with
 /// `used_percent`, `window_minutes` and `resets_in_seconds` or `resets_at`.
 public enum CodexParser {
+    private static let tailReadBytes = 128 * 1024
+
+    private struct FileSummary: Sendable {
+        var mtime: Date
+        var size: Int?
+        var best: CodexRateLimits?
+        var sawSnapshotLine: Bool
+        var sawFutureTimestamp: Bool
+    }
+
+    private final class Cache: @unchecked Sendable {
+        static let shared = Cache()
+        private let lock = NSLock()
+        private var entries: [String: FileSummary] = [:]
+
+        func entry(for path: String, mtime: Date, size: Int?) -> FileSummary? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let summary = entries[path], summary.mtime == mtime, summary.size == size else { return nil }
+            return summary
+        }
+
+        func store(path: String, summary: FileSummary) {
+            lock.lock()
+            defer { lock.unlock() }
+            if entries.count > 128 { entries.removeAll(keepingCapacity: true) }
+            entries[path] = summary
+        }
+    }
+
     public static func defaultSessionsDir(home: String = NSHomeDirectory()) -> String {
         (home as NSString).appendingPathComponent(".codex/sessions")
     }
@@ -34,7 +64,42 @@ public enum CodexParser {
         var acc = Accumulator(now: now)
         var read = 0
         for path in rollouts {
-            if let data = try? source.read(path) { acc.ingest(data); read += 1 }
+            let mtime = source.modificationDate(path)
+            let size = source.size(path)
+            if let mtime,
+               let cached = Cache.shared.entry(for: path, mtime: mtime, size: size),
+               !cached.sawFutureTimestamp {
+                acc.merge(best: cached.best, sawSnapshotLine: cached.sawSnapshotLine)
+                read += 1
+                continue
+            }
+
+            let tailResult: (data: Data, wasTruncated: Bool)
+            do {
+                tailResult = try source.readTail(path, maxBytes: tailReadBytes)
+            } catch {
+                continue
+            }
+            var fileAcc = Accumulator(now: now)
+            fileAcc.ingest(tailResult.data)
+            if !fileAcc.sawSnapshotLine, tailResult.wasTruncated, let fullData = try? source.read(path) {
+                fileAcc = Accumulator(now: now)
+                fileAcc.ingest(fullData)
+            }
+            read += 1
+            acc.merge(best: fileAcc.best, sawSnapshotLine: fileAcc.sawSnapshotLine)
+            if let mtime {
+                Cache.shared.store(
+                    path: path,
+                    summary: FileSummary(
+                        mtime: mtime,
+                        size: size,
+                        best: fileAcc.best,
+                        sawSnapshotLine: fileAcc.sawSnapshotLine,
+                        sawFutureTimestamp: fileAcc.sawFutureTimestamp
+                    )
+                )
+            }
         }
         guard read > 0 else { return .unavailable(reason: "No Codex session file could be read") }
         return acc.finish()
@@ -52,6 +117,7 @@ public enum CodexParser {
         var now: Date
         var best: CodexRateLimits?
         var sawSnapshotLine = false
+        var sawFutureTimestamp = false
 
         mutating func ingest(_ data: Data) {
             let latestAllowed = now.addingTimeInterval(86_400)
@@ -60,13 +126,24 @@ public enum CodexParser {
                       let payload = object["payload"] as? [String: Any],
                       (payload["type"] as? String) == "token_count",
                       let limits = payload["rate_limits"] as? [String: Any],
-                      let timestamp = JSONLines.date(object["timestamp"]), timestamp <= latestAllowed else { return }
+                      let timestamp = JSONLines.date(object["timestamp"]) else { return }
+                if timestamp > latestAllowed {
+                    sawFutureTimestamp = true
+                    return
+                }
                 sawSnapshotLine = true
                 let readings = CodexParser.readings(from: limits, capturedAt: timestamp)
                 guard !readings.isEmpty else { return }
                 if let current = best, timestamp < current.capturedAt { return }
                 best = CodexRateLimits(capturedAt: timestamp, readings: readings)
             }
+        }
+
+        mutating func merge(best candidate: CodexRateLimits?, sawSnapshotLine candidateSaw: Bool) {
+            if candidateSaw { sawSnapshotLine = true }
+            guard let candidate else { return }
+            if let current = best, candidate.capturedAt < current.capturedAt { return }
+            best = candidate
         }
 
         func finish() -> UsageResult<CodexRateLimits> { CodexParser.result(best: best, sawSnapshotLine: sawSnapshotLine) }

@@ -14,8 +14,13 @@ namespace Ufuq.App.UI;
 
 internal sealed partial class FloatingTrayWindow : Window
 {
+    private static readonly SolidColorBrush EmptyTextBrush = new(Color.FromArgb(255, 161, 161, 166));
+    private static readonly SolidColorBrush ItemTextBrush = new(Color.FromArgb(255, 255, 255, 255));
+    private static readonly SolidColorBrush ItemBgBrush = new(Color.FromArgb(28, 255, 255, 255));
+
     private readonly IslandController _controller;
     private readonly IntPtr _hwnd;
+    private bool _closed;
 
     public FloatingTrayWindow(IslandController controller, int cursorX, int cursorY)
     {
@@ -35,49 +40,63 @@ internal sealed partial class FloatingTrayWindow : Window
         NativeWin32.ConfigureBorderlessDwm(_hwnd);
         NativeWin32.ConfigureNotchToolWindow(_hwnd, focusable: false);
 
-        var dpi = NativeWin32.GetDpiForWindow(_hwnd);
+        var work = NativeWin32.MonitorWorkAreaAt(cursorX, cursorY);
+        var dpi = NativeWin32.GetDpiForMonitorAt(cursorX, cursorY);
         var scale = dpi > 0 ? dpi / 96.0 : 1.0;
-        var pxW = (int)Math.Ceiling(240 * scale);
-        var pxH = (int)Math.Ceiling(160 * scale);
-        AppWindow.MoveAndResize(new RectInt32(cursorX - (pxW / 2), cursorY - (pxH / 2), pxW, pxH));
+        var workW = Math.Max(200, work.Right - work.Left);
+        var workH = Math.Max(140, work.Bottom - work.Top);
+
+        var pxW = Math.Min(workW, (int)Math.Ceiling(240 * scale));
+        var pxH = Math.Min(workH, (int)Math.Ceiling(180 * scale));
+        var pxX = Math.Clamp(cursorX - (pxW / 2), work.Left, Math.Max(work.Left, work.Right - pxW));
+        var pxY = Math.Clamp(cursorY - (pxH / 2), work.Top, Math.Max(work.Top, work.Bottom - pxH));
+        AppWindow.MoveAndResize(new RectInt32(pxX, pxY, pxW, pxH));
 
         _controller.StateChanged += OnStateChanged;
-        Closed += (_, _) => _controller.StateChanged -= OnStateChanged;
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            _controller.StateChanged -= OnStateChanged;
+        };
         Refresh(_controller.Current);
     }
 
-    private void OnStateChanged() => DispatcherQueue.TryEnqueue(() => Refresh(_controller.Current));
+    private void OnStateChanged() => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (!_closed) Refresh(_controller.Current);
+    });
 
     private void Refresh(IslandViewSnapshot snap)
     {
+        if (_closed) return;
         ItemsHost.Children.Clear();
         if (snap.TrayItems.Count == 0)
         {
             ItemsHost.Children.Add(new TextBlock
             {
                 Text = "Drop files here to hold them",
-                Foreground = new SolidColorBrush(Color.FromArgb(255, 161, 161, 166)),
+                Foreground = EmptyTextBrush,
                 FontSize = 11,
                 HorizontalAlignment = HorizontalAlignment.Center,
             });
             return;
         }
 
-        foreach (var item in snap.TrayItems.Take(4))
+        foreach (var item in snap.TrayItems)
         {
             var btn = new Button
             {
                 Content = new TextBlock
                 {
                     Text = item.Name,
-                    Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 255, 255)),
+                    Foreground = ItemTextBrush,
                     FontSize = 11,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                 },
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Left,
                 Padding = new Thickness(8, 4, 8, 4),
-                Background = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255)),
+                Background = ItemBgBrush,
                 CornerRadius = new CornerRadius(8),
             };
             btn.Click += (_, _) => _controller.OpenTrayItem(item.Id);

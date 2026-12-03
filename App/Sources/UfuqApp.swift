@@ -1,5 +1,8 @@
+import CryptoKit
+import ImageIO
 import SwiftUI
 import UfuqCore
+import UniformTypeIdentifiers
 
 @main
 struct UfuqApp: App {
@@ -61,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The unit tests are hosted by the app; do not open a panel there.
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
+        AppSettings.registerDefaults()
 
         let registry = ModuleRegistry()
         try? registry.register(PrayerModule(
@@ -87,7 +91,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             makeClient: GitHubSupport.makeClient,
             autoRepos: { autoStore.repos() },
             manualRepos: { GitHubSupport.manualRepos }))
-        let nowPlayingModule = NowPlayingModule(sources: [AdapterNowPlayingSource(), SpotifyNowPlayingSource()])
+        let nowPlayingModule = NowPlayingModule(
+            sources: [AdapterNowPlayingSource(), SpotifyNowPlayingSource()],
+            selfTestCooldown: NowPlayingModule.defaultSelfTestCooldown
+        )
         try? registry.register(nowPlayingModule)
         NowPlayingControl.module = nowPlayingModule
         NowPlayingControl.send = { command in
@@ -166,9 +173,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         let dndActive = AutoDNDBridge.shared.isDNDActive
         let hasShortcut = AutoDNDBridge.hasShortcutConfigured
         let track = nowPlayingModule.nowPlaying
+        let artworkData = track?.artwork
+        let thumbBase64: String?
+        if let artworkData {
+            thumbBase64 = await ArtworkThumbnailCache.shared.base64(for: artworkData, maxSide: 160)
+        } else {
+            thumbBase64 = nil
+        }
         let syncedTrack: SyncNowPlaying? = track.map { t in
-            let thumbBase64 = t.artwork.flatMap { Self.thumbnailBase64(from: $0, maxSide: 160) }
-            return SyncNowPlaying(
+            SyncNowPlaying(
                 title: t.title,
                 artist: t.artist,
                 album: t.album,
@@ -303,8 +316,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = args
-        p.standardOutput = Pipe()
-        p.standardError = Pipe()
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
         do {
             try p.run()
             p.waitUntilExit()
@@ -314,7 +327,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
     }
 
-    private static func thumbnailBase64(from data: Data, maxSide: CGFloat) -> String? {
+    nonisolated static func thumbnailBase64(from data: Data, maxSide: CGFloat) -> String? {
+        if let source = CGImageSourceCreateWithData(data as CFData, nil) {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: Int(maxSide.rounded(.up))
+            ]
+            if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                let outData = NSMutableData()
+                if let dest = CGImageDestinationCreateWithData(outData, UTType.jpeg.identifier as CFString, 1, nil) {
+                    let props: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.72]
+                    CGImageDestinationAddImage(dest, cgImage, props as CFDictionary)
+                    if CGImageDestinationFinalize(dest) {
+                        return (outData as Data).base64EncodedString()
+                    }
+                }
+            }
+        }
         guard let image = NSImage(data: data),
               image.size.width > 0, image.size.height > 0 else { return nil }
         let scale = min(1, maxSide / max(image.size.width, image.size.height))
@@ -411,6 +441,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
 }
 
+private actor ArtworkThumbnailCache {
+    static let shared = ArtworkThumbnailCache()
+
+    private let cache: NSCache<NSString, NSString> = {
+        let c = NSCache<NSString, NSString>()
+        c.countLimit = 8
+        return c
+    }()
+
+    func base64(for data: Data, maxSide: CGFloat) async -> String? {
+        let digest = SHA256.hash(data: data)
+        let key = digest.map { String(format: "%02x", $0) }.joined() as NSString
+        if let cached = cache.object(forKey: key) {
+            return cached as String
+        }
+        let generated = await Task.detached(priority: .utility) {
+            AppDelegate.thumbnailBase64(from: data, maxSide: maxSide)
+        }.value
+        if let generated {
+            cache.setObject(generated as NSString, forKey: key)
+        }
+        return generated
+    }
+}
+
 private actor MacShortcutsCache {
     static let shared = MacShortcutsCache()
 
@@ -438,12 +493,13 @@ private actor MacShortcutsCache {
         p.arguments = ["list"]
         let pipe = Pipe()
         p.standardOutput = pipe
-        p.standardError = Pipe()
+        p.standardError = FileHandle.nullDevice
         do {
             try p.run()
+            let outputData = pipe.fileHandleForReading.readDataToEndOfFile()
             p.waitUntilExit()
             if p.terminationStatus == 0 {
-                let raw = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                let raw = String(data: outputData, encoding: .utf8) ?? ""
                 let list = raw
                     .components(separatedBy: .newlines)
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

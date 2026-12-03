@@ -19,6 +19,12 @@ interface CompanionDao {
     @Query("UPDATE shelf_items SET isPinned = :pinned WHERE id = :id")
     suspend fun setShelfItemPinned(id: Long, pinned: Boolean)
 
+    @Query("SELECT uriString FROM shelf_items WHERE id = :id")
+    suspend fun getShelfItemUri(id: Long): String?
+
+    @Query("SELECT uriString FROM shelf_items WHERE isPinned = 0 AND uriString IS NOT NULL")
+    suspend fun getUnpinnedShelfUris(): List<String>
+
     @Query("DELETE FROM shelf_items WHERE id = :id")
     suspend fun deleteShelfItem(id: Long)
 
@@ -63,6 +69,13 @@ interface CompanionDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSyncEvent(event: SyncEventEntity)
+
+    @Query(
+        "DELETE FROM sync_events WHERE eventKey NOT IN (" +
+            "SELECT eventKey FROM sync_events ORDER BY createdAtMillis DESC LIMIT 200" +
+        ")",
+    )
+    suspend fun pruneOldSyncEvents()
 
     @Query("DELETE FROM sync_events")
     suspend fun clearSyncEvents()

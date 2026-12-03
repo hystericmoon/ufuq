@@ -20,7 +20,7 @@ internal sealed partial class OnboardingWindow : Window
         _controller = controller;
         InitializeComponent();
         SystemBackdrop = new MicaBackdrop();
-        this.SetWindowSize(500, 560);
+        WindowHelpers.SizeAndClampToWorkArea(this, 500, 560);
 
         var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Ufuq.ico");
         if (File.Exists(icoPath))

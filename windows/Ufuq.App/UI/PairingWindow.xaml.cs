@@ -20,7 +20,9 @@ internal sealed partial class PairingWindow : Window
     private readonly IslandController _controller;
     private readonly SyncService _sync;
     private string? _latestLink;
+    private string? _renderedQrText;
     private bool _loading;
+    private bool _closed;
 
     public PairingWindow(IslandController controller, SyncService sync)
     {
@@ -29,12 +31,13 @@ internal sealed partial class PairingWindow : Window
 
         InitializeComponent();
         SystemBackdrop = new MicaBackdrop();
-        this.SetWindowSize(480, 620);
+        WindowHelpers.SizeAndClampToWorkArea(this, 480, 620);
 
         _sync.StateChanged += OnSyncStateChanged;
         _sync.Peers.PeersChanged += OnSyncStateChanged;
         Closed += (_, _) =>
         {
+            _closed = true;
             _sync.StateChanged -= OnSyncStateChanged;
             _sync.Peers.PeersChanged -= OnSyncStateChanged;
         };
@@ -140,7 +143,12 @@ internal sealed partial class PairingWindow : Window
             row.Children.Add(dot);
 
             var info = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-            info.Children.Add(new TextBlock { Text = peer.DisplayName, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            info.Children.Add(new TextBlock
+            {
+                Text = peer.DisplayName,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
             var detail = peer.Status switch
             {
                 PeerLinkStatus.Live => "Connected",
@@ -148,7 +156,13 @@ internal sealed partial class PairingWindow : Window
                 PeerLinkStatus.PairAgain => "Pair again",
                 _ => peer.StatusDetail ?? "Offline",
             };
-            info.Children.Add(new TextBlock { Text = detail, FontSize = 11, Opacity = 0.7 });
+            info.Children.Add(new TextBlock
+            {
+                Text = detail,
+                FontSize = 11,
+                Opacity = 0.7,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
             Grid.SetColumn(info, 1);
             row.Children.Add(info);
 
@@ -198,18 +212,28 @@ internal sealed partial class PairingWindow : Window
 
     private async Task RenderQrAsync(string text)
     {
+        if (string.Equals(_renderedQrText, text, StringComparison.Ordinal) && QrImage.Source is not null)
+        {
+            return;
+        }
         try
         {
-            using var gen = new QRCodeGenerator();
-            using var data = gen.CreateQrCode(text, QRCodeGenerator.ECCLevel.M);
-            using var png = new PngByteQRCode(data);
-            var bytes = png.GetGraphic(16);
+            var bytes = await Task.Run(() =>
+            {
+                using var gen = new QRCodeGenerator();
+                using var data = gen.CreateQrCode(text, QRCodeGenerator.ECCLevel.M);
+                using var png = new PngByteQRCode(data);
+                return png.GetGraphic(16);
+            });
+            if (_closed) return;
 
             using var stream = new InMemoryRandomAccessStream();
             await stream.WriteAsync(bytes.AsBuffer());
             stream.Seek(0);
             var bmp = new BitmapImage();
             await bmp.SetSourceAsync(stream);
+            if (_closed) return;
+            _renderedQrText = text;
             QrImage.Source = bmp;
         }
         catch { }

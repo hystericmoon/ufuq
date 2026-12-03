@@ -76,6 +76,21 @@ public final class PrayerModule: UfuqModule {
     public var preAdhanLead: TimeInterval
     private let calculator: PrayerCalculator
     private let clock: () -> Date
+    private let lock = NSLock()
+    private var cached: CachedEntry?
+
+    private struct CacheKey: Equatable {
+        var location: PrayerLocation
+        var settings: CalculationSettings
+        var preAdhanLead: TimeInterval
+    }
+
+    private struct CachedEntry {
+        var key: CacheKey
+        var snapshot: PrayerSnapshot
+        var validFrom: Date
+        var validUntil: Date
+    }
 
     public init(
         location: PrayerLocation = .jakarta,
@@ -96,7 +111,27 @@ public final class PrayerModule: UfuqModule {
     }
 
     public func snapshot(at now: Date) -> PrayerSnapshot? {
-        PrayerSnapshots.at(now, location: location, settings: settings, calculator: calculator)
+        let key = CacheKey(location: location, settings: settings, preAdhanLead: preAdhanLead)
+        lock.lock()
+        if let cached, cached.key == key, now >= cached.validFrom, now < cached.validUntil {
+            let snap = cached.snapshot
+            lock.unlock()
+            return snap
+        }
+        lock.unlock()
+
+        guard let fresh = PrayerSnapshots.at(now, location: key.location, settings: key.settings, calculator: calculator) else {
+            return nil
+        }
+        let dayStart = fresh.date.startOfDay(in: key.location.timeZone)
+        let lastPassed = fresh.today.map(\.time).last(where: { $0 <= now }) ?? dayStart
+        let validFrom = max(dayStart, lastPassed)
+        let validUntil = PrayerSnapshots.nextRefresh(after: now, snapshot: fresh)
+
+        lock.lock()
+        cached = CachedEntry(key: key, snapshot: fresh, validFrom: validFrom, validUntil: validUntil)
+        lock.unlock()
+        return fresh
     }
 
     public func collapsedActivity(at now: Date) throws -> LiveActivity? {

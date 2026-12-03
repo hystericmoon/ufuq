@@ -16,7 +16,7 @@
             <TextBlock Text="Phone &amp; Device Sync" Style="{ThemeResource SubtitleTextBlockStyle}" />
             <ToggleSwitch x:Name="SyncSwitch" Header="Share on local network" Toggled="OnSyncToggled" />
             <ToggleSwitch x:Name="AutoClipSwitch" Header="Auto-sync clipboard with linked devices" Toggled="OnAutoClipToggled" />
-            <TextBlock x:Name="LinkedPeersSummaryText" Style="{ThemeResource CaptionTextBlockStyle}" />
+            <TextBlock x:Name="LinkedPeersSummaryText" Style="{ThemeResource CaptionTextBlockStyle}" TextTrimming="CharacterEllipsis" />
             <Button Content="Pair phone &amp; link computers..." Click="OnPairPhoneClicked" />
 
             <MenuFlyoutSeparator />
@@ -77,10 +77,12 @@
             <TextBlock Text="Updates" Style="{ThemeResource SubtitleTextBlockStyle}" />
             <ToggleSwitch x:Name="AutoUpdateSwitch" Header="Check for updates automatically" Toggled="OnAutoUpdateToggled" />
             <ToggleSwitch x:Name="BetaSwitch" Header="Include beta versions" Toggled="OnBetaToggled" />
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Content="Check for updates now" Click="OnCheckUpdatesClicked" />
-                <Button Content="Open Setup Guide" Click="OnOpenOnboardingClicked" />
-            </StackPanel>
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Content="Check for updates now" Click="OnCheckUpdatesClicked" />
+                    <Button Content="Open Setup Guide" Click="OnOpenOnboardingClicked" />
+                </StackPanel>
+            </ScrollViewer>
             <TextBlock Text="Toggle the island anytime with Win+Alt+Space. Press Esc to close."
                        Style="{ThemeResource CaptionTextBlockStyle}" />
         </StackPanel>

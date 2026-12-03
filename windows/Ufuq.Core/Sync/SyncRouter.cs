@@ -232,14 +232,23 @@ public sealed class SyncRouter
             ? parsed
             : 0;
 
-        var (events, latest) = _eventLog.Since(since);
+        var (events, latest, seq) = _eventLog.SinceWithSeq(since);
         if (events.Count == 0)
         {
             var deadline = _clock().AddSeconds(SyncProtocol.LongPollSeconds);
-            while (!ct.IsCancellationRequested && _clock() < deadline)
+            while (!ct.IsCancellationRequested)
             {
-                await Task.Delay(200, ct);
-                (events, latest) = _eventLog.Since(since);
+                var remaining = deadline - _clock();
+                if (remaining <= TimeSpan.Zero) break;
+                try
+                {
+                    await _eventLog.WaitForEventAfterAsync(seq, remaining, ct).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    break;
+                }
+                (events, latest, seq) = _eventLog.SinceWithSeq(since);
                 if (events.Count > 0) break;
             }
         }

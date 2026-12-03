@@ -97,6 +97,19 @@ enum AppSettings {
         return UfuqGlassStyle(rawValue: raw) ?? .automatic
     }
 
+    /// Registers defaults at app launch and migrates legacy `appearanceGlassStyle` once so
+    /// SwiftUI views can read `@AppStorage(glassAmountKey)` without probing `UserDefaults` on every body evaluation.
+    static func registerDefaults() {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: glassAmountKey) == nil,
+           defaults.object(forKey: glassStyleKey) != nil {
+            defaults.set(UfuqGlassMix.defaultAmount(for: glassStyle), forKey: glassAmountKey)
+        }
+        defaults.register(defaults: [
+            glassAmountKey: UfuqGlassMix.defaultAmount
+        ])
+    }
+
     /// Continuous Black (0.0) ↔ Liquid Glass (1.0) surface level.
     /// Falls back to migrating any legacy `appearanceGlassStyle` setting if unset.
     static var glassAmount: Double {

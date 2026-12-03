@@ -8,13 +8,16 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
@@ -32,6 +35,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -86,6 +90,8 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
     private var scope: CoroutineScope? = null
     private var collapseJob: Job? = null
     private var tickJob: Job? = null
+    private var screenReceiver: BroadcastReceiver? = null
+    private var screenOn = true
     private var view: View? = null
     private var params: WindowManager.LayoutParams? = null
 
@@ -94,8 +100,8 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
     private var peek by mutableStateOf<PeekEvent?>(null)
     private var expanded by mutableStateOf(false)
     private var closingWindow by mutableStateOf(false)
-    private var gapDp = 0
-    private var placement = IslandGeometry.Placement(IslandGeometry.PILL_PADDING_DP, IslandGeometry.DEFAULT_PILL_DP)
+    private var gapDp by mutableIntStateOf(0)
+    private var placement by mutableStateOf(IslandGeometry.Placement(IslandGeometry.PILL_PADDING_DP, IslandGeometry.DEFAULT_PILL_DP))
     private var startedAt: Instant = Instant.now()
     private var lastPeekId: String? = null
     private var muted = false
@@ -133,7 +139,7 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
             // The Mac link polls only while the island or the app is visible, and not at all when unpaired.
             graph.sync.acquire()
             syncHeld = true
-            s.launch { graph.sync.state.collect { tick() } }
+            s.launch { graph.sync.state.collect { if (screenOn) tick() } }
             s.launch {
                 graph.pairings.pairing.collect { pairing ->
                     val subtitle = pairing?.let {
@@ -150,7 +156,7 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
             s.launch { snapshotFlow { expanded || peek != null || closingWindow }.collect { applyLayout() } }
             s.launch { graph.island.expandRequests.collect { expand() } }
             // A track change or play/pause updates the page and the pill at once.
-            s.launch { graph.media.state.collect { tick() } }
+            s.launch { graph.media.state.collect { if (screenOn) tick() } }
             s.launch {
                 // Switching the island off in Settings stops the service.
                 graph.settings.settings.collect { if (!it.overlayEnabled) stopSelf() }
@@ -162,16 +168,12 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
                         // No pop-up just because the island was switched on or the phone restarted.
                         if (event.priority == PeekEvent.Priority.NORMAL && Duration.between(startedAt, Instant.now()) < QUIET_START) return@collect
                         graph.peeks.enqueue(event, Instant.now())
-                        tick()
+                        if (screenOn) tick()
                     }
                 }
             }
-            tickJob = s.launch {
-                while (true) {
-                    val soon = tick()
-                    delay(if (expanded || peek != null || soon) 1_000L else 15_000L)
-                }
-            }
+            registerScreenReceiver()
+            startTickLoop()
         }
         if (intent?.action == ACTION_EXPAND) expand()
         return START_STICKY
@@ -182,12 +184,55 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         if (syncHeld) graph.sync.release()
         syncHeld = false
+        screenReceiver?.let { runCatching { unregisterReceiver(it) } }
+        screenReceiver = null
+        tickJob?.cancel()
+        tickJob = null
         scope?.cancel()
         scope = null
         removeOverlay()
         registry.currentState = Lifecycle.State.DESTROYED
         store.clear()
         super.onDestroy()
+    }
+
+    private fun registerScreenReceiver() {
+        if (screenReceiver != null) return
+        val pm = getSystemService(PowerManager::class.java)
+        screenOn = pm?.isInteractive != false
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                when (intent.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        screenOn = false
+                        tickJob?.cancel()
+                        tickJob = null
+                    }
+                    Intent.ACTION_SCREEN_ON -> {
+                        screenOn = true
+                        startTickLoop()
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        screenReceiver = receiver
+    }
+
+    private fun startTickLoop() {
+        val s = scope ?: return
+        if (!screenOn) return
+        tickJob?.cancel()
+        tickJob = s.launch {
+            while (screenOn) {
+                val soon = tick()
+                delay(if (expanded || peek != null || soon) 1_000L else 15_000L)
+            }
+        }
     }
 
     /** Recomputes what the island shows. Returns true when the next prayer is under 10 minutes away (so it ticks each second). */
@@ -204,12 +249,13 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
             isLive = syncState is SyncState.Live,
             waitingAgents = waitingAgents,
         )
-        pill = PillMapper.from(
+        val nextPill = PillMapper.from(
             graph.arbiter.layout(graph.registry.activities(now), now),
             now,
             defaultLeft = if (settings.prayerEnabled) null else "Ufuq",
             fallback = fallbackPill,
         )
+        if (nextPill != pill) pill = nextPill
         val progress = if (settings.prayerEnabled) PrayerProgress.at(now, graph.prayer) else null
         // The notification's countdown is in whole minutes: repost only if Prayer Live Update is enabled.
         val minuteKey = if (settings.prayerEnabled && settings.liveUpdateEnabled) {
@@ -220,13 +266,14 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
             graph.liveUpdate.post(settings, now)
         }
         // Page B shows the Desktop's usage (or its pairing / offline state) from the sync link.
-        pages = IslandPages.visible(SyncMapper.withPageB(
+        val nextPages = IslandPages.visible(SyncMapper.withPageB(
             IslandPages.all(
                 progress, muted, usage = null, strings = strings,
                 mediaState = graph.media.state.value, mediaAccess = graph.media.accessGranted(), elapsedNowMs = SystemClock.elapsedRealtime(),
             ),
             syncState, now, strings, graph.syncStrings,
         ), unpaired = syncState == SyncState.Unpaired) + listOfNotNull(graph.otherApps.page(now))
+        if (nextPages != pages) pages = nextPages
         val current = graph.peeks.current
         if (current?.id != lastPeekId) {
             lastPeekId = current?.id
@@ -249,9 +296,7 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
 
     private fun addOverlay() {
         val wm = getSystemService(WindowManager::class.java)
-        gapDp = IslandGeometry.gapDp(cutoutWidthPx(wm), resources.displayMetrics.density)
-        val hole = cutoutRect(wm)
-        placement = IslandGeometry.placement(hole?.top, hole?.bottom, resources.displayMetrics.density)
+        updateCutoutMetrics(wm)
         val composeView = ComposeView(this).apply {
             setViewTreeLifecycleOwner(this@IslandService)
             setViewTreeSavedStateRegistryOwner(this@IslandService)
@@ -371,8 +416,18 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewMo
         runCatching { getSystemService(WindowManager::class.java).updateViewLayout(v, p) }
     }
 
+    private fun updateCutoutMetrics(wm: WindowManager = getSystemService(WindowManager::class.java)) {
+        val density = resources.displayMetrics.density
+        val nextGap = IslandGeometry.gapDp(cutoutWidthPx(wm), density)
+        if (nextGap != gapDp) gapDp = nextGap
+        val hole = cutoutRect(wm)
+        val nextPlacement = IslandGeometry.placement(hole?.top, hole?.bottom, density)
+        if (nextPlacement != placement) placement = nextPlacement
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        updateCutoutMetrics()
         applyLayout()
     }
 

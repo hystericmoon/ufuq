@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 import UfuqCore
 import UniformTypeIdentifiers
@@ -197,7 +198,7 @@ private struct PinnedChip: View {
         let name = (path as NSString).lastPathComponent
         Button { tray.openPinned(path) } label: {
             HStack(spacing: 4) {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                Image(nsImage: TrayThumbnailCache.icon(forPath: path))
                     .resizable()
                     .frame(width: 16, height: 16)
                 Text(name)
@@ -218,20 +219,74 @@ private struct PinnedChip: View {
     }
 }
 
-/// Lightweight in-memory thumbnail cache for image files on the shelf.
+/// Lightweight in-memory thumbnail and file-icon cache for shelf items.
 private enum TrayThumbnailCache {
-    private static var cache: [String: NSImage] = [:]
+    private static let thumbnailCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 64
+        return cache
+    }()
 
-    static func image(for item: TrayItem) -> NSImage {
-        if TrayAction.isImage(item) {
-            if let cached = cache[item.path] { return cached }
-            if let img = NSImage(contentsOfFile: item.path) {
-                if cache.count > 24 { cache.removeAll() }
-                cache[item.path] = img
-                return img
-            }
+    private static let iconCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 64
+        return cache
+    }()
+
+    static func icon(forPath path: String) -> NSImage {
+        let key = iconCacheKey(forPath: path)
+        if let cached = iconCache.object(forKey: key) {
+            return cached
         }
-        return NSWorkspace.shared.icon(forFile: item.path)
+        let icon = NSWorkspace.shared.icon(forFile: path)
+        iconCache.setObject(icon, forKey: key)
+        return icon
+    }
+
+    static func cachedThumbnailOrIcon(for item: TrayItem) -> NSImage {
+        if TrayAction.isImage(item), let cached = thumbnailCache.object(forKey: item.path as NSString) {
+            return cached
+        }
+        return icon(forPath: item.path)
+    }
+
+    static func loadThumbnail(for item: TrayItem) async -> NSImage? {
+        guard TrayAction.isImage(item) else { return nil }
+        let key = item.path as NSString
+        if let cached = thumbnailCache.object(forKey: key) {
+            return cached
+        }
+        let path = item.path
+        let image = await Task.detached(priority: .utility) {
+            downsampleImage(atPath: path, maxPixelSize: 96)
+        }.value
+        if let image {
+            thumbnailCache.setObject(image, forKey: key)
+        }
+        return image
+    }
+
+    private static func iconCacheKey(forPath path: String) -> NSString {
+        let ext = (path as NSString).pathExtension.lowercased()
+        if !ext.isEmpty && ext != "app" {
+            return "ext:\(ext)" as NSString
+        }
+        return "path:\(path)" as NSString
+    }
+
+    private static func downsampleImage(atPath path: String, maxPixelSize: CGFloat) -> NSImage? {
+        let url = URL(fileURLWithPath: path)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(maxPixelSize)
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
     }
 }
 
@@ -243,13 +298,15 @@ struct TrayItemView: View {
     var focusable = true
     @FocusState private var renameFocus: Bool
     @State private var isHovered = false
+    @State private var thumbnail: NSImage? = nil
 
     var body: some View {
         let actions = TrayAction.available(for: item)
         let sizeText = TrayController.formattedSize(item)
+        let displayedImage = thumbnail ?? TrayThumbnailCache.cachedThumbnailOrIcon(for: item)
         ZStack(alignment: .topTrailing) {
             VStack(spacing: 3) {
-                Image(nsImage: TrayThumbnailCache.image(for: item))
+                Image(nsImage: displayedImage)
                     .resizable()
                     .scaledToFill()
                     .frame(width: 30, height: 30)
@@ -343,6 +400,10 @@ struct TrayItemView: View {
             ForEach(actions.filter { $0 != .open }) { action in
                 Button(action.title) { tray.perform(action, on: item) }
             }
+        }
+        .task(id: item.path) {
+            thumbnail = nil
+            thumbnail = await TrayThumbnailCache.loadThumbnail(for: item)
         }
     }
 

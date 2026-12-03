@@ -68,11 +68,36 @@ final class SyncPeerManager: ObservableObject {
     private let clientName: String?
     private let transport: SyncPeerTransport
     private var tasks: [String: Task<Void, Never>] = [:]
-    private var seenBeamIdsByPeer: [String: Set<String>] = [:]
-    private var globalInboundBeamIds: Set<String> = []
+    private var seenBeamIdsByPeer: [String: BoundedIDSet] = [:]
+    private var globalInboundBeamIds = BoundedIDSet(capacity: 200)
     private var lastAgentStatesByPeer: [String: [String: SyncAgentState]] = [:]
     private var mutualDeviceIds: Set<String> = []
     private var isStarted = false
+
+    private struct BoundedIDSet {
+        private let capacity: Int
+        private var set: Set<String> = []
+        private var order: [String] = []
+
+        init(capacity: Int = 200) {
+            self.capacity = max(1, capacity)
+        }
+
+        func contains(_ id: String) -> Bool {
+            set.contains(id)
+        }
+
+        @discardableResult
+        mutating func insert(_ id: String) -> Bool {
+            guard set.insert(id).inserted else { return false }
+            order.append(id)
+            if order.count > capacity {
+                let evicted = order.removeFirst()
+                set.remove(evicted)
+            }
+            return true
+        }
+    }
 
     init(
         store: SyncPeerStore = .standard,
@@ -200,9 +225,6 @@ final class SyncPeerManager: ObservableObject {
     /// Remember an item ID received via `POST /v1/beam` so peer polling won't process it a second time.
     func markInboundBeamSeen(id: String) {
         globalInboundBeamIds.insert(id)
-        if globalInboundBeamIds.count > 200 {
-            globalInboundBeamIds.removeFirst()
-        }
     }
 
     /// Sends a beam payload directly to a specific linked peer (or all peers if `toDeviceId == nil`).
@@ -336,7 +358,7 @@ final class SyncPeerManager: ObservableObject {
     private func runPeerLoops(deviceId: String, peerName: String, client: SyncPeerClient) async {
         // Seed existing beam IDs on first link so we don't re-import old history.
         if case .available(let list) = await client.beamItems() {
-            var seen = seenBeamIdsByPeer[deviceId] ?? []
+            var seen = seenBeamIdsByPeer[deviceId] ?? BoundedIDSet(capacity: 200)
             for item in list.items { seen.insert(item.id) }
             seenBeamIdsByPeer[deviceId] = seen
         }
@@ -427,7 +449,7 @@ final class SyncPeerManager: ObservableObject {
                 let peerSeen = self.seenBeamIdsByPeer[deviceId]?.contains(item.id) ?? false
                 let globalSeen = self.globalInboundBeamIds.contains(item.id)
                 if peerSeen || globalSeen { return true }
-                self.seenBeamIdsByPeer[deviceId, default: []].insert(item.id)
+                self.seenBeamIdsByPeer[deviceId, default: BoundedIDSet(capacity: 200)].insert(item.id)
                 return false
             }
             if alreadySeen { continue }

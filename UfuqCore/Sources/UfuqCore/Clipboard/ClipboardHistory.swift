@@ -1,6 +1,8 @@
 import Foundation
 
 public struct ClipboardItem: Equatable, Sendable, Identifiable {
+    public static let maxStoredBytes = 512 * 1024
+
     public var id: UUID
     public var text: String
     public var preview: String
@@ -15,16 +17,28 @@ public struct ClipboardItem: Equatable, Sendable, Identifiable {
         sourceApp: String? = nil,
         isPinned: Bool = false
     ) {
+        let clamped = Self.clampText(text)
         self.id = id
-        self.text = text
-        self.preview = Self.makePreview(from: text)
+        self.text = clamped
+        self.preview = Self.makePreview(from: clamped)
         self.copiedAt = copiedAt
         self.sourceApp = sourceApp
         self.isPinned = isPinned
     }
 
+    public static func clampText(_ text: String, maxBytes: Int = maxStoredBytes) -> String {
+        guard maxBytes > 0, text.utf8.count > maxBytes else { return text }
+        let utf8 = text.utf8
+        var end = utf8.index(utf8.startIndex, offsetBy: maxBytes)
+        while end > utf8.startIndex, end.samePosition(in: text) == nil {
+            end = utf8.index(before: end)
+        }
+        return String(text[..<end])
+    }
+
     public static func makePreview(from text: String, maxLength: Int = 100) -> String {
-        let collapsed = text
+        let sample = String(text.prefix(1024))
+        let collapsed = sample
             .components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")
@@ -57,16 +71,16 @@ public struct ClipboardHistory: Equatable, Sendable {
 
     @discardableResult
     public mutating func record(text: String, sourceApp: String? = nil, at now: Date = Date()) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
+        guard text.contains(where: { !$0.isWhitespace && !$0.isNewline }) else { return false }
+        let stored = ClipboardItem.clampText(text)
 
-        if let index = items.firstIndex(where: { $0.text == text }) {
+        if let index = items.firstIndex(where: { $0.text == stored }) {
             var existing = items.remove(at: index)
             existing.copiedAt = now
             if let sourceApp { existing.sourceApp = sourceApp }
             items.insert(existing, at: 0)
         } else {
-            items.insert(ClipboardItem(text: text, copiedAt: now, sourceApp: sourceApp), at: 0)
+            items.insert(ClipboardItem(text: stored, copiedAt: now, sourceApp: sourceApp), at: 0)
         }
         sortAndTrim()
         return true

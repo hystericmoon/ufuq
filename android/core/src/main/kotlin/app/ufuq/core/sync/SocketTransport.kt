@@ -1,5 +1,6 @@
 package app.ufuq.core.sync
 
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -63,7 +64,7 @@ class SocketTransport(
                 }
                 flush()
             }
-            return readResponse(socket.getInputStream())
+            return readResponse(BufferedInputStream(socket.getInputStream(), 8192))
         }
     }
 

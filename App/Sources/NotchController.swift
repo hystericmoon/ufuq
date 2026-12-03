@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Darwin
 import EventKit
 import SwiftUI
 import UfuqCore
@@ -22,6 +23,7 @@ final class NotchHostingView: NSHostingView<NotchRootView> {
     private var lastX: CGFloat = 0
     private var swipeDeltaX: CGFloat = 0
     private var swipingHorizontally = false
+    private var lastPublishedPointer: JellyPointer?
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -64,13 +66,13 @@ final class NotchHostingView: NSHostingView<NotchRootView> {
 
     override func mouseDown(with event: NSEvent) {
         pressed = true
-        publish()
+        if allowsCollapsedSwipe { publish() }
         super.mouseDown(with: event)
     }
 
     override func mouseUp(with event: NSEvent) {
         pressed = false
-        publish()
+        if allowsCollapsedSwipe || lastPublishedPointer?.pressed == true { publish() }
         super.mouseUp(with: event)
     }
 
@@ -134,11 +136,14 @@ final class NotchHostingView: NSHostingView<NotchRootView> {
         } else {
             lastX = 0
         }
+        let wasInside = inside
         if isInside != inside {
             inside = isInside
             if isInside { onMouseEntered?() } else { onMouseExited?() }
         }
-        publish()
+        if allowsCollapsedSwipe || (wasInside && !isInside) {
+            publish()
+        }
     }
 
     func isScreenPointInsideBody(_ screenPoint: NSPoint, margin: CGFloat = 0) -> Bool {
@@ -155,6 +160,8 @@ final class NotchHostingView: NSHostingView<NotchRootView> {
 
     private func publish() {
         let next = JellyPointer(hovering: inside, x: lastX, pressed: pressed && inside)
+        guard next != lastPublishedPointer else { return }
+        lastPublishedPointer = next
         onPointer?(next)
     }
 }
@@ -235,10 +242,24 @@ final class NotchController: NSObject {
     private var lastStatsPoll = Date.distantPast
     private var nowPlayingPausedSince: Date?
     private var allDisplays = AppSettings.allDisplays
+    private var lastCalendarEnabled = AppSettings.calendarEnabled
+    private var lastDownloadsEnabled = AppSettings.downloadsEnabled
+    private var lastAudioAccessoryEnabled = AppSettings.audioAccessoryEnabled
+    private var lastWidgetPrefsData = UserDefaults.standard.data(forKey: AppSettings.widgetPreferencesKey)
+    private var lastPrayerLocationData = UserDefaults.standard.data(forKey: AppSettings.prayerLocationKey)
+    private var lastPrayerSettingsData = UserDefaults.standard.data(forKey: AppSettings.prayerSettingsKey)
+    private var lastPrayerPreAdhanMinutes = AppSettings.prayerPreAdhanMinutes
+    private var agentWatcherSource: DispatchSourceFileSystemObject?
+    private var agentRefreshTask: Task<Void, Never>?
 
     init(registry: ModuleRegistry) {
         self.registry = registry
         super.init()
+    }
+
+    deinit {
+        agentWatcherSource?.cancel()
+        agentRefreshTask?.cancel()
     }
 
     // MARK: - Start
@@ -257,20 +278,7 @@ final class NotchController: NSObject {
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self else { return }
-                if let calendar = self.registry.module(id: "calendar") as? CalendarModule {
-                    calendar.isEnabled = AppSettings.calendarEnabled
-                }
-                if let downloads = self.registry.module(id: "downloads") as? DownloadsModule {
-                    downloads.isEnabled = AppSettings.downloadsEnabled
-                }
-                if let audio = self.registry.module(id: "audioAccessory") as? AudioAccessoryModule {
-                    audio.isEnabled = AppSettings.audioAccessoryEnabled
-                }
-                self.syncPrayerAndWidgetSettings()
-                guard self.allDisplays != AppSettings.allDisplays else { return }
-                self.allDisplays = AppSettings.allDisplays
-                self.rebuildIslands()
+                self?.handleUserDefaultsChanged()
             }
         }
         TimerControl.onChanged = { [weak self] in self?.tick() }
@@ -308,6 +316,8 @@ final class NotchController: NSObject {
                 }
             })
         }
+
+        attachAgentWatcherIfNeeded()
 
         Task { [weak self] in
             await self?.registry.refreshAll()
@@ -458,9 +468,10 @@ final class NotchController: NSObject {
 
     private func tick() {
         let now = Date()
-        // Agent state files are tiny; read them every second (peeks flow through the module's stream).
-        if let agent = registry.module(id: "agent") {
-            Task { try? await agent.refresh() }
+        // Watch Ufuq/agents via DispatchSource; poll at 15 s as fallback for directory creation or stale expiry.
+        if tickCount % 15 == 0 {
+            attachAgentWatcherIfNeeded()
+            refreshAgentsFromDisk()
         }
         pollGitHub(at: now)
         pollNowPlaying(at: now)
@@ -487,8 +498,8 @@ final class NotchController: NSObject {
         }
         for island in islands {
             if island.model.layout != layout { island.model.layout = layout }
-            island.model.now = now
             if island.displayID == activeID, machine.isExpanded {
+                island.model.now = now
                 island.model.snapshot = snapshot
                 updateAIRows(island, now: now)
                 refreshAgents(island, now: now)
@@ -530,13 +541,15 @@ final class NotchController: NSObject {
                 island.model.isCustomizingWidgets = false
             }
             if oldState.kind != newState.kind, newState.kind == .expanded {
-                snapshot = (registry.module(id: "prayer") as? PrayerModule)?.snapshot(at: Date())
+                let expandNow = Date()
+                island.model.now = expandNow
+                snapshot = (registry.module(id: "prayer") as? PrayerModule)?.snapshot(at: expandNow)
                 island.model.snapshot = snapshot
-                updateAIRows(island, now: Date())
-                island.model.agents = (registry.module(id: "agent") as? AgentStatusModule)?.sessions(at: Date()) ?? []
-                island.model.actions = githubBuilds(at: Date())
-                refreshMeetings(island, now: Date(), updateLayout: false)
-                refreshUtilities(island, now: Date(), forceStats: true, updateLayout: false)
+                updateAIRows(island, now: expandNow)
+                island.model.agents = (registry.module(id: "agent") as? AgentStatusModule)?.sessions(at: expandNow) ?? []
+                island.model.actions = githubBuilds(at: expandNow)
+                refreshMeetings(island, now: expandNow, updateLayout: false)
+                refreshUtilities(island, now: expandNow, forceStats: true, updateLayout: false)
                 island.model.battery = BatteryReader.read()
                 refreshNowPlaying(island, updateLayout: false)
                 island.model.clipboard = AppSettings.clipboardEnabled ? ClipboardMonitor.shared.items : []
@@ -583,10 +596,10 @@ final class NotchController: NSObject {
         Task { try? await module.refresh() }
     }
 
-    /// Now Playing polls every 2 s while something plays, every 5 s otherwise.
+    /// Now Playing polls every 2 s while something plays, every 10 s otherwise.
     private func pollNowPlaying(at now: Date) {
         guard let module = registry.module(id: "nowPlaying") as? NowPlayingModule, module.isEnabled else { return }
-        let interval: TimeInterval = module.nowPlaying?.isPlaying == true ? 2 : 5
+        let interval: TimeInterval = module.nowPlaying?.isPlaying == true ? 2 : 10
         guard now.timeIntervalSince(lastNowPlayingPoll) >= interval else { return }
         lastNowPlayingPoll = now
         Task { try? await module.refresh() }
@@ -873,13 +886,108 @@ final class NotchController: NSObject {
         return island
     }
 
-    private func syncPrayerAndWidgetSettings() {
-        let prefs = AppSettings.widgetPreferences
-        for island in islands {
-            if island.model.widgetPreferences != prefs {
-                island.model.widgetPreferences = prefs
+    private func handleUserDefaultsChanged() {
+        let nextCalendar = AppSettings.calendarEnabled
+        if nextCalendar != lastCalendarEnabled {
+            lastCalendarEnabled = nextCalendar
+            if let calendar = registry.module(id: "calendar") as? CalendarModule {
+                calendar.isEnabled = nextCalendar
             }
         }
+        let nextDownloads = AppSettings.downloadsEnabled
+        if nextDownloads != lastDownloadsEnabled {
+            lastDownloadsEnabled = nextDownloads
+            if let downloads = registry.module(id: "downloads") as? DownloadsModule {
+                downloads.isEnabled = nextDownloads
+            }
+        }
+        let nextAudio = AppSettings.audioAccessoryEnabled
+        if nextAudio != lastAudioAccessoryEnabled {
+            lastAudioAccessoryEnabled = nextAudio
+            if let audio = registry.module(id: "audioAccessory") as? AudioAccessoryModule {
+                audio.isEnabled = nextAudio
+            }
+        }
+
+        syncPrayerAndWidgetSettings()
+
+        let nextAllDisplays = AppSettings.allDisplays
+        if allDisplays != nextAllDisplays {
+            allDisplays = nextAllDisplays
+            rebuildIslands()
+        }
+    }
+
+    private func attachAgentWatcherIfNeeded() {
+        guard agentWatcherSource == nil,
+              let agent = registry.module(id: "agent") as? AgentStatusModule else { return }
+        let dirPath = agent.directoryPath
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: dirPath, isDirectory: &isDir), isDir.boolValue else {
+            return
+        }
+        let fd = Darwin.open(dirPath, O_EVTONLY)
+        guard fd >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd,
+            eventMask: [.write, .delete, .rename],
+            queue: DispatchQueue.main
+        )
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                self?.refreshAgentsFromDisk(updateUI: true)
+            }
+        }
+        source.setCancelHandler {
+            Darwin.close(fd)
+        }
+        source.resume()
+        agentWatcherSource = source
+    }
+
+    private func refreshAgentsFromDisk(updateUI: Bool = false) {
+        guard let agent = registry.module(id: "agent") as? AgentStatusModule else { return }
+        agentRefreshTask?.cancel()
+        agentRefreshTask = Task { [weak self] in
+            try? await agent.refresh()
+            guard !Task.isCancelled, updateUI, let self else { return }
+            let now = Date()
+            let newLayout = self.arbiter.layout(for: self.registry.activities(at: now), at: now)
+            if newLayout != self.layout { self.layout = newLayout }
+            for island in self.islands {
+                if island.model.layout != self.layout { island.model.layout = self.layout }
+                if island.displayID == self.activeID, self.machine.isExpanded {
+                    self.refreshAgents(island, now: now)
+                }
+            }
+        }
+    }
+
+    private func syncPrayerAndWidgetSettings() {
+        let defaults = UserDefaults.standard
+        let widgetData = defaults.data(forKey: AppSettings.widgetPreferencesKey)
+        if widgetData != lastWidgetPrefsData {
+            lastWidgetPrefsData = widgetData
+            let prefs = AppSettings.widgetPreferences
+            for island in islands {
+                if island.model.widgetPreferences != prefs {
+                    island.model.widgetPreferences = prefs
+                }
+            }
+        }
+
+        let locationData = defaults.data(forKey: AppSettings.prayerLocationKey)
+        let settingsData = defaults.data(forKey: AppSettings.prayerSettingsKey)
+        let preAdhanMinutes = AppSettings.prayerPreAdhanMinutes
+        guard locationData != lastPrayerLocationData
+            || settingsData != lastPrayerSettingsData
+            || preAdhanMinutes != lastPrayerPreAdhanMinutes else {
+            return
+        }
+        lastPrayerLocationData = locationData
+        lastPrayerSettingsData = settingsData
+        lastPrayerPreAdhanMinutes = preAdhanMinutes
+
         guard let prayer = registry.module(id: "prayer") as? PrayerModule else { return }
         let nextLocation = AppSettings.prayerLocation
         let nextSettings = AppSettings.prayerSettings
@@ -904,7 +1012,6 @@ final class NotchController: NSObject {
 
     private func applyMetrics(_ island: ScreenIsland, for kind: NotchState.Kind? = nil) {
         let m = island.metrics
-        let content = island.model.content
         let targetKind = kind ?? island.model.state.kind
         island.model.topInset = m.hasNotch ? m.safeAreaTop : 0
         island.model.centerGap = m.hasNotch ? NotchGeometry.notchWidth(m) : 16
@@ -912,14 +1019,19 @@ final class NotchController: NSObject {
         island.model.maxExpandedBodyWidth = m.visibleFrame.width > 0
             ? max(460, m.visibleFrame.width - 2 * NotchGeometry.jellyMarginX - 16) - 2 * BentoLayout.padding
             : nil
-        island.model.shapeSize = NotchGeometry.size(
-            for: targetKind, metrics: m, smallTiles: content.smallTiles.count,
-            trayRow: TrayController.shared.isRowShown,
-            showPrayer: content.showsPrayerTile,
-            showAI: content.showsAITile,
-            compactAI: content.isCompactAI,
-            gridColumns: content.gridPlan.totalColumns,
-            customizing: island.model.isCustomizingWidgets)
+        if targetKind == .expanded {
+            let content = island.model.content
+            island.model.shapeSize = NotchGeometry.size(
+                for: targetKind, metrics: m, smallTiles: content.smallTiles.count,
+                trayRow: TrayController.shared.isRowShown,
+                showPrayer: content.showsPrayerTile,
+                showAI: content.showsAITile,
+                compactAI: content.isCompactAI,
+                gridColumns: content.gridPlan.totalColumns,
+                customizing: island.model.isCustomizingWidgets)
+        } else {
+            island.model.shapeSize = NotchGeometry.size(for: targetKind, metrics: m)
+        }
         island.hostingView.bodySize = island.model.shapeSize
         island.hostingView.allowsCollapsedSwipe = (targetKind == .collapsed)
     }

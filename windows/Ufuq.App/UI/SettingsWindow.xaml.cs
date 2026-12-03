@@ -26,7 +26,7 @@ internal sealed partial class SettingsWindow : Window
 
         InitializeComponent();
         SystemBackdrop = new MicaBackdrop();
-        this.SetWindowSize(540, 780);
+        WindowHelpers.SizeAndClampToWorkArea(this, 540, 780);
 
         CityBox.ItemsSource = Cities.All.Select(c => c.Name).ToList();
         MethodBox.ItemsSource = new[] { "Kemenag (default)", "Muslim World League", "Umm al-Qura" };
@@ -81,7 +81,7 @@ internal sealed partial class SettingsWindow : Window
         ClaudeListPanel.Children.Clear();
         foreach (var dir in s.ClaudeDirs)
         {
-            var row = new Grid();
+            var row = new Grid { ColumnSpacing = 8 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.Children.Add(new TextBlock { Text = dir, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
@@ -103,10 +103,10 @@ internal sealed partial class SettingsWindow : Window
         RepoListPanel.Children.Clear();
         foreach (var repo in s.GithubManualRepos)
         {
-            var row = new Grid();
+            var row = new Grid { ColumnSpacing = 8 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(new TextBlock { Text = repo, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = repo, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
             var rem = new Button { Content = "Remove" };
             rem.Click += (_, _) =>
             {

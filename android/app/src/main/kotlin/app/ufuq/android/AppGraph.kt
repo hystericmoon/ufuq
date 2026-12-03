@@ -24,6 +24,9 @@ import app.ufuq.android.live.LiveUpdateStrategy
 import app.ufuq.android.silence.SilenceController
 import app.ufuq.android.travel.TravelController
 import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import app.ufuq.android.island.AndroidIslandStrings
 import app.ufuq.android.sync.AndroidSyncStrings
 import app.ufuq.android.sync.CompanionAlerts
@@ -36,7 +39,11 @@ import app.ufuq.core.ActivityArbiter
 import app.ufuq.core.ModuleRegistry
 import app.ufuq.core.PeekQueue
 import app.ufuq.core.prayer.PrayerModule
+import java.util.Collections
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
@@ -76,16 +83,19 @@ class AppGraph(val context: Context) {
     // Mac to phone sync (A6): the pairing, the polling loop and the two modules that feed the island.
     val pairings = PairingStore(context)
     val syncStrings = AndroidSyncStrings(context)
+    private val connectivityManager = context.getSystemService(ConnectivityManager::class.java)
+    private val lanNetworks = Collections.synchronizedSet(mutableSetOf<Network>())
+    private val _isLanOnline = MutableStateFlow(checkLanOnline())
+    val isLanOnline: StateFlow<Boolean> = _isLanOnline
+
     val sync = SyncController(
         source = pairings,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
         strings = syncStrings,
         locator = NsdMacLocator(context),
         clientName = SyncProtocol.phoneName(Build.MANUFACTURER, Build.MODEL),
-        online = {
-            val cm = context.getSystemService(ConnectivityManager::class.java)
-            cm == null || cm.activeNetwork != null
-        },
+        online = { isLanOnline.value },
+        onlineFlow = isLanOnline,
     )
 
     // Sideload self-updater (release builds only; see docs/release-android.md).
@@ -94,11 +104,43 @@ class AppGraph(val context: Context) {
 
     // Companion Tray DB (Beam Shelf, Clipboard History, Quick Notes, Sync Event History).
     val companionDatabase: CompanionDatabase by lazy { CompanionDatabase.getInstance(context) }
-    val companionRepository: CompanionRepository by lazy { CompanionRepository(companionDatabase.dao()) }
+    val companionRepository: CompanionRepository by lazy {
+        CompanionRepository(companionDatabase.dao(), File(context.cacheDir, "beam"))
+    }
 
     init {
+        val cm = connectivityManager
+        if (cm != null) {
+            val request = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+                .build()
+            runCatching {
+                cm.registerNetworkCallback(
+                    request,
+                    object : ConnectivityManager.NetworkCallback() {
+                        override fun onAvailable(network: Network) {
+                            lanNetworks.add(network)
+                            _isLanOnline.value = true
+                        }
+
+                        override fun onLost(network: Network) {
+                            lanNetworks.remove(network)
+                            _isLanOnline.value = lanNetworks.isNotEmpty() || checkLanOnline()
+                        }
+                    },
+                )
+            }
+        }
         registry.register(SyncUsageModule(sync, AndroidIslandStrings(context)))
         registry.register(SyncAgentModule(sync, syncStrings))
+    }
+
+    private fun checkLanOnline(): Boolean {
+        val cm = connectivityManager ?: return true
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
     /** Points the prayer module at the user's place, method and peek lead time. */
@@ -113,6 +155,7 @@ class AppGraph(val context: Context) {
     fun bindOtherApps(scope: kotlinx.coroutines.CoroutineScope) {
         scope.launch {
             combine(activities.ongoing, settings.settings) { list, s -> Triple(list, s.otherAppsEnabled, s.otherAppsAllowed) }
+                .distinctUntilChanged()
                 .collect { (list, enabled, allowed) -> otherApps.update(list, enabled, allowed) }
         }
         scope.launch {

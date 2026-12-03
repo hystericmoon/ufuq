@@ -8,9 +8,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
+import java.io.ByteArrayOutputStream
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -80,6 +80,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -97,8 +98,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import app.ufuq.android.R
 import app.ufuq.android.activities.ActivityAllowList
 import app.ufuq.android.graph
@@ -176,8 +180,23 @@ fun UfuqCompanionApp(
     var mediaAccessGranted by remember { mutableStateOf(graph.media.accessGranted()) }
     val macStatus = syncUiState.snapshotOrNull?.mac
     val isMacRemote = syncUiState is CompanionSyncUiState.Live && macStatus != null
-    val macNowPlaying = remember(macStatus?.nowPlaying, mediaAccessGranted) {
-        macStatus?.nowPlaying?.toCompanionMedia(hasMediaAccess = mediaAccessGranted)
+    val remoteNowPlaying = macStatus?.nowPlaying
+    val artworkKey = remoteNowPlaying?.artworkKey()
+    val decodedMacArtwork by produceState<DecodedArtwork?>(initialValue = null, key1 = artworkKey) {
+        val encoded = remoteNowPlaying?.artworkBase64
+        value = if (encoded.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.Default) {
+                decodeSampledArtwork(encoded, targetPx = 256)
+            }
+        }
+    }
+    val macNowPlaying = remember(remoteNowPlaying, mediaAccessGranted, decodedMacArtwork) {
+        remoteNowPlaying?.toCompanionMedia(
+            hasMediaAccess = mediaAccessGranted,
+            decodedArtwork = decodedMacArtwork,
+        )
     }
     val localNowPlaying = remember(rawMedia, mediaAccessGranted) { rawMedia.toCompanionMedia(mediaAccessGranted) }
     val nowPlaying = macNowPlaying ?: localNowPlaying
@@ -270,36 +289,43 @@ fun UfuqCompanionApp(
         onPauseOrDispose { }
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            telemetry = withContext(Dispatchers.IO) { SystemMonitor.sample(context) }
-            now = Instant.now()
-            delay(10_000L)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                telemetry = withContext(Dispatchers.IO) { SystemMonitor.sample(context) }
+                now = Instant.now()
+                delay(10_000L)
+            }
         }
     }
 
     // Focus timer state (mirrors Mac TimerModule when paired, or local 25m Pomodoro fallback)
     var localFocusTimer by remember { mutableStateOf(FocusTimerState()) }
-    LaunchedEffect(localFocusTimer.isRunning, isMacRemote) {
-        if (isMacRemote) return@LaunchedEffect
-        while (localFocusTimer.isRunning && localFocusTimer.remainingSeconds > 0) {
-            delay(1_000L)
-            val next = (localFocusTimer.remainingSeconds - 1).coerceAtLeast(0)
-            localFocusTimer = if (next == 0) {
-                showToast("Focus session complete!")
-                FocusTimerState(isRunning = false, totalSeconds = localFocusTimer.totalSeconds, remainingSeconds = localFocusTimer.totalSeconds)
-            } else {
-                localFocusTimer.copy(remainingSeconds = next)
+    LaunchedEffect(localFocusTimer.isRunning, isMacRemote, lifecycleOwner) {
+        if (isMacRemote || !localFocusTimer.isRunning) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (localFocusTimer.isRunning && localFocusTimer.remainingSeconds > 0) {
+                delay(1_000L)
+                val next = (localFocusTimer.remainingSeconds - 1).coerceAtLeast(0)
+                localFocusTimer = if (next == 0) {
+                    showToast("Focus session complete!")
+                    FocusTimerState(isRunning = false, totalSeconds = localFocusTimer.totalSeconds, remainingSeconds = localFocusTimer.totalSeconds)
+                } else {
+                    localFocusTimer.copy(remainingSeconds = next)
+                }
             }
         }
     }
     var macTimerTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val remoteTimer = macStatus?.timer
-    LaunchedEffect(remoteTimer?.status, remoteTimer?.targetDate) {
+    LaunchedEffect(remoteTimer?.status, remoteTimer?.targetDate, lifecycleOwner) {
         if (remoteTimer?.status == "running") {
-            while (true) {
-                macTimerTick = System.currentTimeMillis()
-                delay(1_000L)
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    macTimerTick = System.currentTimeMillis()
+                    delay(1_000L)
+                }
             }
         }
     }
@@ -319,20 +345,7 @@ fun UfuqCompanionApp(
         }
     }
 
-    // Media live position + LRCLIB synced lyrics
-    var mediaPositionMs by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(nowPlaying.trackKey, nowPlaying.isPlaying, nowPlaying.positionMs, nowPlaying.updatedAtElapsedMs) {
-        if (!nowPlaying.isActive) {
-            mediaPositionMs = 0L
-            return@LaunchedEffect
-        }
-        while (true) {
-            mediaPositionMs = nowPlaying.currentPositionMs(SystemClock.elapsedRealtime())
-            if (!nowPlaying.isPlaying) break
-            delay(300L)
-        }
-    }
-
+    // LRCLIB synced lyrics (live position ticks live inside MediaLyricsDeck / NowPlayingLyricsSheet)
     var lyricsState by remember { mutableStateOf<LyricsState>(LyricsState.Idle) }
     LaunchedEffect(nowPlaying.trackKey, nowPlaying.isActive) {
         if (!nowPlaying.isActive || nowPlaying.title.isBlank()) {
@@ -794,6 +807,7 @@ fun UfuqCompanionApp(
                             if (nowPlaying.isActive) {
                                 FloatingNowPlayingBar(
                                     media = nowPlaying,
+                                    animateWaveform = !showNowPlayingSheet,
                                     onTogglePlayPause = togglePlayPauseAction,
                                     onSkipNext = skipNextAction,
                                     onExpand = { showNowPlayingSheet = true },
@@ -894,11 +908,9 @@ fun UfuqCompanionApp(
                                             val payload = withContext(Dispatchers.IO) {
                                                 val uriStr = item.uriString
                                                 if (uriStr != null) {
-                                                    val bytes = context.contentResolver.openInputStream(Uri.parse(uriStr))?.use { it.readBytes() }
+                                                    val (bytes, readErr) = readBoundedBeamBytes(context, Uri.parse(uriStr))
                                                     if (bytes == null) {
-                                                        null to "Could not read file"
-                                                    } else if (bytes.size > 18 * 1024 * 1024) {
-                                                        null to "File too large (18 MB max)"
+                                                        null to (readErr ?: "Could not read file")
                                                     } else {
                                                         SyncBeamPayload(
                                                             id = UUID.randomUUID().toString(),
@@ -974,7 +986,6 @@ fun UfuqCompanionApp(
                                     syncState = syncUiState,
                                     events = syncEvents,
                                     nowPlaying = nowPlaying,
-                                    mediaPositionMs = mediaPositionMs,
                                     lyricsState = lyricsState,
                                     telemetry = telemetry,
                                     focusTimer = focusTimer,
@@ -1055,7 +1066,6 @@ fun UfuqCompanionApp(
             if (showNowPlayingSheet && nowPlaying.isActive) {
                 NowPlayingLyricsSheet(
                     media = nowPlaying,
-                    positionMs = mediaPositionMs,
                     lyricsState = lyricsState,
                     mediaVolumeFraction = effectiveVolumeFraction,
                     onTogglePlayPause = togglePlayPauseAction,
@@ -1307,6 +1317,41 @@ private fun RailTabIconWithBadge(
     } else {
         Icon(imageVector = icon, contentDescription = tab.label)
     }
+}
+
+private const val MAX_BEAM_FILE_BYTES = 18 * 1024 * 1024
+
+private fun readBoundedBeamBytes(
+    context: Context,
+    uri: Uri,
+    maxBytes: Int = MAX_BEAM_FILE_BYTES,
+): Pair<ByteArray?, String?> {
+    val resolver = context.contentResolver
+    val (_, metaSize) = queryDisplayMeta(context, uri)
+    if (metaSize > maxBytes) {
+        return null to "File too large (18 MB max)"
+    }
+    val afdLength = runCatching {
+        resolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+    }.getOrNull() ?: -1L
+    if (afdLength > maxBytes) {
+        return null to "File too large (18 MB max)"
+    }
+    return resolver.openInputStream(uri)?.use { input ->
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) {
+                return@use null to "File too large (18 MB max)"
+            }
+            out.write(buffer, 0, read)
+        }
+        out.toByteArray() to null
+    } ?: (null to "Could not read file")
 }
 
 private fun queryDisplayMeta(context: Context, uri: Uri): Pair<String, Long> {

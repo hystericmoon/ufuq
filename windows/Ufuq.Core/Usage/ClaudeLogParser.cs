@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 
 namespace Ufuq.Core.Usage;
@@ -98,6 +99,18 @@ public static class ClaudeLogParser
         return path;
     }
 
+    private sealed record FileParse(
+        long Length,
+        DateTime LastWriteUtc,
+        Dictionary<string, ClaudeUsageEntry> ByKey,
+        List<ClaudeUsageEntry> Keyless,
+        int Skipped,
+        int IntraDuplicates,
+        int ValidObjects);
+
+    private static readonly object CacheLock = new();
+    private static readonly Dictionary<string, FileParse> FileCache = new(StringComparer.OrdinalIgnoreCase);
+
     public static ClaudeUsageReport? Parse(string configDir)
     {
         string projects;
@@ -122,6 +135,7 @@ public static class ClaudeLogParser
             return null;
         }
 
+        var fileCutoffUtc = DateTime.UtcNow.AddDays(-7.1);
         var byKey = new Dictionary<string, ClaudeUsageEntry>(StringComparer.Ordinal);
         var keyless = new List<ClaudeUsageEntry>();
         var skipped = 0;
@@ -132,22 +146,80 @@ public static class ClaudeLogParser
 
         foreach (var path in paths)
         {
-            byte[]? data;
+            long length;
+            DateTime lastWriteUtc;
             try
             {
-                data = ReadTailSafe(path);
+                var info = new FileInfo(path);
+                if (!info.Exists) continue;
+                lastWriteUtc = info.LastWriteTimeUtc;
+                if (lastWriteUtc < fileCutoffUtc) continue;
+                length = info.Length;
             }
             catch
             {
-                data = null;
+                failed++;
+                continue;
             }
-            if (data is null) { failed++; continue; }
+
+            FileParse? parsed = null;
+            lock (CacheLock)
+            {
+                if (FileCache.TryGetValue(path, out var cached) &&
+                    cached.Length == length &&
+                    cached.LastWriteUtc == lastWriteUtc)
+                {
+                    parsed = cached;
+                }
+            }
+
+            if (parsed is null)
+            {
+                try
+                {
+                    parsed = ParseFileStreaming(path, length, lastWriteUtc);
+                }
+                catch
+                {
+                    parsed = null;
+                }
+                if (parsed is null) { failed++; continue; }
+
+                lock (CacheLock)
+                {
+                    if (FileCache.Count > 512)
+                    {
+                        var stale = FileCache
+                            .Where(kv => kv.Value.LastWriteUtc < fileCutoffUtc)
+                            .Select(kv => kv.Key)
+                            .ToList();
+                        foreach (var k in stale) FileCache.Remove(k);
+                        if (FileCache.Count > 512) FileCache.Clear();
+                    }
+                    FileCache[path] = parsed;
+                }
+            }
 
             filesRead++;
-            Ingest(data, byKey, keyless, ref skipped, ref duplicates, ref validObjects);
+            skipped += parsed.Skipped;
+            duplicates += parsed.IntraDuplicates;
+            validObjects += parsed.ValidObjects;
+            keyless.AddRange(parsed.Keyless);
+            foreach (var (key, entry) in parsed.ByKey)
+            {
+                if (byKey.TryGetValue(key, out var existing))
+                {
+                    duplicates++;
+                    if (entry.Tokens.Total > existing.Tokens.Total) byKey[key] = entry;
+                }
+                else
+                {
+                    byKey[key] = entry;
+                }
+            }
         }
 
-        if (paths.Length > 0 && filesRead == 0) return null;
+        if (paths.Length > 0 && filesRead == 0 && failed > 0) return null;
         if (validObjects == 0 && skipped > 0) return null;
 
         var entries = byKey.Values.Concat(keyless).OrderBy(e => e.Timestamp).ToList();
@@ -172,6 +244,62 @@ public static class ClaudeLogParser
         return new ClaudeUsageReport(BuildBlocks(entries), entries, filesRead, 0, skipped, duplicates);
     }
 
+    private static FileParse ParseFileStreaming(string path, long expectedLength, DateTime expectedLastWriteUtc)
+    {
+        const long maxBytes = 256L * 1024 * 1024;
+        var byKey = new Dictionary<string, ClaudeUsageEntry>(StringComparer.Ordinal);
+        var keyless = new List<ClaudeUsageEntry>();
+        var skipped = 0;
+        var duplicates = 0;
+        var validObjects = 0;
+
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 65536);
+        var endsWithNewline = false;
+        if (fs.Length > 0)
+        {
+            fs.Seek(-1, SeekOrigin.End);
+            endsWithNewline = fs.ReadByte() == '\n';
+        }
+        var truncated = fs.Length > maxBytes;
+        fs.Seek(truncated ? fs.Length - maxBytes : 0, SeekOrigin.Begin);
+
+        using var reader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: !truncated, bufferSize: 65536);
+        if (truncated)
+        {
+            _ = reader.ReadLine();
+        }
+
+        while (reader.ReadLine() is { } line)
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            JsonDocument? doc = null;
+            try
+            {
+                var parsed = JsonDocument.Parse(line, JsonLinesReader.Options);
+                if (parsed.RootElement.ValueKind == JsonValueKind.Object) doc = parsed;
+                else parsed.Dispose();
+            }
+            catch
+            {
+                doc = null;
+            }
+
+            if (doc is null)
+            {
+                if (!(reader.EndOfStream && !endsWithNewline)) skipped++;
+                continue;
+            }
+
+            using (doc)
+            {
+                validObjects++;
+                IngestObject(doc.RootElement, byKey, keyless, ref skipped, ref duplicates);
+            }
+        }
+
+        return new FileParse(expectedLength, expectedLastWriteUtc, byKey, keyless, skipped, duplicates, validObjects);
+    }
+
     private static void Ingest(
         byte[] data,
         Dictionary<string, ClaudeUsageEntry> byKey,
@@ -186,44 +314,53 @@ public static class ClaudeLogParser
             using (doc)
             {
                 validObjects++;
-                var root = doc.RootElement;
-                if (GetString(root, "type") != "assistant") continue;
-                if (!root.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object) continue;
-                if (!msg.TryGetProperty("usage", out var usage) || usage.ValueKind != JsonValueKind.Object) continue;
-                var ts = ParseTimestamp(root, "timestamp");
-                if (ts is null) { skipped++; continue; }
-
-                var tokens = new TokenCounts(
-                    Input: Math.Max(0L, GetInt64(usage, "input_tokens")),
-                    Output: Math.Max(0L, GetInt64(usage, "output_tokens")),
-                    CacheCreation: Math.Max(0L, GetInt64(usage, "cache_creation_input_tokens")),
-                    CacheRead: Math.Max(0L, GetInt64(usage, "cache_read_input_tokens")));
-                var entry = new ClaudeUsageEntry(ts.Value, GetString(msg, "model"), tokens);
-
-                var msgId = GetString(msg, "id");
-                var reqId = GetString(root, "requestId");
-                if (msgId is null && reqId is null)
-                {
-                    keyless.Add(entry);
-                    continue;
-                }
-                var key = (msgId, reqId) switch
-                {
-                    (not null, not null) => $"m:{msgId}|r:{reqId}",
-                    (not null, null) => $"m:{msgId}",
-                    (null, not null) => $"r:{reqId}",
-                    _ => string.Empty,
-                };
-                if (byKey.TryGetValue(key, out var existing))
-                {
-                    duplicates++;
-                    if (entry.Tokens.Total > existing.Tokens.Total) byKey[key] = entry;
-                }
-                else
-                {
-                    byKey[key] = entry;
-                }
+                IngestObject(doc.RootElement, byKey, keyless, ref skipped, ref duplicates);
             }
+        }
+    }
+
+    private static void IngestObject(
+        JsonElement root,
+        Dictionary<string, ClaudeUsageEntry> byKey,
+        List<ClaudeUsageEntry> keyless,
+        ref int skipped,
+        ref int duplicates)
+    {
+        if (GetString(root, "type") != "assistant") return;
+        if (!root.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object) return;
+        if (!msg.TryGetProperty("usage", out var usage) || usage.ValueKind != JsonValueKind.Object) return;
+        var ts = ParseTimestamp(root, "timestamp");
+        if (ts is null) { skipped++; return; }
+
+        var tokens = new TokenCounts(
+            Input: Math.Max(0L, GetInt64(usage, "input_tokens")),
+            Output: Math.Max(0L, GetInt64(usage, "output_tokens")),
+            CacheCreation: Math.Max(0L, GetInt64(usage, "cache_creation_input_tokens")),
+            CacheRead: Math.Max(0L, GetInt64(usage, "cache_read_input_tokens")));
+        var entry = new ClaudeUsageEntry(ts.Value, GetString(msg, "model"), tokens);
+
+        var msgId = GetString(msg, "id");
+        var reqId = GetString(root, "requestId");
+        if (msgId is null && reqId is null)
+        {
+            keyless.Add(entry);
+            return;
+        }
+        var key = (msgId, reqId) switch
+        {
+            (not null, not null) => $"m:{msgId}|r:{reqId}",
+            (not null, null) => $"m:{msgId}",
+            (null, not null) => $"r:{reqId}",
+            _ => string.Empty,
+        };
+        if (byKey.TryGetValue(key, out var existing))
+        {
+            duplicates++;
+            if (entry.Tokens.Total > existing.Tokens.Total) byKey[key] = entry;
+        }
+        else
+        {
+            byKey[key] = entry;
         }
     }
 
@@ -297,7 +434,7 @@ public static class ClaudeLogParser
 
 internal static class JsonLinesReader
 {
-    private static readonly JsonDocumentOptions Options = new() { MaxDepth = 128 };
+    internal static readonly JsonDocumentOptions Options = new() { MaxDepth = 128 };
 
     public static IEnumerable<JsonDocument?> ReadObjects(byte[] data)
     {

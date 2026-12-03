@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 data class HostBeamEvent(
@@ -56,12 +58,15 @@ class SyncController(
     private val clock: Clock = Clock.systemUTC(),
     private val online: () -> Boolean = { true },
     private val snapshotInterval: Duration = Duration.ofSeconds(30),
+    private val onlineFlow: StateFlow<Boolean>? = null,
 ) {
     private class HostRuntime(
         var pairing: PairingPayload,
         var job: Job? = null,
         var cursor: Long = 0L,
         @Volatile var client: SyncClient? = null,
+        @Volatile var needsRelocate: Boolean = false,
+        val clientMutex: Mutex = Mutex(),
         val seenBeamIds: MutableSet<String> = Collections.synchronizedSet(mutableSetOf()),
         val nudge: MutableSharedFlow<Unit> = MutableSharedFlow(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST),
     )
@@ -188,37 +193,44 @@ class SyncController(
         }
     }
 
+    private fun isOnline(): Boolean = online() && (onlineFlow?.value != false)
+
+    private suspend fun getOrCreateClient(rt: HostRuntime): SyncClient = rt.clientMutex.withLock {
+        val existing = rt.client
+        if (existing != null && !rt.needsRelocate) return@withLock existing
+        val resolved = locate(rt.pairing)
+        rt.needsRelocate = false
+        clientFactory(resolved).also { rt.client = it }
+    }
+
     private suspend fun ensureClient(targetDeviceId: String? = null): SyncClient? {
         val id = targetDeviceId ?: activeDeviceId
         val rt = id?.let { runtimes[it] }
-        if (rt != null) {
-            rt.client?.let { return it }
-            return clientFactory(locate(rt.pairing)).also { rt.client = it }
-        }
+        if (rt != null) return getOrCreateClient(rt)
         val pairing = source.pairing.first() ?: return null
         return clientFactory(locate(pairing))
     }
 
     suspend fun sendBeam(payload: SyncBeamPayload, targetDeviceId: String? = null): UsageResult<SyncBeamAck> {
-        if (!online()) return UsageResult.Unavailable("Mac not reachable")
+        if (!isOnline()) return UsageResult.Unavailable("Mac not reachable")
         val client = ensureClient(targetDeviceId) ?: return UsageResult.Unavailable("Pair a Mac first")
         return client.sendBeam(payload)
     }
 
     suspend fun fetchBeamItems(targetDeviceId: String? = null): UsageResult<SyncBeamList> {
-        if (!online()) return UsageResult.Unavailable("Mac not reachable")
+        if (!isOnline()) return UsageResult.Unavailable("Mac not reachable")
         val client = ensureClient(targetDeviceId) ?: return UsageResult.Unavailable("Pair a Mac first")
         return client.beamItems()
     }
 
     suspend fun fetchBeamFile(id: String, targetDeviceId: String? = null): UsageResult<ByteArray> {
-        if (!online()) return UsageResult.Unavailable("Mac not reachable")
+        if (!isOnline()) return UsageResult.Unavailable("Mac not reachable")
         val client = ensureClient(targetDeviceId) ?: return UsageResult.Unavailable("Pair a Mac first")
         return client.beamFile(id)
     }
 
     suspend fun sendCommand(command: SyncCommand): UsageResult<SyncCommandAck> {
-        if (!online()) return UsageResult.Unavailable("Mac not reachable")
+        if (!isOnline()) return UsageResult.Unavailable("Mac not reachable")
         val targetId = activeDeviceId
         val client = ensureClient(targetId) ?: return UsageResult.Unavailable("Pair a Mac first")
         val stamped = command.copy(createdAt = clock.instant())
@@ -243,18 +255,9 @@ class SyncController(
     private suspend fun linkHost(rt: HostRuntime) = coroutineScope {
         val pairing = rt.pairing
         val hostName = pairing.name?.takeIf { it.isNotBlank() } ?: pairing.host
-        var client = clientFactory(locate(pairing)).also { rt.client = it }
         var previousAgents: List<app.ufuq.core.sync.SyncAgent>? = null
-        var relocate = false
         var halted = false
         var beamSynced = false
-
-        suspend fun refreshClient() {
-            if (relocate) {
-                client = clientFactory(locate(pairing)).also { rt.client = it }
-                relocate = false
-            }
-        }
 
         suspend fun syncBeamList(c: SyncClient, isFresh: Boolean) {
             val list = (c.beamItems() as? UsageResult.Available)?.value ?: return
@@ -274,9 +277,19 @@ class SyncController(
         launch {
             var failures = 0
             while (!halted) {
-                refreshClient()
-                val result = if (online()) client.snapshot() else UsageResult.Unavailable("Mac not reachable")
-                when (result) {
+                if (!isOnline()) {
+                    failHost(pairing.deviceId, "Mac not reachable")
+                    rt.needsRelocate = true
+                    if (onlineFlow != null && !onlineFlow.value) {
+                        onlineFlow.first { it }
+                        failures = 0
+                    } else {
+                        withTimeoutOrNull(backoff(++failures)) { rt.nudge.first() }
+                    }
+                    continue
+                }
+                val client = getOrCreateClient(rt)
+                when (val result = client.snapshot()) {
                     is UsageResult.Available -> {
                         failures = 0
                         val snapshot = result.value
@@ -300,7 +313,7 @@ class SyncController(
                         if (failHost(pairing.deviceId, result.reason)) {
                             halted = true
                         } else {
-                            relocate = true
+                            rt.needsRelocate = true
                             withTimeoutOrNull(backoff(++failures)) { rt.nudge.first() }
                         }
                     }
@@ -312,11 +325,16 @@ class SyncController(
         launch {
             var failures = 0
             while (!halted) {
-                refreshClient()
-                if (!online()) {
-                    delay(backoff(++failures))
+                if (!isOnline()) {
+                    if (onlineFlow != null && !onlineFlow.value) {
+                        onlineFlow.first { it }
+                        failures = 0
+                    } else {
+                        delay(backoff(++failures))
+                    }
                     continue
                 }
+                val client = getOrCreateClient(rt)
                 when (val result = client.events(rt.cursor)) {
                     is UsageResult.Available -> {
                         failures = 0
@@ -337,7 +355,7 @@ class SyncController(
                             updateHostState(pairing.deviceId, SyncState.PairAgain)
                             halted = true
                         } else {
-                            relocate = true
+                            rt.needsRelocate = true
                             delay(backoff(++failures))
                         }
                     }

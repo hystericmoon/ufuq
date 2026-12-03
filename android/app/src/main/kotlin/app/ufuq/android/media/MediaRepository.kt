@@ -12,21 +12,33 @@ import android.service.notification.NotificationListenerService
 import app.ufuq.android.listener.ListenerCallback
 import app.ufuq.android.listener.ListenerRegistry
 import app.ufuq.android.listener.UfuqNotificationListener
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * Follows the active media session through the shared notification listener and exposes it as
  * [state]; null when nothing plays or access is off. Reads only media sessions (title, position,
  * state); nothing is stored or sent.
  */
-class MediaRepository(private val context: Context) : ListenerCallback {
+class MediaRepository(
+    private val context: Context,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+) : ListenerCallback {
     private val _state = MutableStateFlow<MediaState?>(null)
     val state: StateFlow<MediaState?> = _state.asStateFlow()
 
     private var manager: MediaSessionManager? = null
     private var controller: MediaController? = null
+    private var publishJob: Job? = null
+    @Volatile private var lastRawArtwork: Bitmap? = null
+    @Volatile private var lastScaledArtwork: Bitmap? = null
+    @Volatile private var lastAccentArgb: Int = DEFAULT_ACCENT
 
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { select(it.orEmpty()) }
     private val controllerCallback = object : MediaController.Callback() {
@@ -49,6 +61,8 @@ class MediaRepository(private val context: Context) : ListenerCallback {
     override fun onDisconnected() {
         manager?.let { runCatching { it.removeOnActiveSessionsChangedListener(sessionsListener) } }
         manager = null
+        publishJob?.cancel()
+        publishJob = null
         bind(null)
     }
 
@@ -79,7 +93,14 @@ class MediaRepository(private val context: Context) : ListenerCallback {
 
     private fun publish() {
         val c = controller
-        _state.value = c?.let { runCatching { build(it) }.getOrNull() }
+        publishJob?.cancel()
+        if (c == null) {
+            _state.value = null
+            return
+        }
+        publishJob = scope.launch {
+            _state.value = runCatching { build(c) }.getOrNull()
+        }
     }
 
     private fun build(c: MediaController): MediaState? {
@@ -87,9 +108,10 @@ class MediaRepository(private val context: Context) : ListenerCallback {
         val meta = c.metadata ?: return null
         val title = (meta.getString(MediaMetadata.METADATA_KEY_TITLE) ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE))
             ?.takeIf { it.isNotBlank() } ?: return null
-        val artwork = meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+        val rawArtwork = meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ART)
             ?: meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        val (artwork, accent) = resolveArtworkAndAccent(rawArtwork)
         return MediaState(
             title = title,
             artist = (meta.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE))?.takeIf { it.isNotBlank() },
@@ -102,8 +124,31 @@ class MediaRepository(private val context: Context) : ListenerCallback {
             packageName = c.packageName,
             album = (meta.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: "").trim(),
             artwork = artwork,
-            accentArgb = artwork?.let(::dominantAccent) ?: 0xFF4FD1A5.toInt(),
+            accentArgb = accent,
         )
+    }
+
+    private fun resolveArtworkAndAccent(raw: Bitmap?): Pair<Bitmap?, Int> {
+        if (raw == null) return null to DEFAULT_ACCENT
+        if (raw === lastRawArtwork) {
+            lastScaledArtwork?.let { return it to lastAccentArgb }
+        }
+        val scaled = scaleDownIfNeeded(raw, MAX_ARTWORK_PX)
+        val accent = dominantAccent(scaled)
+        lastRawArtwork = raw
+        lastScaledArtwork = scaled
+        lastAccentArgb = accent
+        return scaled to accent
+    }
+
+    private fun scaleDownIfNeeded(bitmap: Bitmap, maxDim: Int): Bitmap {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= maxDim && h <= maxDim) return bitmap
+        val scale = maxDim.toFloat() / maxOf(w, h).toFloat()
+        val targetW = (w * scale).toInt().coerceAtLeast(1)
+        val targetH = (h * scale).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
     }
 
     fun togglePlayPause() {
@@ -156,6 +201,8 @@ class MediaRepository(private val context: Context) : ListenerCallback {
     }
 
     private companion object {
+        const val MAX_ARTWORK_PX = 256
+        const val DEFAULT_ACCENT = 0xFF4FD1A5.toInt()
         val LIVE_STATES = setOf(
             PlaybackState.STATE_PLAYING, PlaybackState.STATE_PAUSED, PlaybackState.STATE_BUFFERING,
             PlaybackState.STATE_FAST_FORWARDING, PlaybackState.STATE_REWINDING,

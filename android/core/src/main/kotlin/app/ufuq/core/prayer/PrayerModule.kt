@@ -151,8 +151,18 @@ class PrayerModule(
     /** Emits each due peek once, polling every 15 seconds. Ends when the collector stops. */
     override fun peekEvents(): Flow<PeekEvent> = flow {
         val seen = mutableSetOf<String>()
+        var lastDay: LocalDate? = null
         while (true) {
-            duePeek(clock())?.let { if (seen.add(it.id)) emit(it) }
+            val now = clock()
+            val today = now.atZone(location.zone).toLocalDate()
+            if (lastDay != null && today != lastDay) {
+                seen.clear()
+            }
+            lastDay = today
+            duePeek(now)?.let {
+                if (seen.size >= 64) seen.clear()
+                if (seen.add(it.id)) emit(it)
+            }
             delay(pollInterval.toMillis())
         }
     }

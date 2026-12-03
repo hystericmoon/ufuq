@@ -239,10 +239,41 @@ fun MediaState?.toCompanionMedia(hasMediaAccess: Boolean): CompanionNowPlayingSt
     )
 }
 
+data class DecodedArtwork(val bitmap: Bitmap, val accentArgb: Int)
+
+data class ArtworkKey(
+    val title: String,
+    val artist: String?,
+    val album: String?,
+    val length: Int?,
+    val hash: Int?,
+)
+
+fun SyncNowPlaying.artworkKey(): ArtworkKey =
+    ArtworkKey(title, artist, album, artworkBase64?.length, artworkBase64?.hashCode())
+
+fun decodeSampledArtwork(encoded: String?, targetPx: Int = 256): DecodedArtwork? {
+    val raw = encoded?.takeIf { it.isNotBlank() } ?: return null
+    return runCatching {
+        val bytes = Base64.getDecoder().decode(raw)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sampleSize = 1
+        while (bounds.outWidth / (sampleSize * 2) >= targetPx && bounds.outHeight / (sampleSize * 2) >= targetPx) {
+            sampleSize *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return@runCatching null
+        DecodedArtwork(bitmap, extractDominantAccent(bitmap))
+    }.getOrNull()
+}
+
 fun SyncNowPlaying.toCompanionMedia(
     hasMediaAccess: Boolean,
     nowWallMs: Long = System.currentTimeMillis(),
     nowRealtimeMs: Long = SystemClock.elapsedRealtime(),
+    decodedArtwork: DecodedArtwork? = null,
+    decodeArtwork: Boolean = false,
 ): CompanionNowPlayingState {
     val durationMs = ((durationSeconds ?: 0.0) * 1000.0).toLong().coerceAtLeast(0L)
     val baseElapsedMs = ((elapsedSeconds ?: 0.0) * 1000.0).toLong().coerceAtLeast(0L)
@@ -254,12 +285,7 @@ fun SyncNowPlaying.toCompanionMedia(
         baseElapsedMs
     }
     val clampedPosMs = if (durationMs > 0L) extrapolatedMs.coerceIn(0L, durationMs) else extrapolatedMs
-    val bitmap = artworkBase64?.takeIf { it.isNotBlank() }?.let { encoded ->
-        runCatching {
-            val bytes = Base64.getDecoder().decode(encoded)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        }.getOrNull()
-    }
+    val resolvedArtwork = decodedArtwork ?: if (decodeArtwork) decodeSampledArtwork(artworkBase64) else null
     return CompanionNowPlayingState(
         hasMediaAccess = hasMediaAccess,
         isActive = true,
@@ -268,8 +294,8 @@ fun SyncNowPlaying.toCompanionMedia(
         title = title,
         artist = artist.orEmpty(),
         album = album.orEmpty(),
-        artwork = bitmap,
-        accentArgb = bitmap?.let(::extractDominantAccent) ?: 0xFF4FD1A5.toInt(),
+        artwork = resolvedArtwork?.bitmap,
+        accentArgb = resolvedArtwork?.accentArgb ?: 0xFF4FD1A5.toInt(),
         isPlaying = isPlaying,
         positionMs = clampedPosMs,
         durationMs = durationMs,

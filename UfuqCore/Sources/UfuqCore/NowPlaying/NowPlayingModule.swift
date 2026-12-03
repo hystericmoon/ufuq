@@ -10,6 +10,7 @@ public final class NowPlayingModule: UfuqModule {
     /// Paused longer than this leaves the wing.
     public static let pausedWingWindow: TimeInterval = 60
     public static let unavailableReason = "Now Playing unavailable"
+    public static let defaultSelfTestCooldown: TimeInterval = 30
 
     private struct State {
         var current: NowPlaying?
@@ -17,17 +18,24 @@ public final class NowPlayingModule: UfuqModule {
         var verified: String?
         var pausedSince: Date?
         var failed = false
+        var lastSelfTestFailure: [String: Date] = [:]
     }
 
     private let sources: [any NowPlayingSource]
     private let clock: @Sendable () -> Date
+    private let selfTestCooldown: TimeInterval
     private let lock = NSLock()
     private var state = State()
 
     /// `sources` in preference order (adapter first, Spotify second).
-    public init(sources: [any NowPlayingSource], clock: @escaping @Sendable () -> Date = { Date() }) {
+    public init(
+        sources: [any NowPlayingSource],
+        clock: @escaping @Sendable () -> Date = { Date() },
+        selfTestCooldown: TimeInterval = 0
+    ) {
         self.sources = sources
         self.clock = clock
+        self.selfTestCooldown = max(0, selfTestCooldown)
     }
 
     public var status: ModuleStatus {
@@ -42,15 +50,31 @@ public final class NowPlayingModule: UfuqModule {
     public var nowPlaying: NowPlaying? { withLock { $0.current } }
 
     public func refresh() async throws {
-        let verified = withLock { $0.verified }
+        let now = clock()
+        let (verified, lastFailures) = withLock { ($0.verified, $0.lastSelfTestFailure) }
         for source in sources {
-            if source.name != verified, !(await source.selfTest()) { continue }
+            if source.name != verified {
+                if selfTestCooldown > 0,
+                   let failedAt = lastFailures[source.name],
+                   now.timeIntervalSince(failedAt) < selfTestCooldown {
+                    continue
+                }
+                guard await source.selfTest() else {
+                    withLock { $0.lastSelfTestFailure[source.name] = clock() }
+                    continue
+                }
+                withLock { $0.lastSelfTestFailure.removeValue(forKey: source.name) }
+            }
             do {
                 let snapshot = try await source.snapshot()
                 apply(snapshot, from: source.name)
                 return
             } catch {
-                withLock { if $0.verified == source.name { $0.verified = nil } }
+                let failedAt = clock()
+                withLock {
+                    if $0.verified == source.name { $0.verified = nil }
+                    $0.lastSelfTestFailure[source.name] = failedAt
+                }
             }
         }
         withLock {
@@ -68,6 +92,7 @@ public final class NowPlayingModule: UfuqModule {
             state.failed = false
             state.verified = name
             state.activeSource = name
+            state.lastSelfTestFailure.removeValue(forKey: name)
             state.current = snapshot
             if let snapshot, !snapshot.isPlaying {
                 if state.pausedSince == nil { state.pausedSince = now }

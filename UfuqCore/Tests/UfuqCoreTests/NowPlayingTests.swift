@@ -104,12 +104,13 @@ final class SpotifyAppleScriptParserTests: XCTestCase {
 private final class StubSource: NowPlayingSource, @unchecked Sendable {
     let name: String
     var testResult: Bool
+    var selfTestCalls = 0
     var result: Result<NowPlaying?, Error>
     var commands: [NowPlayingCommand] = []
     init(_ name: String, test: Bool = true, result: Result<NowPlaying?, Error> = .success(nil)) {
         self.name = name; testResult = test; self.result = result
     }
-    func selfTest() async -> Bool { testResult }
+    func selfTest() async -> Bool { selfTestCalls += 1; return testResult }
     func snapshot() async throws -> NowPlaying? { try result.get() }
     func send(_ command: NowPlayingCommand) async throws { commands.append(command) }
 }
@@ -202,5 +203,25 @@ final class NowPlayingModuleTests: XCTestCase {
         try await m.refresh()
         await m.send(.seek(to: 42))
         XCTAssertEqual(a.commands, [.seek(to: 42)])
+    }
+
+    func testSelfTestCooldownSkipsProbeUntilElapsed() async throws {
+        let clock = Clock()
+        let a = StubSource("MediaRemote adapter", test: false)
+        let m = NowPlayingModule(sources: [a], clock: { clock.now }, selfTestCooldown: 30)
+        try await m.refresh()
+        XCTAssertEqual(a.selfTestCalls, 1)
+
+        a.testResult = true
+        a.result = .success(track())
+        clock.now = clock.now.addingTimeInterval(10)
+        try await m.refresh()
+        XCTAssertEqual(a.selfTestCalls, 1)
+        XCTAssertFalse(m.status.isAvailable)
+
+        clock.now = clock.now.addingTimeInterval(25)
+        try await m.refresh()
+        XCTAssertEqual(a.selfTestCalls, 2)
+        XCTAssertEqual(m.status, .ok)
     }
 }

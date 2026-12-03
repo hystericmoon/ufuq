@@ -15,6 +15,8 @@ final class TrayDragMonitor {
     private var shake = ShakeDetector()
     private var changeCountAtMouseDown = 0
     private var dragging = false
+    private static var lastChangeCount: Int?
+    private static var lastIsFileDrag = false
 
     func start() {
         guard monitor == nil else { return }
@@ -55,8 +57,13 @@ final class TrayDragMonitor {
     /// The drag pasteboard changed since the press (so this drag filled it) and holds file URLs.
     static func isFileDrag(changeCountAtMouseDown: Int) -> Bool {
         let board = NSPasteboard(name: .drag)
-        guard board.changeCount != changeCountAtMouseDown else { return false }
-        return board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        let count = board.changeCount
+        guard count != changeCountAtMouseDown else { return false }
+        if lastChangeCount == count { return lastIsFileDrag }
+        let result = board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        lastChangeCount = count
+        lastIsFileDrag = result
+        return result
     }
 
     private func beginIfNeeded() {

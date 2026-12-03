@@ -3,7 +3,7 @@ using Ufuq.Core.Meetings;
 
 namespace Ufuq.App.Platform;
 
-internal sealed class MeetingsService
+internal sealed class MeetingsService : IDisposable
 {
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(10) };
     private IReadOnlyList<MeetingEvent> _events = [];
@@ -90,4 +90,6 @@ internal sealed class MeetingsService
         }
         return false;
     }
+
+    public void Dispose() => _http.Dispose();
 }

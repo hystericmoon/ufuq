@@ -75,11 +75,12 @@ final class AutoDNDBridge: ObservableObject {
                 inPipe.fileHandleForWriting.write(data)
             }
             inPipe.fileHandleForWriting.closeFile()
+            let outputData = outPipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             if process.terminationStatus == 0 {
                 return "Ran Focus shortcut \"\(name)\" (\(input))"
             }
-            let text = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+            let text = String(data: outputData, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return text.isEmpty ? "Shortcut \"\(name)\" failed" : text
         } catch {
