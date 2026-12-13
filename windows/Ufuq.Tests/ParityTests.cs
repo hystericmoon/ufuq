@@ -547,4 +547,51 @@ public sealed class MeetingsTrayHudBentoTests
         Assert.Equal("Subuh 04:35", wings.Left?.Text);
         Assert.NotNull(wings.RightWingShown);
     }
+
+    [Fact]
+    public void TrayFileFormatSimplePdfBuilderAndPinnedFoldersWork()
+    {
+        Assert.Equal("512 B", TrayFileFormat.FormatSize(512));
+        Assert.Equal("2.0 KB", TrayFileFormat.FormatSize(2048));
+        Assert.Equal("1.5 MB", TrayFileFormat.FormatSize((long)(1.5 * 1024 * 1024)));
+        Assert.True(TrayFileFormat.IsImage("photo.HEIC"));
+        Assert.True(TrayFileFormat.IsImage("shot.png"));
+        Assert.True(TrayFileFormat.IsVideo("clip.mp4"));
+        Assert.True(TrayFileFormat.IsAudio("memo.m4a"));
+        Assert.True(TrayFileFormat.IsPdf("doc.PDF"));
+        Assert.Equal("report-v2.pdf", TrayFileFormat.SanitizeFileName("  report-v2.pdf  "));
+        Assert.Null(TrayFileFormat.SanitizeFileName("../evil.txt"));
+        Assert.Null(TrayFileFormat.SanitizeFileName("bad/name.txt"));
+        Assert.Null(TrayFileFormat.SanitizeFileName("   "));
+
+        // Multi-page PDF 1.4 generation
+        using var ms = new MemoryStream();
+        var dummyJpeg = new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 };
+        SimplePdfBuilder.CombineJpegsToPdf(
+        [
+            new PdfImagePage(dummyJpeg, 800, 600),
+            new PdfImagePage(dummyJpeg, 1200, 1600),
+        ], ms);
+        var pdfText = Encoding.ASCII.GetString(ms.ToArray());
+        Assert.StartsWith("%PDF-1.4\n", pdfText);
+        Assert.Contains("/Count 2", pdfText);
+        Assert.Contains("/Filter /DCTDecode", pdfText);
+        Assert.Contains("xref\n", pdfText);
+        Assert.EndsWith("%%EOF\n", pdfText);
+
+        // Pinned folders round-trip in TrayStore
+        var tmp = Path.Combine(Path.GetTempPath(), $"ufuq-tray-{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new TrayStore(tmp);
+            store.Save(new TrayDocument { PinnedFolders = [@"C:\Users\hosni\Downloads", @"C:\Projects"] });
+            var loaded = store.Load();
+            Assert.Equal(2, loaded.PinnedFolders.Count);
+            Assert.Contains(@"C:\Projects", loaded.PinnedFolders);
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+    }
 }

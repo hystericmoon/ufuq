@@ -55,6 +55,7 @@ internal sealed class IslandViewSnapshot
     public required BluetoothAudioDevice? BluetoothAudio { get; init; }
     public required IReadOnlyList<ClipboardEntry> ClipboardItems { get; init; }
     public required IReadOnlyList<TrayItem> TrayItems { get; init; }
+    public required IReadOnlyList<string> PinnedFolders { get; init; }
     public required bool IsTrayRowShown { get; init; }
     public required BentoGridPlan BentoPlan { get; init; }
     public required DesktopSettings Settings { get; init; }
@@ -552,6 +553,91 @@ internal sealed class IslandController : IDisposable
         StateChanged?.Invoke();
     }
 
+    public void PinFolder(string folderPath)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath)) return;
+        var full = Path.GetFullPath(folderPath.Trim());
+        var changed = false;
+        lock (_lock)
+        {
+            var list = new List<string>(_trayDoc.PinnedFolders);
+            if (!list.Any(p => string.Equals(p, full, StringComparison.OrdinalIgnoreCase)))
+            {
+                list.Add(full);
+                _trayDoc = _trayDoc with { PinnedFolders = list };
+                _trayStore.Save(_trayDoc);
+                _trayRevealed = true;
+                Current = BuildSnapshot(DateTimeOffset.Now);
+                changed = true;
+            }
+        }
+        if (changed) StateChanged?.Invoke();
+    }
+
+    public void UnpinFolder(string folderPath)
+    {
+        var changed = false;
+        lock (_lock)
+        {
+            var next = _trayDoc.PinnedFolders.Where(p => !string.Equals(p, folderPath, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (next.Count != _trayDoc.PinnedFolders.Count)
+            {
+                _trayDoc = _trayDoc with { PinnedFolders = next };
+                _trayStore.Save(_trayDoc);
+                Current = BuildSnapshot(DateTimeOffset.Now);
+                changed = true;
+            }
+        }
+        if (changed) StateChanged?.Invoke();
+    }
+
+    public bool RenameTrayItem(Guid id, string newName)
+    {
+        TrayItem? item;
+        lock (_lock) item = _trayDoc.Items.FirstOrDefault(i => i.Id == id);
+        if (item is null) return false;
+        var renamedPath = TrayPowerTools.RenameOnDisk(item.Path, newName);
+        if (renamedPath is null) return false;
+
+        lock (_lock)
+        {
+            var list = _trayDoc.Items.Select(i =>
+                i.Id == id
+                    ? i with { Path = renamedPath, Name = Path.GetFileName(renamedPath) }
+                    : i).ToList();
+            _trayDoc = _trayDoc with { Items = list };
+            _trayStore.Save(_trayDoc);
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        FeedbackEngine.Play(FeedbackKind.SoftClick, _settings.FeedbackSoundsEnabled);
+        StateChanged?.Invoke();
+        return true;
+    }
+
+    public void SendTrayItemToPinnedFolder(Guid id, string targetFolder, bool move = false)
+    {
+        TrayItem? item;
+        lock (_lock) item = _trayDoc.Items.FirstOrDefault(i => i.Id == id);
+        if (item is null) return;
+        var dest = TrayPowerTools.CopyOrMoveToFolder(item.Path, targetFolder, move);
+        if (dest is null) return;
+
+        var folderName = Path.GetFileName(targetFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        lock (_lock)
+        {
+            if (move)
+            {
+                var list = _trayDoc.Items.Select(i => i.Id == id ? i with { Path = dest, Name = Path.GetFileName(dest) } : i).ToList();
+                _trayDoc = _trayDoc with { Items = list };
+                _trayStore.Save(_trayDoc);
+            }
+            _peeks.Enqueue(new PeekEvent($"tray.pin.{Guid.NewGuid():N}", "tray", move ? "Moved to folder" : "Copied to folder", $"{item.Name} → {folderName}", ActionTitle: "Open", ActionUrl: targetFolder), DateTimeOffset.Now);
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        FeedbackEngine.Play(FeedbackKind.Chime, _settings.FeedbackSoundsEnabled);
+        StateChanged?.Invoke();
+    }
+
     public void ZipTray() => _ = ZipTrayAsync();
 
     public async Task ZipTrayAsync()
@@ -573,19 +659,198 @@ internal sealed class IslandController : IDisposable
         }
     }
 
-    public async Task ConvertTrayImageAsync(Guid id, bool toPng)
+    public async Task CombineTrayImagesToPdfAsync()
+    {
+        try
+        {
+            List<string> images;
+            lock (_lock) images = _trayDoc.Items.Where(i => i.Kind == TrayItemKind.File && TrayFileFormat.IsImage(i.Path)).Select(i => i.Path).ToList();
+            if (images.Count == 0) return;
+
+            var pdf = await TrayPowerTools.CombineImagesToPdfAsync(images);
+            if (pdf is not null)
+            {
+                AddTrayPaths([pdf]);
+                lock (_lock)
+                {
+                    _peeks.Enqueue(new PeekEvent($"tray.pdf.{Guid.NewGuid():N}", "tray", "PDF created", Path.GetFileName(pdf), ActionTitle: "Open", ActionUrl: pdf), DateTimeOffset.Now);
+                    Current = BuildSnapshot(DateTimeOffset.Now);
+                }
+                FeedbackEngine.Play(FeedbackKind.Chime, _settings.FeedbackSoundsEnabled);
+                StateChanged?.Invoke();
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("IslandController.CombineTrayImagesToPdfAsync", ex);
+        }
+    }
+
+    public async Task OcrTrayItemAsync(Guid id)
     {
         try
         {
             TrayItem? item;
             lock (_lock) item = _trayDoc.Items.FirstOrDefault(i => i.Id == id);
             if (item is null) return;
-            var outPath = await TrayHookHelpers.ConvertImageAsync(item.Path, toPng);
-            if (outPath is not null) AddTrayPaths([outPath]);
+            var text = await TrayPowerTools.RecognizeImageTextAsync(item.Path);
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                NativeWin32.TryWriteClipboardText(text);
+                RecordClipboard(text, fromRemote: false);
+                var preview = text.Length > 72 ? text[..72].Replace('\r', ' ').Replace('\n', ' ') + "…" : text.Replace('\r', ' ').Replace('\n', ' ');
+                lock (_lock)
+                {
+                    _peeks.Enqueue(new PeekEvent($"tray.ocr.{Guid.NewGuid():N}", "tray", "Text copied (OCR)", preview), DateTimeOffset.Now);
+                    Current = BuildSnapshot(DateTimeOffset.Now);
+                }
+                FeedbackEngine.Play(FeedbackKind.Chime, _settings.FeedbackSoundsEnabled);
+                StateChanged?.Invoke();
+            }
+            else
+            {
+                lock (_lock)
+                {
+                    _peeks.Enqueue(new PeekEvent($"tray.ocr.empty.{Guid.NewGuid():N}", "tray", "No text detected", item.Name), DateTimeOffset.Now);
+                    Current = BuildSnapshot(DateTimeOffset.Now);
+                }
+                StateChanged?.Invoke();
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("IslandController.OcrTrayItemAsync", ex);
+        }
+    }
+
+    public async Task CaptureScreenOcrAsync()
+    {
+        try
+        {
+            // Small delay so any popover/notch collapses cleanly before grabbing pixels
+            await Task.Delay(180);
+            var text = await TrayPowerTools.CaptureScreenOcrAsync();
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                NativeWin32.TryWriteClipboardText(text);
+                RecordClipboard(text, fromRemote: false);
+                var preview = text.Length > 72 ? text[..72].Replace('\r', ' ').Replace('\n', ' ') + "…" : text.Replace('\r', ' ').Replace('\n', ' ');
+                lock (_lock)
+                {
+                    _peeks.Enqueue(new PeekEvent($"screen.ocr.{Guid.NewGuid():N}", "tray", "Screen text copied (OCR)", preview), DateTimeOffset.Now);
+                    Current = BuildSnapshot(DateTimeOffset.Now);
+                }
+                FeedbackEngine.Play(FeedbackKind.Chime, _settings.FeedbackSoundsEnabled);
+                StateChanged?.Invoke();
+            }
+            else
+            {
+                lock (_lock)
+                {
+                    _peeks.Enqueue(new PeekEvent($"screen.ocr.empty.{Guid.NewGuid():N}", "tray", "Screen OCR", "No readable text found"), DateTimeOffset.Now);
+                    Current = BuildSnapshot(DateTimeOffset.Now);
+                }
+                StateChanged?.Invoke();
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("IslandController.CaptureScreenOcrAsync", ex);
+        }
+    }
+
+    public async Task ConvertTrayImageAsync(Guid id, string format)
+    {
+        try
+        {
+            TrayItem? item;
+            lock (_lock) item = _trayDoc.Items.FirstOrDefault(i => i.Id == id);
+            if (item is null) return;
+            var outPath = await TrayPowerTools.ConvertImageFormatAsync(item.Path, format);
+            if (outPath is not null)
+            {
+                AddTrayPaths([outPath]);
+                FeedbackEngine.Play(FeedbackKind.Chime, _settings.FeedbackSoundsEnabled);
+            }
         }
         catch (Exception ex)
         {
             App.LogCrash("IslandController.ConvertTrayImageAsync", ex);
+        }
+    }
+
+    public Task ConvertTrayImageAsync(Guid id, bool toPng) => ConvertTrayImageAsync(id, toPng ? "png" : "jpg");
+
+    public async Task ResizeCompressTrayImageAsync(Guid id)
+    {
+        try
+        {
+            TrayItem? item;
+            lock (_lock) item = _trayDoc.Items.FirstOrDefault(i => i.Id == id);
+            if (item is null) return;
+            var outPath = await TrayPowerTools.ResizeCompressImageAsync(item.Path);
+            if (outPath is not null)
+            {
+                AddTrayPaths([outPath]);
+                FeedbackEngine.Play(FeedbackKind.Chime, _settings.FeedbackSoundsEnabled);
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("IslandController.ResizeCompressTrayImageAsync", ex);
+        }
+    }
+
+    public async Task RemoveTrayImageBackgroundAsync(Guid id)
+    {
+        try
+        {
+            TrayItem? item;
+            lock (_lock) item = _trayDoc.Items.FirstOrDefault(i => i.Id == id);
+            if (item is null) return;
+            var outPath = await TrayPowerTools.RemoveBackgroundAsync(item.Path);
+            if (outPath is not null)
+            {
+                AddTrayPaths([outPath]);
+                FeedbackEngine.Play(FeedbackKind.Chime, _settings.FeedbackSoundsEnabled);
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("IslandController.RemoveTrayImageBackgroundAsync", ex);
+        }
+    }
+
+    public async Task CompressTrayVideoAsync(Guid id)
+    {
+        try
+        {
+            TrayItem? item;
+            lock (_lock) item = _trayDoc.Items.FirstOrDefault(i => i.Id == id);
+            if (item is null) return;
+            lock (_lock)
+            {
+                _peeks.Enqueue(new PeekEvent($"tray.vid.start.{id:N}", "tray", "Compressing video…", item.Name), DateTimeOffset.Now);
+                Current = BuildSnapshot(DateTimeOffset.Now);
+            }
+            StateChanged?.Invoke();
+
+            var outPath = await TrayPowerTools.CompressVideoAsync(item.Path);
+            if (outPath is not null)
+            {
+                AddTrayPaths([outPath]);
+                lock (_lock)
+                {
+                    _peeks.Enqueue(new PeekEvent($"tray.vid.done.{Guid.NewGuid():N}", "tray", "Video compressed (720p)", Path.GetFileName(outPath), ActionTitle: "Open", ActionUrl: outPath), DateTimeOffset.Now);
+                    Current = BuildSnapshot(DateTimeOffset.Now);
+                }
+                FeedbackEngine.Play(FeedbackKind.Chime, _settings.FeedbackSoundsEnabled);
+                StateChanged?.Invoke();
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("IslandController.CompressTrayVideoAsync", ex);
         }
     }
 
@@ -1647,6 +1912,7 @@ internal sealed class IslandController : IDisposable
             BluetoothAudio = _bluetoothAudio,
             ClipboardItems = _clipboard.Items.ToList(),
             TrayItems = _trayDoc.Items.ToList(),
+            PinnedFolders = _trayDoc.PinnedFolders.ToList(),
             IsTrayRowShown = trayShown,
             BentoPlan = plan,
             Settings = _settings,
