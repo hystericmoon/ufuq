@@ -216,9 +216,13 @@ struct PairingView: View {
                 if let qr = QRCode.image(for: text) {
                     qr.resizable()
                         .frame(width: size, height: size)
-                        .padding(10)
+                        .padding(12)
                         .background(Color.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(Color.primary.opacity(0.14), lineWidth: 0.75)
+                        )
                         // A new key is a new view, so the new code cross-fades in.
                         .id(service.pairingRevision)
                         .transition(.opacity)
@@ -309,7 +313,11 @@ struct PairingView: View {
                         .padding(10)
                         .background(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(Color.primary.opacity(0.05))
+                                .fill(Color.primary.opacity(0.045))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(Color.primary.opacity(0.09), lineWidth: 0.75)
                         )
                     }
                 }

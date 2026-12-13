@@ -67,22 +67,34 @@ struct UpdateSettingsSection: View {
     @ObservedObject var updater: UpdaterController
 
     var body: some View {
-        Section("Updates") {
+        OpticalSettingsCard("Updates") {
             if updater.isEnabled {
                 Toggle("Check for updates automatically", isOn: Binding(
                     get: { updater.automaticallyChecks },
                     set: { updater.automaticallyChecks = $0 }))
                     .accessibilityLabel("Check for updates automatically")
                 Text(AppSettings.updateDisclosure)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(Tokens.textSecondary)
             } else {
                 Text(UpdatePolicy.disabledMessage)
-                    .foregroundStyle(.secondary)
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(Tokens.textSecondary)
             }
-            Text("Version \(updater.versionText)")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            OpticalDivider()
+            HStack {
+                Text("Installed Version")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Tokens.textPrimary)
+                Spacer()
+                Text("v\(updater.versionText)")
+                    .font(Tokens.Typography.monoMeta)
+                    .monospacedDigit()
+                    .foregroundStyle(Tokens.textSecondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.white.opacity(0.08)))
+            }
         }
     }
 }

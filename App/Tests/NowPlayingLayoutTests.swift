@@ -33,7 +33,7 @@ final class NowPlayingLayoutTests: XCTestCase {
             now: now, battery: BatteryStatus(percent: 80, isCharging: false, isPluggedIn: false),
             nowPlaying: track(playing: true))
         XCTAssertEqual(content.smallTiles, [.battery, .nowPlaying])
-        XCTAssertEqual(BentoLayout.width(smallTiles: content.smallTiles.count), 648)
+        XCTAssertEqual(BentoLayout.width(smallTiles: content.smallTiles.count), 740)
     }
 
     func testSeekTargetIsClamped() {

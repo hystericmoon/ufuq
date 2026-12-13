@@ -50,14 +50,19 @@ private struct FloatingTrayView: View {
     @FocusState private var focus: UUID?
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.peek, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.floatingCard, style: .continuous)
         ScrollView {
             if tray.items.isEmpty {
-                Text("Drop files here")
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(Tokens.textSecondary)
-                    .frame(maxWidth: .infinity, minHeight: 100)
-                    .accessibilityLabel("Tray, empty. Drop files here")
+                VStack(spacing: 6) {
+                    Image(systemName: "tray.and.arrow.down")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(tray.dropTargeted ? Tokens.accent : Tokens.textSecondary)
+                    Text("Drop files here")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(tray.dropTargeted ? Tokens.textPrimary : Tokens.textSecondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 100)
+                .accessibilityLabel("Tray, empty. Drop files here")
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 0)], spacing: 4) {
                     ForEach(tray.items) { item in
@@ -68,12 +73,13 @@ private struct FloatingTrayView: View {
         }
         .padding(12)
         .frame(width: FloatingTrayPanel.size.width, height: FloatingTrayPanel.size.height)
-        .background(shape.fill(Tokens.notchBg))
+        .background(shape.fill(Tokens.shellBg))
+        .overlay(shape.stroke(OpticalRim.shellStroke(intensity: 0.72), lineWidth: 0.9))
         .overlay(
             shape.strokeBorder(
-                Tokens.textSecondary,
-                style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                .padding(4)
+                tray.dropTargeted ? Tokens.accent : Tokens.textSecondary,
+                style: StrokeStyle(lineWidth: tray.dropTargeted ? 1.5 : 1, dash: [4, 3]))
+                .padding(5)
                 .opacity(tray.items.isEmpty || tray.dropTargeted ? 1 : 0))
         .environment(\.colorScheme, .dark)
         .trayDrop(tray)

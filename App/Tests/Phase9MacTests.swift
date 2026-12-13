@@ -72,12 +72,12 @@ final class Phase9MacTests: XCTestCase {
         }
 
         UserDefaults.standard.set(UfuqShapeStyle.crisp.rawValue, forKey: AppSettings.shapeStyleKey)
-        XCTAssertEqual(NotchRootView.radius(for: .expanded), 18)
+        XCTAssertEqual(NotchRootView.radius(for: .expanded), 28)
 
         UserDefaults.standard.set(UfuqShapeStyle.pill.rawValue, forKey: AppSettings.shapeStyleKey)
-        XCTAssertEqual(NotchRootView.radius(for: .expanded), 34)
+        XCTAssertEqual(NotchRootView.radius(for: .expanded), 44)
 
         UserDefaults.standard.set(UfuqShapeStyle.standard.rawValue, forKey: AppSettings.shapeStyleKey)
-        XCTAssertEqual(NotchRootView.radius(for: .expanded), 28)
+        XCTAssertEqual(NotchRootView.radius(for: .expanded), 38)
     }
 }

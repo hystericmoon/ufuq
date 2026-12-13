@@ -218,9 +218,9 @@ final class Phase9Tests: XCTestCase {
 
     func testAppearanceAndTrayAudioHelpers() {
         XCTAssertEqual(UfuqAccent.emerald.hex, 0x4FD1A5)
-        XCTAssertEqual(UfuqShapeStyle.standard.expandedRadius, 28)
-        XCTAssertEqual(UfuqShapeStyle.pill.expandedRadius, 34)
-        XCTAssertEqual(UfuqShapeStyle.crisp.collapsedRadius, 8)
+        XCTAssertEqual(UfuqShapeStyle.standard.expandedRadius, 38)
+        XCTAssertEqual(UfuqShapeStyle.pill.expandedRadius, 44)
+        XCTAssertEqual(UfuqShapeStyle.crisp.collapsedRadius, 10)
         XCTAssertTrue(TrayActions.isAudioExtension("m4a"))
         XCTAssertFalse(TrayActions.isAudioExtension("png"))
         XCTAssertEqual(TrayActions.formatTranscriptStatus(wordCount: 0), "No speech detected")

@@ -60,6 +60,9 @@ struct TrayRow: View {
                 .overlay(shape.fill(accent.opacity(tray.dropTargeted ? 0.10 : 0)))
         )
         .overlay(
+            shape.stroke(Tokens.Border.hairline, lineWidth: 0.8)
+                .opacity(tray.items.isEmpty || tray.dragActive || tray.dropTargeted ? 0 : 1))
+        .overlay(
             shape.strokeBorder(
                 tray.dropTargeted ? accent : Tokens.textSecondary,
                 style: StrokeStyle(lineWidth: tray.dropTargeted ? 2 : 1, dash: [4, 3]))
@@ -161,11 +164,15 @@ struct TrayRow: View {
             .frame(height: 28)
             .background(
                 Capsule()
-                    .fill(tinted ? accent.opacity(0.16) : Color.white.opacity(0.08))
+                    .fill(tinted ? accent.opacity(0.16) : Tokens.Fill.pill)
+            )
+            .overlay(
+                Capsule()
+                    .stroke(tinted ? accent.opacity(0.32) : Tokens.Border.hairline, lineWidth: 0.65)
             )
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileButtonStyle())
     }
 }
 

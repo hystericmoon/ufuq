@@ -127,10 +127,15 @@ struct SettingsView: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar
-            Divider()
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(width: 1)
             detailPane
         }
-        .frame(minWidth: 700, idealWidth: 760, maxWidth: 880, minHeight: 500, idealHeight: 560, maxHeight: 740)
+        .background(Tokens.shellBg)
+        .preferredColorScheme(.dark)
+        .tint(resolvedAccent)
+        .frame(minWidth: 740, idealWidth: 800, maxWidth: 920, minHeight: 540, idealHeight: 600, maxHeight: 780)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             accessibilityTrusted = SystemHUDMonitor.isAccessibilityTrusted
         }
@@ -138,129 +143,181 @@ struct SettingsView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(resolvedAccent.gradient)
-                        .frame(width: 28, height: 28)
-                    Image(systemName: "moon.stars.fill")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-                VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 12) {
+                Image(nsImage: NSApp.applicationIconImage ?? NSImage())
+                    .resizable()
+                    .frame(width: 34, height: 34)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(Tokens.Border.hairline, lineWidth: 0.75)
+                    )
+                VStack(alignment: .leading, spacing: 3) {
                     Text("Ufuq")
-                        .font(.headline)
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .foregroundStyle(Tokens.textPrimary)
                     Text("v\(updater.versionText)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(Tokens.Typography.monoBadge)
+                        .foregroundStyle(Tokens.textMuted)
                         .monospacedDigit()
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(Color.white.opacity(0.07)))
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .padding(.bottom, 12)
+            .padding(.top, 18)
+            .padding(.bottom, 16)
 
-            ScrollView {
+            ScrollView(showsIndicators: false) {
                 VStack(spacing: 4) {
                     ForEach(SettingsPane.allCases) { pane in
                         sidebarRow(for: pane)
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 2)
             }
 
             Spacer(minLength: 0)
-            Divider()
 
-            Button {
-                NSApp.activate(ignoringOtherApps: true)
-                openWindow(id: "onboarding")
-            } label: {
-                Label("Setup Guide…", systemImage: "hand.wave.fill")
-                    .font(.callout)
-                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                    .contentShape(Rectangle())
+            OpticalDivider()
+                .padding(.horizontal, 12)
+
+            VStack(spacing: 8) {
+                Button {
+                    FeedbackEngine.shared.trigger(.widgetToggle)
+                    NSApp.activate(ignoringOtherApps: true)
+                    openWindow(id: "onboarding")
+                } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Tokens.textSecondary)
+                        Text("Setup Guide…")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Tokens.textSecondary)
+                        Spacer()
+                        KbdChip(text: "⌥Space")
+                    }
+                    .padding(.horizontal, 11)
+                    .frame(height: 34)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(Color.white.opacity(0.04))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .stroke(Tokens.Border.hairline, lineWidth: 0.65)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }
+                .buttonStyle(TactileButtonStyle(scale: 0.98))
+                .accessibilityLabel("Open Setup Guide")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .accessibilityLabel("Open Setup Guide")
+            .padding(12)
         }
-        .frame(width: 216)
-        .background(.ultraThinMaterial)
+        .frame(width: 232)
+        .background(Color(hex: 0x0E0E12))
     }
 
     private func sidebarRow(for pane: SettingsPane) -> some View {
         let isSelected = selectedPane == pane
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         return Button {
-            selectedPaneRaw = pane.rawValue
+            FeedbackEngine.shared.trigger(.widgetToggle)
+            withAnimation(.easeOut(duration: 0.16)) {
+                selectedPaneRaw = pane.rawValue
+            }
         } label: {
             HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(pane.tint.gradient)
-                        .frame(width: 22, height: 22)
-                    Image(systemName: pane.symbolName)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
+                Capsule()
+                    .fill(isSelected ? resolvedAccent : Color.clear)
+                    .frame(width: 3, height: 16)
+
+                Image(systemName: pane.symbolName)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(isSelected ? Tokens.textPrimary : Tokens.textMuted)
+                    .frame(width: 26, height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(isSelected ? Color.white.opacity(0.11) : Color.white.opacity(0.04))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(isSelected ? Color.white.opacity(0.18) : Color.white.opacity(0.06), lineWidth: 0.65)
+                    )
+
                 Text(pane.title)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium, design: .rounded))
+                    .foregroundStyle(isSelected ? Tokens.textPrimary : Tokens.textSecondary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
-            .frame(minHeight: 32)
+            .padding(.leading, 6)
+            .padding(.trailing, 10)
+            .frame(minHeight: 38)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? resolvedAccent.opacity(0.18) : Color.clear)
+                shape.fill(isSelected ? Color(hex: 0x17171D) : Color.clear)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(isSelected ? resolvedAccent.opacity(0.35) : Color.clear, lineWidth: 1)
+                shape.stroke(
+                    isSelected ? OpticalRim.tileStroke(hovered: true, isGlass: false, glassAmount: 1) : OpticalRim.tileStroke(hovered: false, isGlass: false, glassAmount: 0),
+                    lineWidth: isSelected ? 0.85 : 0
+                )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileButtonStyle(scale: 0.985))
         .accessibilityLabel(pane.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var detailPane: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(selectedPane.tint.gradient)
-                        .frame(width: 32, height: 32)
-                    Image(systemName: selectedPane.symbolName)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 14) {
+                Image(systemName: selectedPane.symbolName)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Tokens.textPrimary)
+                    .frame(width: 38, height: 38)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color(hex: 0x16161C))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(OpticalRim.tileStroke(hovered: true, isGlass: false, glassAmount: 1), lineWidth: 0.85)
+                    )
+                VStack(alignment: .leading, spacing: 3) {
                     Text(selectedPane.title)
-                        .font(.title2.bold())
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                        .foregroundStyle(Tokens.textPrimary)
                     Text(selectedPane.subtitle)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Tokens.textSecondary)
                 }
                 Spacer()
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 18)
-            .padding(.bottom, 12)
+            .padding(.horizontal, 28)
+            .padding(.top, 22)
+            .padding(.bottom, 16)
 
-            Divider()
+            OpticalDivider()
 
-            Form {
-                paneContent(selectedPane)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    paneContent(selectedPane)
+                }
+                .padding(.horizontal, 28)
+                .padding(.vertical, 22)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .id(selectedPane)
+                .transition(.opacity.combined(with: .scale(scale: 0.99)))
             }
-            .formStyle(.grouped)
+            .toggleStyle(OpticalToggleStyle(accent: resolvedAccent))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .background(Tokens.shellBg)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -268,16 +325,25 @@ struct SettingsView: View {
     private func paneContent(_ pane: SettingsPane) -> some View {
         switch pane {
         case .general:
-            Section("Notch Behavior") {
+            OpticalSettingsCard("Notch Behavior") {
                 Toggle("Open the panel when the pointer enters the notch", isOn: $hoverToOpen)
+                OpticalDivider()
                 Toggle("Show the island on every display", isOn: $allDisplays)
-                Text("The hotkey ⌥Space always opens the panel.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                OpticalDivider()
+                HStack(spacing: 8) {
+                    Text("The hotkey")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(Tokens.textSecondary)
+                    KbdChip(text: "⌥Space")
+                    Text("always opens the panel.")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(Tokens.textSecondary)
+                }
             }
-            Section("Features") {
+            OpticalSettingsCard("Features") {
                 Toggle("System HUDs (volume, brightness, keyboard)", isOn: $systemHUDs)
                 if systemHUDs {
+                    OpticalDivider()
                     Toggle("Hide macOS indicator (replace system HUD)", isOn: $replaceMacOSHUD)
                         .onChange(of: replaceMacOSHUD) { _, enabled in
                             accessibilityTrusted = SystemHUDMonitor.isAccessibilityTrusted
@@ -288,42 +354,60 @@ struct SettingsView: View {
                     if replaceMacOSHUD {
                         if accessibilityTrusted {
                             Text("Intercepts volume & brightness keys so only Ufuq's notch HUD appears.")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
+                                .font(Tokens.Typography.caption)
+                                .foregroundStyle(Tokens.textSecondary)
                         } else {
-                            HStack(spacing: 8) {
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(Tokens.stateWarning)
+                                    .frame(width: 7, height: 7)
                                 Text("Accessibility permission is required to hide the macOS indicator.")
-                                    .font(.callout)
-                                    .foregroundStyle(.orange)
-                                Spacer(minLength: 4)
+                                    .font(Tokens.Typography.caption)
+                                    .foregroundStyle(Tokens.stateWarning)
+                                Spacer(minLength: 8)
                                 Button("Grant…") {
                                     SystemHUDMonitor.requestAccessibilityPrompt()
                                     SystemHUDMonitor.openAccessibilitySettings()
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
+                                .buttonStyle(OpticalPillButtonStyle(prominent: true))
                             }
+                            .padding(12)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(Tokens.stateWarning.opacity(0.10))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(Tokens.stateWarning.opacity(0.30), lineWidth: 0.75)
+                            )
                         }
                     }
                 }
-                Toggle("Clipboard history", isOn: $clipboardHistory)
-                Text("Keeps recent text copies in memory only; skips passwords.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                OpticalDivider()
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle("Clipboard history", isOn: $clipboardHistory)
+                    Text("Keeps recent text copies in memory only; skips passwords.")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(Tokens.textMuted)
+                }
+                OpticalDivider()
                 LaunchAtLoginToggle()
             }
             FeedbackSection()
-            Section("Phone & Device Sync") {
+            OpticalSettingsCard("Phone & Device Sync") {
                 Toggle("Share on local network", isOn: $shareWithPhone)
                     .onChange(of: shareWithPhone) { _, _ in SyncService.shared.apply() }
                 if shareWithPhone {
+                    OpticalDivider()
                     Toggle("Auto-sync clipboard with linked devices", isOn: $autoSyncClipboard)
+                    OpticalDivider()
                     PhoneStatusRow(service: sync)
                 }
+                OpticalDivider()
                 LinkedComputersSummaryRow()
-                Text("Off by default. Choose Pair phone… in the menu bar to link your phone or another Mac/PC; data stays encrypted on your Wi-Fi.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                Text("Off by default. Choose Pair Phone & PCs in the menu bar to link your phone or another Mac/PC; data stays encrypted on your Wi-Fi.")
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(Tokens.textMuted)
             }
 
         case .appearance:
@@ -349,10 +433,14 @@ struct SettingsView: View {
 
         case .updates:
             UpdateSettingsSection(updater: updater)
-            Section {
+            OpticalSettingsCard {
                 HStack {
+                    Text("Check GitHub Releases for the latest macOS build.")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(Tokens.textSecondary)
                     Spacer()
                     CheckForUpdatesButton(updater: updater)
+                        .buttonStyle(OpticalPillButtonStyle(prominent: true))
                 }
             }
         }
@@ -371,7 +459,7 @@ struct ClaudeLiveLimitsSection: View {
     private let source = ClaudeKeychainLimitSource()
 
     var body: some View {
-        Section("Claude Live % Limits") {
+        OpticalSettingsCard("Claude Live % Limits") {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(statusTitle)
@@ -475,7 +563,7 @@ struct FeedbackSection: View {
     }
 
     var body: some View {
-        Section("Haptics & Micro-Sounds") {
+        OpticalSettingsCard("Haptics & Micro-Sounds") {
             Toggle("Trackpad haptics", isOn: $hapticsEnabled)
             Toggle("Micro-sounds", isOn: $microSoundsEnabled)
             if microSoundsEnabled {
@@ -520,7 +608,7 @@ struct AgentStatusSection: View {
     private static var hookPath: String { Bundle.main.bundlePath + "/Contents/MacOS/ufuq-hook" }
 
     var body: some View {
-        Section("Agent status") {
+        OpticalSettingsCard("Agent status") {
             if dirs.isEmpty {
                 Text("No Claude Code account found.")
                     .foregroundStyle(.secondary)
@@ -649,7 +737,7 @@ struct GitHubActionsSection: View {
     }
 
     var body: some View {
-        Section("GitHub Actions") {
+        OpticalSettingsCard("GitHub Actions") {
             Text(statusText)
             HStack {
                 SecureField("Personal access token", text: $tokenInput)
@@ -772,7 +860,7 @@ struct CalendarMeetingsSection: View {
     @State private var denied = EventKitCalendarSource.isDenied
 
     var body: some View {
-        Section("Calendar & Meetings") {
+        OpticalSettingsCard("Calendar & Meetings") {
             Toggle("Show upcoming meetings & Join links", isOn: $calendarEnabled)
             HStack {
                 Text(statusText)
@@ -835,7 +923,7 @@ struct NowPlayingSection: View {
     @ObservedObject private var floatingPlayer = FloatingNowPlayingController.shared
 
     var body: some View {
-        Section("Now Playing") {
+        OpticalSettingsCard("Now Playing") {
             Text(text)
                 .task { await load() }
             HStack {
@@ -876,7 +964,7 @@ struct PrayerSection: View {
     }
 
     var body: some View {
-        Section("Prayer Times") {
+        OpticalSettingsCard("Prayer Times") {
             Picker("City", selection: Binding(
                 get: { selectedCityID },
                 set: { newID in
@@ -1052,10 +1140,10 @@ struct AppearanceSection: View {
     }
 
     var body: some View {
-        Section("Preview") {
+        OpticalSettingsCard("Preview") {
             liveNotchPreview
         }
-        Section("Make It Yours") {
+        OpticalSettingsCard("Make It Yours") {
             Picker("Accent", selection: $accent) {
                 ForEach(UfuqAccent.allCases, id: \.rawValue) { item in
                     HStack(spacing: 6) {
@@ -1201,7 +1289,7 @@ struct WidgetsSection: View {
     }
 
     var body: some View {
-        Section("Widgets & Layout") {
+        OpticalSettingsCard("Widgets & Layout") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     Text("\(activeCount) of \(BentoWidgetID.allCases.count) active")
@@ -1367,7 +1455,7 @@ struct UtilitiesSection: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Section("Utilities") {
+        OpticalSettingsCard("Utilities") {
             Toggle("Show System stats & quick actions tile", isOn: $systemStatsEnabled)
             Toggle("Downloads live activity & ready alerts", isOn: $downloadsEnabled)
             Toggle("AirPods & Bluetooth connect alerts", isOn: $audioAccessoryEnabled)

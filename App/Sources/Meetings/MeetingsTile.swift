@@ -143,7 +143,7 @@ struct MeetingsTile: View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text("MEETINGS")
                 .font(Tokens.Typography.tileLabel)
-                .tracking(0.4)
+                .tracking(0.75)
                 .foregroundStyle(Tokens.textSecondary)
                 .fixedSize()
                 .accessibilityAddTraits(.isHeader)
@@ -152,15 +152,15 @@ struct MeetingsTile: View {
                 let badge = MeetingsTileFormat.timingBadge(for: meeting, at: now)
                 let text = (isDNDActive && !(rows >= 2 && cols >= 2)) ? "DND · \(shortBadge(badge))" : badge
                 Text(text)
-                    .font(Tokens.Typography.caption)
+                    .font(Tokens.Typography.monoMeta)
                     .monospacedDigit()
-                    .foregroundStyle(meeting.canJoin(at: now) || isDNDActive ? Tokens.accentPrayer : Tokens.textSecondary)
+                    .foregroundStyle(meeting.canJoin(at: now) || isDNDActive ? Tokens.accent : Tokens.textSecondary)
                     .lineLimit(1)
                     .fixedSize()
             } else if isDNDActive && !(rows >= 2 && cols >= 2) {
                 Text("DND")
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(Tokens.accentPrayer)
+                    .font(Tokens.Typography.monoMeta)
+                    .foregroundStyle(Tokens.accent)
                     .fixedSize()
             }
         }
@@ -212,9 +212,10 @@ struct MeetingsTile: View {
             .foregroundStyle(micColor)
             .padding(.horizontal, labeled ? 8 : 0)
             .frame(width: labeled ? nil : 28, height: 28)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Tokens.Fill.tile))
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tokens.Fill.pill))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Tokens.Border.hairline, lineWidth: 0.65))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileButtonStyle())
         .disabled(!devices.canMuteMic)
         .accessibilityLabel(devices.isMicMuted ? "Unmute microphone" : "Mute microphone")
     }
@@ -232,7 +233,8 @@ struct MeetingsTile: View {
         .foregroundStyle(devices.isCameraInUse ? Tokens.accentPrayer : Tokens.textMuted)
         .padding(.horizontal, labeled ? 8 : 0)
         .frame(width: labeled ? nil : 28, height: 28)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Tokens.Fill.tile))
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tokens.Fill.pill))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Tokens.Border.hairline, lineWidth: 0.65))
         .accessibilityLabel(devices.isCameraInUse ? "Camera active" : "Camera idle")
     }
 
@@ -248,9 +250,9 @@ struct MeetingsTile: View {
                     .padding(.horizontal, 12)
                     .frame(maxWidth: expanded ? .infinity : nil)
                     .frame(minHeight: 28)
-                    .background(Capsule().fill(Tokens.accentPrayer))
+                    .background(Capsule().fill(Tokens.textPrimary))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TactileButtonStyle())
             .accessibilityLabel("Join \(meeting.title)")
         }
     }

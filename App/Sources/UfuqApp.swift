@@ -15,40 +15,15 @@ struct UfuqApp: App {
 
     var body: some Scene {
         MenuBarExtra("Ufuq", systemImage: "moon.stars") {
-            Button("Open panel  ⌥Space") {
-                appDelegate.controller?.toggleExpanded()
-            }
-            Button("Capture Text (OCR)…") {
-                TrayController.shared.captureScreenOCR()
-            }
-            Button(TimerControl.module?.snapshot() == nil ? "Start 25m Focus Timer" : "Stop Timer") {
-                if TimerControl.module?.snapshot() == nil {
-                    TimerControl.startFocus()
-                } else {
-                    TimerControl.stop()
-                }
-            }
-            Button(stayAwake.isActive ? "Allow Mac to Sleep" : "Stay Awake") {
-                stayAwake.toggle()
-            }
-            Button(transcriber.isRecording ? "Stop Voice Transcribe" : "Voice Transcribe…") {
-                transcriber.toggleRecording()
-            }
-            Button(floatingPlayer.isShown ? "Hide Floating Now Playing" : "Floating Now Playing") {
-                NowPlayingControl.toggleFloating(NowPlayingControl.module?.nowPlaying)
-            }
-            Divider()
-            LaunchAtLoginToggle()
-            PairPhoneButton()
-            Button("Setup Guide…") {
-                NSApp.activate(ignoringOtherApps: true)
-                openWindow(id: "onboarding")
-            }
-            OpenSettingsButton()
-            CheckForUpdatesButton(updater: updater)
-            Divider()
-            Button("Quit") { NSApp.terminate(nil) }
+            MenuBarPopoverView(
+                onTogglePanel: { appDelegate.controller?.toggleExpanded() },
+                updater: updater,
+                stayAwake: stayAwake,
+                transcriber: transcriber,
+                floatingPlayer: floatingPlayer
+            )
         }
+        .menuBarExtraStyle(.window)
         Window("Pair phone", id: "pair-phone") { PairingView() }
             .windowResizability(.contentSize)
         Window("Welcome to Ufuq", id: "onboarding") { OnboardingView() }

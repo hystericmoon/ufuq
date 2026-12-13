@@ -38,7 +38,8 @@ final class JellyTests: XCTestCase {
             let jelly = JellyShape(width: size.width, height: size.height, bottomRadius: radius).path(in: rect)
             let plain = UnevenRoundedRectangle(
                 topLeadingRadius: 0, bottomLeadingRadius: radius,
-                bottomTrailingRadius: radius, topTrailingRadius: 0).path(in: rect)
+                bottomTrailingRadius: radius, topTrailingRadius: 0,
+                style: .circular).path(in: rect)
             let a = jelly.boundingRect
             let b = plain.boundingRect
             XCTAssertEqual(a.minX, b.minX, accuracy: 0.5)

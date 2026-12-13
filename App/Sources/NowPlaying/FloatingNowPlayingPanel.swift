@@ -59,7 +59,7 @@ final class FloatingNowPlayingPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         backgroundColor = .clear
         isOpaque = false
-        hasShadow = true
+        hasShadow = false
         hidesOnDeactivate = false
         isMovableByWindowBackground = true
         isReleasedWhenClosed = false
@@ -144,11 +144,29 @@ struct FloatingNowPlayingView: View {
             if isSolid {
                 shape.fill(Tokens.notchBg)
             } else {
+                #if compiler(>=6.2)
+                if #available(macOS 26.0, *) {
+                    Color.clear
+                        .glassEffect(.regular.tint(Tokens.Fill.glassTint), in: shape)
+                        .overlay(shape.fill(Color.black.opacity(UfuqGlassMix.overlayBlackOpacity(for: resolvedGlassAmount))))
+                        .clipShape(shape)
+                        .mask(shape)
+                } else {
+                    shape.fill(.regularMaterial)
+                        .overlay(shape.fill(Color.black.opacity(UfuqGlassMix.overlayBlackOpacity(for: resolvedGlassAmount))))
+                }
+                #else
                 shape.fill(.regularMaterial)
                     .overlay(shape.fill(Color.black.opacity(UfuqGlassMix.overlayBlackOpacity(for: resolvedGlassAmount))))
+                #endif
             }
         }
-        .overlay(shape.stroke(Color.white.opacity(contrast == .increased ? 0.35 : 0.14), lineWidth: 1))
+        .overlay(
+            shape.stroke(
+                OpticalRim.shellStroke(intensity: contrast == .increased ? 1.0 : (isSolid ? 0.35 : max(0.45, resolvedGlassAmount))),
+                lineWidth: contrast == .increased ? 1.25 : 0.9
+            )
+        )
         .environment(\.colorScheme, .dark)
         .onKeyPress(.space) {
             guard model.track != nil else { return .ignored }
@@ -195,18 +213,18 @@ struct FloatingNowPlayingView: View {
     private func progressRow(position: TimeInterval, duration: TimeInterval, fraction: Double) -> some View {
         HStack(spacing: 6) {
             Text(FloatingNowPlayingLayout.timeString(position))
-                .font(.system(size: 10))
+                .font(Tokens.Typography.monoMeta)
                 .monospacedDigit()
                 .foregroundStyle(Tokens.textMuted)
             GeometryReader { geo in
                 let width = max(geo.size.width, 1)
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(Color.white.opacity(0.14))
-                        .frame(height: 3)
+                        .fill(Tokens.Fill.track)
+                        .frame(height: 3.5)
                     Capsule()
                         .fill(resolvedAccent)
-                        .frame(width: width * fraction, height: 3)
+                        .frame(width: max(3.5, width * fraction), height: 3.5)
                 }
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
@@ -221,7 +239,7 @@ struct FloatingNowPlayingView: View {
             }
             .frame(height: 12)
             Text(FloatingNowPlayingLayout.timeString(duration))
-                .font(.system(size: 10))
+                .font(Tokens.Typography.monoMeta)
                 .monospacedDigit()
                 .foregroundStyle(Tokens.textMuted)
         }
@@ -239,12 +257,12 @@ struct FloatingNowPlayingView: View {
             } label: {
                 Image(systemName: track.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(Tokens.textPrimary)
+                    .foregroundStyle(Tokens.notchBg)
                     .frame(width: 30, height: 30)
-                    .background(Circle().fill(resolvedAccent.opacity(0.24)))
-                    .overlay(Circle().stroke(resolvedAccent.opacity(0.45), lineWidth: 1))
+                    .background(Circle().fill(Tokens.textPrimary))
+                    .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 0.75))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TactileButtonStyle())
             .accessibilityLabel(NowPlayingFormat.playPauseLabel(track))
             controlButton("forward.fill", label: "Next track") {
                 NowPlayingControl.send(.next)
@@ -277,12 +295,14 @@ struct FloatingNowPlayingView: View {
             onClose()
         } label: {
             Image(systemName: "xmark")
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(size: 9.5, weight: .bold))
                 .foregroundStyle(Tokens.textSecondary)
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(Tokens.Fill.pill))
+                .overlay(Circle().stroke(Tokens.Border.hairline, lineWidth: 0.6))
+                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileButtonStyle())
         .accessibilityLabel("Close Floating Now Playing")
     }
 
@@ -297,7 +317,7 @@ struct FloatingNowPlayingView: View {
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileButtonStyle(scale: 0.92))
         .accessibilityLabel(label)
     }
 
@@ -321,6 +341,7 @@ struct FloatingNowPlayingView: View {
         }
         .frame(width: 44, height: 44)
         .clipShape(shape)
+        .overlay(shape.stroke(Tokens.Border.hairline, lineWidth: 0.75))
         .accessibilityHidden(true)
     }
 

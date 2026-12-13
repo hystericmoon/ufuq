@@ -495,11 +495,15 @@ struct SystemTile: View {
             .frame(width: fillWidth ? nil : 28, height: 28)
             .padding(.horizontal, fillWidth ? 6 : 0)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(active ? Tokens.accent : Tokens.Fill.tile)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(active ? Tokens.accent : Tokens.Fill.pill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(active ? Color.clear : Tokens.Border.hairline, lineWidth: 0.65)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileButtonStyle())
         .accessibilityLabel(a11yLabel)
     }
 
@@ -523,11 +527,15 @@ struct SystemTile: View {
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(active ? Tokens.accent : Tokens.Fill.tile)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(active ? Tokens.accent : Tokens.Fill.pill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(active ? Color.clear : Tokens.Border.hairline, lineWidth: 0.65)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileButtonStyle())
         .accessibilityLabel(a11yLabel)
     }
 }
@@ -849,11 +857,11 @@ struct TranscribeTile: View {
                     .frame(width: labeled ? nil : 28, height: 28)
                     .padding(.horizontal, labeled ? 8 : 0)
                     .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(isRecording ? Tokens.stateCritical : Tokens.accent)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(isRecording ? Tokens.stateCritical : Tokens.textPrimary)
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactileButtonStyle())
                 .accessibilityLabel(isRecording ? "Stop recording" : "Start recording")
 
                 Button {
@@ -871,9 +879,10 @@ struct TranscribeTile: View {
                     .frame(maxWidth: labeled ? .infinity : nil)
                     .frame(width: labeled ? nil : 28, height: 28)
                     .padding(.horizontal, labeled ? 8 : 0)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Tokens.Fill.tile))
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tokens.Fill.pill))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Tokens.Border.hairline, lineWidth: 0.65))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactileButtonStyle())
                 .disabled(transcript.isEmpty)
                 .accessibilityLabel("Copy transcript")
 
@@ -893,9 +902,10 @@ struct TranscribeTile: View {
                     .foregroundStyle(Tokens.textSecondary)
                     .frame(maxWidth: labeled && rows >= 2 ? .infinity : nil)
                     .frame(width: labeled ? (rows >= 2 ? nil : 64) : 28, height: 28)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Tokens.Fill.tile))
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tokens.Fill.pill))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Tokens.Border.hairline, lineWidth: 0.65))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactileButtonStyle())
                 .accessibilityLabel("Close voice tile")
             }
         }

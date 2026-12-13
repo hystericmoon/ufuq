@@ -33,7 +33,7 @@ final class NotchGeometryTests: XCTestCase {
             CGRect(x: 580, y: 890, width: 352, height: 92))
         XCTAssertEqual(
             NotchGeometry.windowFrame(for: .expanded, metrics: notchScreen),
-            CGRect(x: 508, y: 694, width: 496, height: 288))
+            CGRect(x: 476, y: 642, width: 560, height: 340))
     }
 
     func testExpandedPanelIsSizedToItsTiles() {
@@ -43,22 +43,22 @@ final class NotchGeometryTests: XCTestCase {
             if let prevShape { UserDefaults.standard.set(prevShape, forKey: AppSettings.shapeStyleKey) }
             else { UserDefaults.standard.removeObject(forKey: AppSettings.shapeStyleKey) }
         }
-        // Prayer + AI only: 12 + 216 + 8 + 248 + 12.
-        XCTAssertEqual(BentoLayout.width(smallTiles: 0), 496)
+        // Prayer + AI only: 16 + 244 + 12 + 272 + 16.
+        XCTAssertEqual(BentoLayout.width(smallTiles: 0), 560)
         // One column of small tiles per two tiles.
-        XCTAssertEqual(BentoLayout.width(smallTiles: 1), 648)
-        XCTAssertEqual(BentoLayout.width(smallTiles: 2), 648)
-        XCTAssertEqual(BentoLayout.width(smallTiles: 6), 952)
-        XCTAssertEqual(BentoLayout.bodyHeight, 232)
-        XCTAssertEqual(BentoLayout.tileRadius, 16)
+        XCTAssertEqual(BentoLayout.width(smallTiles: 1), 740)
+        XCTAssertEqual(BentoLayout.width(smallTiles: 2), 740)
+        XCTAssertEqual(BentoLayout.width(smallTiles: 6), 1100)
+        XCTAssertEqual(BentoLayout.bodyHeight, 276)
+        XCTAssertEqual(BentoLayout.tileRadius, 22)
         let frame = NotchGeometry.windowFrame(for: .expanded, metrics: notchScreen, smallTiles: 6)
         XCTAssertEqual(frame.midX, 756)
         XCTAssertEqual(frame.maxY, notchScreen.frame.maxY)
-        XCTAssertEqual(frame.size, CGSize(width: 952, height: 288))
+        XCTAssertEqual(frame.size, CGSize(width: 1100, height: 340))
 
         // Compact AI (2x1) stacks 1 small tile below AI, eliminating an extra small column.
-        XCTAssertEqual(BentoLayout.width(smallTiles: 1, showPrayer: true, showAI: true, compactAI: true), 496)
-        XCTAssertEqual(BentoLayout.width(smallTiles: 3, showPrayer: true, showAI: true, compactAI: true), 648)
+        XCTAssertEqual(BentoLayout.width(smallTiles: 1, showPrayer: true, showAI: true, compactAI: true), 560)
+        XCTAssertEqual(BentoLayout.width(smallTiles: 3, showPrayer: true, showAI: true, compactAI: true), 740)
         let compactAI = BentoWidgetPreferences(hidden: [.prayer], compactAI: true).normalized()
         XCTAssertTrue(compactAI.compactAI)
         XCTAssertFalse(compactAI.isVisible(.prayer))
@@ -75,7 +75,7 @@ final class NotchGeometryTests: XCTestCase {
         XCTAssertEqual(peek, CGRect(x: 784, y: 988, width: 352, height: 92))
 
         let expanded = NotchGeometry.windowFrame(for: .expanded, metrics: plainScreen)
-        XCTAssertEqual(expanded, CGRect(x: 712, y: 792, width: 496, height: 288))
+        XCTAssertEqual(expanded, CGRect(x: 680, y: 740, width: 560, height: 340))
     }
 
     func testPlainScreenCollapsedHeightIsClampedWhenMenuBarIsHiddenOrShort() {
