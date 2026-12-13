@@ -192,10 +192,12 @@
                                 <TextBlock Text="BEHAVIOR" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" FontWeight="SemiBold" CharacterSpacing="75" Foreground="#FF8E8E93" />
                                 <ToggleSwitch x:Name="HoverSwitch" Header="Open on hover" Toggled="OnHoverToggled" />
                                 <ToggleSwitch x:Name="LoginSwitch" Header="Launch at login" Toggled="OnLoginToggled" />
+                                <ToggleSwitch x:Name="AllDisplaysSwitch" Header="Show notch on all monitors" Toggled="OnAllDisplaysToggled" />
                                 <ToggleSwitch x:Name="ReduceMotionSwitch" Header="Reduce motion" Toggled="OnReduceMotionToggled" />
-                                <TextBlock Text="Toggle the island anytime with Win+Alt+Space. Press Esc to close."
+                                <TextBlock Text="Toggle the island anytime with Win+Alt+Space. Use Arrow keys + Enter to navigate tiles, or Esc to close."
                                            FontSize="11.5"
-                                           Foreground="#FF8E8E93" />
+                                           Foreground="#FF8E8E93"
+                                           TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
 
@@ -451,6 +453,13 @@
                                     <Button Grid.Column="1" Content="Add" CornerRadius="10" Click="OnAddClaudeDirClicked" />
                                 </Grid>
                                 <Button x:Name="HookButton" Content="Enable Claude Code live agent hook" CornerRadius="14" Padding="14,6" Click="OnInstallHookClicked" />
+                                <Border Height="1" Background="#16FFFFFF" Margin="0,4" />
+                                <ToggleSwitch x:Name="ClaudeLiveSwitch" Header="Live Claude % usage limits (opt-in)" Toggled="OnClaudeLiveToggled" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Content="Import from Claude Code" CornerRadius="12" Padding="12,5" Click="OnImportClaudeTokenClicked" />
+                                    <Button Content="Clear token" CornerRadius="12" Padding="12,5" Click="OnClearClaudeTokenClicked" />
+                                </StackPanel>
+                                <TextBlock x:Name="ClaudeLiveStatusText" FontSize="11.5" Foreground="#FFA1A1A6" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
 
@@ -546,6 +555,12 @@
                                 <TextBlock Text="MEETINGS" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" FontWeight="SemiBold" CharacterSpacing="75" Foreground="#FF8E8E93" />
                                 <ToggleSwitch x:Name="MeetingsSwitch" Header="Show meetings &amp; mic/camera status" Toggled="OnMeetingsToggled" />
                                 <TextBox x:Name="IcsUrlBox" Header="Calendar ICS URL or local .ics file" PlaceholderText="https://calendar.google.com/calendar/ical/.../basic.ics" LostFocus="OnIcsUrlLostFocus" />
+                                <Border Height="1" Background="#16FFFFFF" Margin="0,4" />
+                                <ToggleSwitch x:Name="AutoDndSwitch" Header="Auto Do Not Disturb during video meetings" Toggled="OnAutoDndToggled" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Content="Toggle Windows DND" CornerRadius="12" Padding="12,5" Click="OnTestDndClicked" />
+                                    <TextBlock x:Name="DndStatusText" FontSize="11.5" Foreground="#FFA1A1A6" VerticalAlignment="Center" />
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                     </StackPanel>

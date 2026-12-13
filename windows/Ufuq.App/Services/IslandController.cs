@@ -85,6 +85,7 @@ internal sealed class IslandController : IDisposable
     private readonly DownloadsMonitor _downloads = new();
     private readonly BluetoothAudioMonitor _bluetooth = new();
     private readonly PomodoroEngine _pomodoro = new();
+    private readonly AutoDndTracker _autoDnd = new();
 
     private readonly ClipboardHistory _clipboard = new();
     private string? _lastRemoteClipboardText;
@@ -109,6 +110,10 @@ internal sealed class IslandController : IDisposable
     private DateTimeOffset? _usageUpdatedAt;
     private bool _usageDue = true;
     private DateTimeOffset _lastUsageFetch = DateTimeOffset.MinValue;
+    private IReadOnlyList<AiUsageSample>? _cachedClaudeLive;
+    private DateTimeOffset _lastClaudeLiveFetch = DateTimeOffset.MinValue;
+    private bool _claudeAuthExpired;
+    public string? ClaudeLiveStatus { get; private set; }
 
     private IReadOnlyList<AgentSession> _agents = [];
     private IReadOnlyList<GitHubBuild> _builds = [];
@@ -146,6 +151,7 @@ internal sealed class IslandController : IDisposable
     public event Action? OpenSettingsRequested;
     public event Action? OpenPairingRequested;
     public event Action? ToggleFloatingPlayerRequested;
+    public event Action? DisplaysPreferenceChanged;
     public event Action<int, int>? ShakeTrayRequested;
 
     public IslandController(SettingsStore settingsStore)
@@ -243,12 +249,24 @@ internal sealed class IslandController : IDisposable
         bool syncChanged;
         bool hudChanged;
         bool downloadsChanged;
+        bool displaysChanged;
         lock (_lock)
         {
             loginChanged = next.LaunchAtLogin != _settings.LaunchAtLogin;
             syncChanged = next.SyncEnabled != _settings.SyncEnabled;
             hudChanged = next.HudEnabled != _settings.HudEnabled || next.BrightnessHudEnabled != _settings.BrightnessHudEnabled;
             downloadsChanged = next.DownloadsMonitorEnabled != _settings.DownloadsMonitorEnabled;
+            displaysChanged = next.ShowOnAllDisplays != _settings.ShowOnAllDisplays;
+            if (next.ClaudeLiveLimitsEnabled && !_settings.ClaudeLiveLimitsEnabled)
+            {
+                _claudeAuthExpired = false;
+                _lastClaudeLiveFetch = DateTimeOffset.MinValue;
+            }
+            if (!next.AutoDndEnabled && _autoDnd.IsManagedActive)
+            {
+                _autoDnd.Reset();
+                NativeWin32.SetDoNotDisturb(false);
+            }
             _settings = next;
             _pomodoro.ApplyConfigWhenIdle(next.Pomodoro);
             if (!next.BluetoothMonitorEnabled) _bluetoothAudio = null;
@@ -260,6 +278,7 @@ internal sealed class IslandController : IDisposable
         if (syncChanged) Sync.Apply();
         if (hudChanged) _hudMonitor.SetEnabled(next.HudEnabled, next.BrightnessHudEnabled);
         if (downloadsChanged) _downloads.SetEnabled(next.DownloadsMonitorEnabled);
+        if (displaysChanged) DisplaysPreferenceChanged?.Invoke();
         StateChanged?.Invoke();
     }
 
@@ -910,7 +929,15 @@ internal sealed class IslandController : IDisposable
     public void RequestOpenSettings() => OpenSettingsRequested?.Invoke();
     public void RequestOpenPairing() => OpenPairingRequested?.Invoke();
     public void RequestToggleFloatingPlayer() => ToggleFloatingPlayerRequested?.Invoke();
-    public void RequestRefreshUsage() { lock (_lock) _usageDue = true; }
+    public void RequestRefreshUsage()
+    {
+        lock (_lock)
+        {
+            _claudeAuthExpired = false;
+            _lastClaudeLiveFetch = DateTimeOffset.MinValue;
+            _usageDue = true;
+        }
+    }
 
     public void ToggleMicMute() => _ = ToggleMicMuteAsync();
 
@@ -1215,7 +1242,7 @@ internal sealed class IslandController : IDisposable
                 if (due)
                 {
                     _lastUsageFetch = now;
-                    var loaded = await Task.Run(() => LoadUsage(settingsSnapshot, now), ct);
+                    var loaded = await LoadUsageAsync(settingsSnapshot, now, ct);
                     lock (_lock)
                     {
                         EnqueueThresholdPeeks(_usage, loaded, now);
@@ -1306,6 +1333,18 @@ internal sealed class IslandController : IDisposable
                     _agents = activeAgents;
                     _nextMeeting = settingsSnapshot.CalendarMeetingsEnabled ? _meetings.NextMeeting(now) : null;
                     CheckMeetingPeeks(_nextMeeting, now);
+                    var ongoingMeeting = _nextMeeting is { } om && om.StartDate <= now && om.EndDate > now ? om : null;
+                    var dndTransition = _autoDnd.Update(settingsSnapshot.AutoDndEnabled, ongoingMeeting, requireVideoLink: true);
+                    if (dndTransition.Kind == AutoDndTransitionKind.Enable)
+                    {
+                        NativeWin32.SetDoNotDisturb(true);
+                        EmitPeekAndSync(new PeekEvent($"dnd.on.{now.ToUnixTimeSeconds()}", "meetings", "Do Not Disturb on", $"In {dndTransition.Meeting?.Title ?? "meeting"}"), now);
+                    }
+                    else if (dndTransition.Kind == AutoDndTransitionKind.Disable)
+                    {
+                        NativeWin32.SetDoNotDisturb(false);
+                        EmitPeekAndSync(new PeekEvent($"dnd.off.{now.ToUnixTimeSeconds()}", "meetings", "Do Not Disturb off", "Meeting ended"), now);
+                    }
                     AdvanceTimer(now);
                     CheckPrayerPeeks(now);
                     if (tickCount > 0 && tickCount % 300 == 0)
@@ -1998,24 +2037,67 @@ internal sealed class IslandController : IDisposable
             $"{topToken.Provider} {TokenFormat.Spoken(tok)}");
     }
 
-    private static List<AiUsageSample> LoadUsage(DesktopSettings settings, DateTimeOffset now)
+    private async Task<List<AiUsageSample>> LoadUsageAsync(DesktopSettings settings, DateTimeOffset now, CancellationToken ct)
+    {
+        IReadOnlyList<AiUsageSample>? liveClaude = null;
+        if (settings.ClaudeLiveLimitsEnabled && !_claudeAuthExpired)
+        {
+            if (_cachedClaudeLive is not null && (now - _lastClaudeLiveFetch) < TimeSpan.FromMinutes(2))
+            {
+                liveClaude = _cachedClaudeLive;
+            }
+            else
+            {
+                _lastClaudeLiveFetch = now;
+                var (fetched, expired) = await ClaudeLiveLimits.FetchLiveAsync(now, ct: ct);
+                if (expired)
+                {
+                    _claudeAuthExpired = true;
+                    _cachedClaudeLive = null;
+                    ClaudeLiveStatus = "Session expired — click Import in Settings";
+                }
+                else if (fetched is { Count: > 0 })
+                {
+                    _cachedClaudeLive = fetched;
+                    liveClaude = fetched;
+                    ClaudeLiveStatus = "Live % active";
+                }
+            }
+        }
+        else if (!settings.ClaudeLiveLimitsEnabled)
+        {
+            _cachedClaudeLive = null;
+            ClaudeLiveStatus = null;
+        }
+
+        return await Task.Run(() => LoadUsage(settings, now, liveClaude), ct);
+    }
+
+    private static List<AiUsageSample> LoadUsage(DesktopSettings settings, DateTimeOffset now, IReadOnlyList<AiUsageSample>? liveClaude = null)
     {
         var outList = new List<AiUsageSample>();
-        var dirs = settings.ClaudeDirs.Count > 0 ? settings.ClaudeDirs : [ClaudeLogParser.DefaultConfigDir()];
-        foreach (var dir in dirs)
+        if (liveClaude is { Count: > 0 })
         {
-            var report = ClaudeLogParser.Parse(dir);
-            if (report is null) continue;
-            var block = report.CurrentBlock(now);
-            var weekly = report.WeeklyTokens(now).Total;
-            outList.Add(new AiUsageSample(
-                ClaudeLogParser.AccountLabel(dir),
-                UsageProvider.Claude,
-                0.0,
-                block is not null && block.End > now ? block.End - now : null,
-                "5h",
-                block?.Tokens.Total ?? 0L,
-                weekly > 0 ? weekly : null));
+            outList.AddRange(liveClaude);
+        }
+        else
+        {
+            var dirs = settings.ClaudeDirs.Count > 0 ? settings.ClaudeDirs : [ClaudeLogParser.DefaultConfigDir()];
+            foreach (var dir in dirs)
+            {
+                var report = ClaudeLogParser.Parse(dir);
+                if (report is null) continue;
+                var block = report.CurrentBlock(now);
+                var weekly = report.WeeklyTokens(now).Total;
+                outList.Add(new AiUsageSample(
+                    ClaudeLogParser.AccountLabel(dir),
+                    UsageProvider.Claude,
+                    0.0,
+                    block is not null && block.End > now ? block.End - now : null,
+                    "5h",
+                    block?.Tokens.Total ?? 0L,
+                    weekly > 0 ? weekly : null));
+            }
         }
 
         var codex = CodexParser.Parse(now: now);
@@ -2074,6 +2156,7 @@ internal sealed class IslandController : IDisposable
         _speech.Dispose();
         _meetings.Dispose();
         _ghPoller.Dispose();
+        if (_autoDnd.IsManagedActive) NativeWin32.SetDoNotDisturb(false);
         if (_stayAwake) NativeWin32.SetStayAwake(false);
     }
 }
