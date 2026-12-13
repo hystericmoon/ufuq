@@ -209,13 +209,12 @@ internal sealed partial class TrayPopoverWindow : Window
         QaVoiceTitle.Text = snap.TranscribeRecording ? "Stop Voice" : "Voice Note";
         QaVoiceSub.Text = snap.TranscribeRecording ? "Recording…" : "Transcribe audio";
 
-        // Quick Action 4: File Tray
+        // File Tray count badge in commands card
         var hasTray = snap.TrayItems.Count > 0;
-        QaTrayCount.Text = snap.TrayItems.Count.ToString();
-        QaTrayCount.Foreground = DesignTokens.Brush(accent);
-        QaTrayCount.Visibility = hasTray ? Visibility.Visible : Visibility.Collapsed;
-        QaTraySub.Text = hasTray ? $"{snap.TrayItems.Count} item{(snap.TrayItems.Count == 1 ? "" : "s")} staged" : "Quick drop shelf";
-        ApplyQuickActionStyle(QaTrayBtn, QaTrayIconBox, QaTrayIcon, null, QaTraySub, hasTray, accent);
+        TrayCountPill.Visibility = hasTray ? Visibility.Visible : Visibility.Collapsed;
+        TrayCountPill.Background = DesignTokens.Brush(accent, 36);
+        TrayCountPillText.Text = snap.TrayItems.Count.ToString();
+        TrayCountPillText.Foreground = DesignTokens.Brush(accent);
 
         _syncingToggles = true;
         FloatingPlayerToggle.IsOn = snap.IsFloatingPlayerOpen;
@@ -275,6 +274,13 @@ internal sealed partial class TrayPopoverWindow : Window
     {
         PlayClick();
         _ = _controller.ToggleTranscribeAsync();
+    }
+
+    private void OnCaptureOcrClicked(object sender, RoutedEventArgs e)
+    {
+        PlayClick();
+        Close();
+        _ = _controller.CaptureScreenOcrAsync();
     }
 
     private void OnFileTrayClicked(object sender, RoutedEventArgs e)

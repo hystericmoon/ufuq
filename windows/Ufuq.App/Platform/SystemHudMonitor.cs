@@ -187,10 +187,14 @@ internal sealed class TrayDragMonitor : IDisposable
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
+
     private const int VK_LBUTTON = 0x01;
     private readonly ShakeDetector _shake = new();
     private readonly CancellationTokenSource _cts = new();
     private bool _wasDown;
+    private bool _isFileDragCandidate;
 
     public event Action<int, int>? ShakeDetected;
 
@@ -200,6 +204,28 @@ internal sealed class TrayDragMonitor : IDisposable
         task.ContinueWith(_ => _cts.Dispose(), TaskScheduler.Default);
     }
 
+    private static bool IsExplorerOrDesktopForeground()
+    {
+        try
+        {
+            var fg = NativeWin32.GetForegroundWindow();
+            if (fg == IntPtr.Zero) return false;
+            var sb = new System.Text.StringBuilder(64);
+            var len = GetClassNameW(fg, sb, sb.Capacity);
+            if (len <= 0) return false;
+            var cls = sb.ToString();
+            return cls.Equals("CabinetWClass", StringComparison.OrdinalIgnoreCase)
+                || cls.Equals("ExploreWClass", StringComparison.OrdinalIgnoreCase)
+                || cls.Equals("Progman", StringComparison.OrdinalIgnoreCase)
+                || cls.Equals("WorkerW", StringComparison.OrdinalIgnoreCase)
+                || cls.Equals("Shell_TrayWnd", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private async Task PollAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
@@ -207,9 +233,13 @@ internal sealed class TrayDragMonitor : IDisposable
             var down = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
             if (down)
             {
-                if (!_wasDown) _shake.Reset();
+                if (!_wasDown)
+                {
+                    _shake.Reset();
+                    _isFileDragCandidate = IsExplorerOrDesktopForeground();
+                }
                 _wasDown = true;
-                if (NativeWin32.GetCursorPos(out var pt))
+                if (_isFileDragCandidate && NativeWin32.GetCursorPos(out var pt))
                 {
                     if (_shake.Update(pt.X, DateTimeOffset.UtcNow))
                     {
@@ -223,6 +253,7 @@ internal sealed class TrayDragMonitor : IDisposable
                 if (_wasDown)
                 {
                     _wasDown = false;
+                    _isFileDragCandidate = false;
                     _shake.Reset();
                 }
                 try { await Task.Delay(75, ct); } catch { break; }

@@ -83,6 +83,8 @@ public sealed record DesktopSettings
     public List<string> ClaudeDirs { get; init; } = [];
     public bool HoverToOpen { get; init; } = true;
     public bool LaunchAtLogin { get; init; }
+    public bool ShowOnAllDisplays { get; init; }
+    public bool ClaudeLiveLimitsEnabled { get; init; }
     public bool? ReduceMotion { get; init; }
     public double GlassAmount { get; init; } = 0.78;
     public UfuqAccent Accent { get; init; } = UfuqAccent.Emerald;

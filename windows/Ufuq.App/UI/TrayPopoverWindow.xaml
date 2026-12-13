@@ -214,11 +214,11 @@
                     </StackPanel>
                 </Button>
 
-                <!-- File Tray -->
-                <Button x:Name="QaTrayBtn"
+                <!-- Capture OCR (matches macOS MenuBarPopoverView 1:1) -->
+                <Button x:Name="QaOcrBtn"
                         Grid.Row="1"
                         Grid.Column="1"
-                        Click="OnFileTrayClicked"
+                        Click="OnCaptureOcrClicked"
                         HorizontalAlignment="Stretch"
                         HorizontalContentAlignment="Stretch"
                         CornerRadius="16"
@@ -228,7 +228,7 @@
                         Padding="12">
                     <StackPanel Spacing="8">
                         <Grid>
-                            <Border x:Name="QaTrayIconBox"
+                            <Border x:Name="QaOcrIconBox"
                                     Width="28"
                                     Height="28"
                                     CornerRadius="9"
@@ -236,20 +236,12 @@
                                     BorderBrush="#1AFFFFFF"
                                     BorderThickness="1"
                                     HorizontalAlignment="Left">
-                                <FontIcon x:Name="QaTrayIcon" Glyph="&#xE8F1;" FontSize="13" Foreground="#FFFFFFFF" />
+                                <FontIcon x:Name="QaOcrIcon" Glyph="&#xE8C1;" FontSize="13" Foreground="#FFFFFFFF" />
                             </Border>
-                            <TextBlock x:Name="QaTrayCount"
-                                       FontFamily="Cascadia Mono, Consolas"
-                                       FontSize="10.5"
-                                       FontWeight="SemiBold"
-                                       Foreground="#FF4FD1A5"
-                                       HorizontalAlignment="Right"
-                                       VerticalAlignment="Center"
-                                       Visibility="Collapsed" />
                         </Grid>
                         <StackPanel Spacing="1">
-                            <TextBlock Text="File Tray" FontSize="13" FontWeight="SemiBold" Foreground="#FFFFFFFF" TextTrimming="CharacterEllipsis" />
-                            <TextBlock x:Name="QaTraySub" Text="Quick drop shelf" FontSize="11" Foreground="#FF8E8E93" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="Capture OCR" FontSize="13" FontWeight="SemiBold" Foreground="#FFFFFFFF" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="Grab screen text" FontSize="11" Foreground="#FF8E8E93" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </StackPanel>
                 </Button>
@@ -299,6 +291,32 @@
                     BorderThickness="1"
                     Padding="8">
                 <StackPanel Spacing="2">
+                    <Button Click="OnFileTrayClicked"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            CornerRadius="10"
+                            Padding="10,7">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Glyph="&#xE8F1;" FontSize="12.5" Foreground="#FFA1A1A6" />
+                            <TextBlock Grid.Column="1" Text="Open File Tray" FontSize="13" Foreground="#FFFFFFFF" VerticalAlignment="Center" />
+                            <Border x:Name="TrayCountPill"
+                                    Grid.Column="2"
+                                    CornerRadius="8"
+                                    Padding="6,1"
+                                    Background="#244FD1A5"
+                                    Visibility="Collapsed">
+                                <TextBlock x:Name="TrayCountPillText" FontFamily="Cascadia Mono, Consolas" FontSize="9.5" Foreground="#FF4FD1A5" />
+                            </Border>
+                        </Grid>
+                    </Button>
+
                     <Button Click="OnPairClicked"
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Stretch"

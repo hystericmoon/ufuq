@@ -108,6 +108,9 @@ internal static class NativeWin32
 
     public delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
     public delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
+    private delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData);
+
+    public sealed record DisplayMonitor(IntPtr Handle, RECT WorkArea, bool IsPrimary);
 
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -118,6 +121,7 @@ internal static class NativeWin32
     [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
     [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFO lpmi);
+    [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
     [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
     [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
@@ -295,20 +299,52 @@ internal static class NativeWin32
         }
     }
 
-    public static bool ToggleDoNotDisturb()
+    public static bool SetDoNotDisturb(bool active)
     {
         try
         {
             using var key = Registry.CurrentUser.CreateSubKey(NotificationsKeyPath, writable: true);
             if (key is null) return false;
-            var currentlyQuiet = key.GetValue(ToastsEnabledValue) is int i && i == 0;
-            key.SetValue(ToastsEnabledValue, currentlyQuiet ? 1 : 0, RegistryValueKind.DWord);
-            return !currentlyQuiet;
+            key.SetValue(ToastsEnabledValue, active ? 0 : 1, RegistryValueKind.DWord);
+            return true;
         }
         catch
         {
             return false;
         }
+    }
+
+    public static bool ToggleDoNotDisturb()
+    {
+        var next = !IsDoNotDisturbActive();
+        SetDoNotDisturb(next);
+        return next;
+    }
+
+    public static IReadOnlyList<DisplayMonitor> EnumerateMonitors()
+    {
+        var list = new List<DisplayMonitor>();
+        try
+        {
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr _, ref RECT _, IntPtr _) =>
+            {
+                var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                if (GetMonitorInfoW(hMon, ref info))
+                {
+                    list.Add(new DisplayMonitor(hMon, info.rcWork, (info.dwFlags & 1) != 0));
+                }
+                return true;
+            }, IntPtr.Zero);
+        }
+        catch { }
+        return list;
+    }
+
+    public static RECT MonitorWorkAreaForHandle(IntPtr hMonitor)
+    {
+        if (hMonitor == IntPtr.Zero) return PrimaryMonitorWorkArea();
+        var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        return GetMonitorInfoW(hMonitor, ref info) ? info.rcWork : PrimaryMonitorWorkArea();
     }
 
     public static (long BytesReceived, long BytesSent) ReadNetworkTotals()
