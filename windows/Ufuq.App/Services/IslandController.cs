@@ -16,11 +16,6 @@ namespace Ufuq.App.Services;
 
 internal sealed record BatteryInfo(bool Present, int Percent, bool Charging, string StatusText);
 
-internal sealed record TimerSnapshot(bool Running, TimeSpan Remaining, TimeSpan Duration)
-{
-    public string Formatted => $"{(int)Remaining.TotalMinutes}:{Remaining.Seconds:D2}";
-}
-
 internal sealed record LinkedPeerView(
     string DeviceId,
     string DisplayName,
@@ -47,12 +42,17 @@ internal sealed class IslandViewSnapshot
     public required bool TranscribeRecording { get; init; }
     public required string Transcript { get; init; }
     public required string? TranscribeStatus { get; init; }
-    public required TimerSnapshot Timer { get; init; }
+    public required PomodoroSnapshot Timer { get; init; }
     public required NowPlayingInfo? NowPlaying { get; init; }
     public required double CpuPercent { get; init; }
     public required double RamPercent { get; init; }
+    public required IReadOnlyList<double> CpuHistory { get; init; }
+    public required double NetRxBytesPerSec { get; init; }
+    public required double NetTxBytesPerSec { get; init; }
     public required bool StayAwake { get; init; }
     public required BatteryInfo Battery { get; init; }
+    public required string? ActiveDownloadName { get; init; }
+    public required BluetoothAudioDevice? BluetoothAudio { get; init; }
     public required IReadOnlyList<ClipboardEntry> ClipboardItems { get; init; }
     public required IReadOnlyList<TrayItem> TrayItems { get; init; }
     public required bool IsTrayRowShown { get; init; }
@@ -60,6 +60,7 @@ internal sealed class IslandViewSnapshot
     public required DesktopSettings Settings { get; init; }
     public required bool IsEditMode { get; init; }
     public required bool IsPhoneSyncRunning { get; init; }
+    public required bool IsFloatingPlayerOpen { get; init; }
     public required IReadOnlyList<LinkedPeerView> LinkedPeers { get; init; }
 }
 
@@ -80,6 +81,9 @@ internal sealed class IslandController : IDisposable
     private readonly TrayStore _trayStore = TrayStore.Default();
     private readonly SystemHudMonitor _hudMonitor = new();
     private readonly TrayDragMonitor _dragMonitor = new();
+    private readonly DownloadsMonitor _downloads = new();
+    private readonly BluetoothAudioMonitor _bluetooth = new();
+    private readonly PomodoroEngine _pomodoro = new();
 
     private readonly ClipboardHistory _clipboard = new();
     private string? _lastRemoteClipboardText;
@@ -112,20 +116,23 @@ internal sealed class IslandController : IDisposable
     private NowPlayingInfo? _nowPlaying;
     private double _cpu;
     private double _ram;
+    private readonly Queue<double> _cpuHistory = new(16);
     private ulong _prevIdle;
     private ulong _prevTotal;
+    private long _prevNetRx;
+    private long _prevNetTx;
+    private DateTimeOffset _prevNetAt = DateTimeOffset.MinValue;
+    private double _netRxPerSec;
+    private double _netTxPerSec;
     private bool _stayAwake;
     private BatteryInfo _battery = new(false, 100, false, "AC");
+    private string? _activeDownloadName;
+    private BluetoothAudioDevice? _bluetoothAudio;
     private bool _editMode;
+    private bool _floatingPlayerOpen;
 
     private HudReading? _activeHud;
     private DateTimeOffset _hudUntil = DateTimeOffset.MinValue;
-
-    // Timer state
-    private TimeSpan _timerDuration = TimeSpan.FromMinutes(25);
-    private TimeSpan _timerRemaining = TimeSpan.FromMinutes(25);
-    private bool _timerRunning;
-    private DateTimeOffset? _timerLastTick;
 
     private readonly CancellationTokenSource _cts = new();
 
@@ -192,6 +199,35 @@ internal sealed class IslandController : IDisposable
 
         _dragMonitor.ShakeDetected += (x, y) => ShakeTrayRequested?.Invoke(x, y);
 
+        _downloads.ActiveDownloadChanged += name =>
+        {
+            lock (_lock)
+            {
+                _activeDownloadName = name;
+                Current = BuildSnapshot(DateTimeOffset.Now);
+            }
+            StateChanged?.Invoke();
+        };
+        _downloads.DownloadCompleted += (fullPath, fileName) =>
+        {
+            bool playSound;
+            lock (_lock)
+            {
+                playSound = _settings.FeedbackSoundsEnabled;
+                EmitPeekAndSync(new PeekEvent(
+                    $"dl.done.{Guid.NewGuid():N}",
+                    "downloads",
+                    "Download ready",
+                    fileName,
+                    ActionTitle: "Open",
+                    ActionUrl: fullPath), DateTimeOffset.Now);
+                Current = BuildSnapshot(DateTimeOffset.Now);
+            }
+            FeedbackEngine.Play(FeedbackKind.Chime, playSound);
+            StateChanged?.Invoke();
+        };
+
+        _pomodoro.ApplyConfigWhenIdle(_settings.Pomodoro);
         Current = BuildSnapshot(DateTimeOffset.Now);
     }
 
@@ -205,19 +241,50 @@ internal sealed class IslandController : IDisposable
         bool loginChanged;
         bool syncChanged;
         bool hudChanged;
+        bool downloadsChanged;
         lock (_lock)
         {
             loginChanged = next.LaunchAtLogin != _settings.LaunchAtLogin;
             syncChanged = next.SyncEnabled != _settings.SyncEnabled;
-            hudChanged = next.HudEnabled != _settings.HudEnabled;
+            hudChanged = next.HudEnabled != _settings.HudEnabled || next.BrightnessHudEnabled != _settings.BrightnessHudEnabled;
+            downloadsChanged = next.DownloadsMonitorEnabled != _settings.DownloadsMonitorEnabled;
             _settings = next;
+            _pomodoro.ApplyConfigWhenIdle(next.Pomodoro);
+            if (!next.BluetoothMonitorEnabled) _bluetoothAudio = null;
             _usageDue = true;
             ScheduleSettingsSaveLocked(next);
             Current = BuildSnapshot(DateTimeOffset.Now);
         }
         if (loginChanged) LaunchAtLogin.Set(next.LaunchAtLogin);
         if (syncChanged) Sync.Apply();
-        if (hudChanged) _hudMonitor.SetEnabled(next.HudEnabled);
+        if (hudChanged) _hudMonitor.SetEnabled(next.HudEnabled, next.BrightnessHudEnabled);
+        if (downloadsChanged) _downloads.SetEnabled(next.DownloadsMonitorEnabled);
+        StateChanged?.Invoke();
+    }
+
+    public void SetFloatingPlayerOpen(bool open)
+    {
+        lock (_lock)
+        {
+            if (_floatingPlayerOpen == open) return;
+            _floatingPlayerOpen = open;
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        StateChanged?.Invoke();
+    }
+
+    public void OpenExpandedWithTray()
+    {
+        BeforeOpen?.Invoke();
+        bool playSound;
+        lock (_lock)
+        {
+            _trayRevealed = true;
+            _machine.Open(ExpandOrigin.Click);
+            playSound = _settings.FeedbackSoundsEnabled;
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        FeedbackEngine.Play(FeedbackKind.SoftClick, playSound);
         StateChanged?.Invoke();
     }
 
@@ -607,57 +674,93 @@ internal sealed class IslandController : IDisposable
 
     public void ToggleStayAwake()
     {
+        bool playSound;
         lock (_lock)
         {
             _stayAwake = !_stayAwake;
             NativeWin32.SetStayAwake(_stayAwake);
+            playSound = _settings.FeedbackSoundsEnabled;
             Current = BuildSnapshot(DateTimeOffset.Now);
         }
+        FeedbackEngine.Play(FeedbackKind.Toggle, playSound);
+        StateChanged?.Invoke();
+    }
+
+    public void StartPomodoroFocus()
+    {
+        bool playSound;
+        lock (_lock)
+        {
+            _pomodoro.StartFocus(_settings.Pomodoro, DateTimeOffset.Now);
+            playSound = _settings.FeedbackSoundsEnabled;
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        FeedbackEngine.Play(FeedbackKind.Toggle, playSound);
         StateChanged?.Invoke();
     }
 
     public void SetTimerPreset(TimeSpan duration)
     {
+        bool playSound;
         lock (_lock)
         {
-            _timerDuration = duration;
-            _timerRemaining = duration;
-            _timerRunning = false;
-            _timerLastTick = null;
+            _pomodoro.SetCountdown(duration);
+            playSound = _settings.FeedbackSoundsEnabled;
             Current = BuildSnapshot(DateTimeOffset.Now);
         }
+        FeedbackEngine.Play(FeedbackKind.SoftClick, playSound);
         StateChanged?.Invoke();
     }
 
     public void ToggleTimer()
     {
+        bool playSound;
         lock (_lock)
         {
-            if (_timerRunning)
-            {
-                _timerRunning = false;
-                _timerLastTick = null;
-            }
-            else
-            {
-                if (_timerRemaining <= TimeSpan.Zero) _timerRemaining = _timerDuration;
-                _timerRunning = true;
-                _timerLastTick = DateTimeOffset.Now;
-            }
+            _pomodoro.Toggle(DateTimeOffset.Now);
+            playSound = _settings.FeedbackSoundsEnabled;
             Current = BuildSnapshot(DateTimeOffset.Now);
         }
+        FeedbackEngine.Play(FeedbackKind.Toggle, playSound);
+        StateChanged?.Invoke();
+    }
+
+    public void SkipPomodoroPhase()
+    {
+        bool playSound;
+        lock (_lock)
+        {
+            _pomodoro.SkipPhase(_settings.Pomodoro, DateTimeOffset.Now);
+            playSound = _settings.FeedbackSoundsEnabled;
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        FeedbackEngine.Play(FeedbackKind.SoftClick, playSound);
+        StateChanged?.Invoke();
+    }
+
+    public void StopTimer()
+    {
+        bool playSound;
+        lock (_lock)
+        {
+            _pomodoro.Stop(_settings.Pomodoro);
+            playSound = _settings.FeedbackSoundsEnabled;
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        FeedbackEngine.Play(FeedbackKind.SoftClick, playSound);
         StateChanged?.Invoke();
     }
 
     public void ResetTimer()
     {
+        bool playSound;
         lock (_lock)
         {
-            _timerRunning = false;
-            _timerRemaining = _timerDuration;
-            _timerLastTick = null;
+            _pomodoro.Reset(_settings.Pomodoro);
+            playSound = _settings.FeedbackSoundsEnabled;
             Current = BuildSnapshot(DateTimeOffset.Now);
         }
+        FeedbackEngine.Play(FeedbackKind.SoftClick, playSound);
         StateChanged?.Invoke();
     }
 
@@ -819,7 +922,8 @@ internal sealed class IslandController : IDisposable
     public void StartLoop()
     {
         Sync.Apply();
-        _hudMonitor.Start(_settings.HudEnabled);
+        _hudMonitor.Start(_settings.HudEnabled, _settings.BrightnessHudEnabled);
+        _downloads.Start(_settings.DownloadsMonitorEnabled);
         _dragMonitor.Start();
         _ = Task.Run(() => LoopAsync(_cts.Token));
     }
@@ -892,13 +996,40 @@ internal sealed class IslandController : IDisposable
                 {
                     var media = await _media.PollAsync();
                     var (cpu, ram) = NativeWin32.ReadSystemStats(ref _prevIdle, ref _prevTotal);
+                    var (netRx, netTx) = NativeWin32.ReadNetworkTotals();
                     var batt = ReadBattery();
                     lock (_lock)
                     {
                         _nowPlaying = media;
                         _cpu = cpu;
                         _ram = ram;
+                        _cpuHistory.Enqueue(cpu);
+                        while (_cpuHistory.Count > 14) _cpuHistory.Dequeue();
+
+                        if (_prevNetAt != DateTimeOffset.MinValue)
+                        {
+                            var sec = Math.Max(0.25, (now - _prevNetAt).TotalSeconds);
+                            _netRxPerSec = netRx >= _prevNetRx ? (netRx - _prevNetRx) / sec : 0;
+                            _netTxPerSec = netTx >= _prevNetTx ? (netTx - _prevNetTx) / sec : 0;
+                        }
+                        _prevNetRx = netRx;
+                        _prevNetTx = netTx;
+                        _prevNetAt = now;
                         _battery = batt;
+                    }
+                }
+
+                if (settingsSnapshot.BluetoothMonitorEnabled && tickCount % 10 == 0)
+                {
+                    var (btDev, justConnected) = await _bluetooth.PollAsync(ct);
+                    lock (_lock)
+                    {
+                        _bluetoothAudio = btDev;
+                        if (justConnected && btDev is not null)
+                        {
+                            var detail = btDev.BatteryPercent is int pct ? $"{btDev.Name} · {pct}%" : btDev.Name;
+                            EmitPeekAndSync(new PeekEvent($"bt.conn.{btDev.Id}.{now.ToUnixTimeSeconds()}", "audio", "Headphones connected", detail), now);
+                        }
                     }
                 }
 
@@ -1146,18 +1277,27 @@ internal sealed class IslandController : IDisposable
             }
             : null;
 
-        var timerStatus = snap.Timer.Running ? "running" :
-            (snap.Timer.Remaining < snap.Timer.Duration && snap.Timer.Remaining > TimeSpan.Zero ? "paused" : "idle");
+        var timerStatus = snap.Timer.Running ? "running" : (snap.Timer.IsPaused ? "paused" : "idle");
+        var timerMode = snap.Timer.Mode == PomodoroMode.Pomodoro
+            ? snap.Timer.Phase switch
+            {
+                PomodoroPhase.ShortBreak => "shortBreak",
+                PomodoroPhase.LongBreak => "longBreak",
+                _ => "focus",
+            }
+            : "countdown";
 
         return new SyncMacStatus
         {
             Volume = vol,
             IsMuted = muted,
-            HasDndShortcut = false,
+            HasDndShortcut = true,
+            IsDndActive = NativeWin32.IsDoNotDisturbActive(),
             NowPlaying = np,
             Timer = new SyncTimerStatus
             {
-                Mode = "countdown",
+                Mode = timerMode,
+                CycleCount = snap.Timer.CompletedCycles,
                 Status = timerStatus,
                 RemainingSeconds = snap.Timer.Remaining.TotalSeconds,
                 TotalSeconds = snap.Timer.Duration.TotalSeconds,
@@ -1258,9 +1398,29 @@ internal sealed class IslandController : IDisposable
                 ResetTimer();
                 msg = "Timer reset";
                 break;
+            case "timerStartFocus":
+                StartPomodoroFocus();
+                msg = "Focus session started";
+                break;
+            case "timerSkip":
+                SkipPomodoroPhase();
+                msg = "Skipped phase";
+                break;
+            case "timerStop":
+                StopTimer();
+                msg = "Timer stopped";
+                break;
             case "lockScreen":
                 ok = NativeWin32.LockWorkStation();
                 msg = ok ? "Locked PC" : "Lock failed";
+                break;
+            case "sleepDisplay":
+                NativeWin32.SleepDisplay();
+                msg = "Display sleeping";
+                break;
+            case "toggleDnd":
+                var dndOn = NativeWin32.ToggleDoNotDisturb();
+                msg = dndOn ? "Do Not Disturb on" : "Do Not Disturb off";
                 break;
             default:
                 ok = false;
@@ -1281,21 +1441,35 @@ internal sealed class IslandController : IDisposable
 
     private void AdvanceTimer(DateTimeOffset now)
     {
-        if (!_timerRunning) return;
-        var prev = _timerLastTick ?? now;
-        var dt = now - prev;
-        _timerLastTick = now;
-        _timerRemaining -= dt;
-        if (_timerRemaining <= TimeSpan.Zero)
+        var done = _pomodoro.Tick(_settings.Pomodoro, now);
+        if (done is null) return;
+
+        FeedbackEngine.Play(FeedbackKind.Chime, _settings.FeedbackSoundsEnabled);
+        if (done.Mode == PomodoroMode.Pomodoro)
         {
-            _timerRemaining = TimeSpan.Zero;
-            _timerRunning = false;
-            _timerLastTick = null;
+            var title = done.CompletedPhase == PomodoroPhase.Focus
+                ? $"Focus #{done.CompletedCycles} complete"
+                : "Break over";
+            var nextDesc = done.NextPhase switch
+            {
+                PomodoroPhase.LongBreak => $"Take a {(int)done.NextDuration.TotalMinutes}m long break",
+                PomodoroPhase.ShortBreak => $"Take a {(int)done.NextDuration.TotalMinutes}m break",
+                _ => $"Ready for Focus #{done.CompletedCycles + 1}",
+            };
+            EmitPeekAndSync(new PeekEvent(
+                $"timer.done.{now.ToUnixTimeSeconds()}",
+                "timer",
+                title,
+                nextDesc,
+                PeekPriority.Critical), now);
+        }
+        else
+        {
             EmitPeekAndSync(new PeekEvent(
                 $"timer.done.{now.ToUnixTimeSeconds()}",
                 "timer",
                 "Timer finished",
-                $"{(int)_timerDuration.TotalMinutes} min session complete",
+                $"{(int)done.CompletedDuration.TotalMinutes} min session complete",
                 PeekPriority.Critical), now);
         }
     }
@@ -1389,12 +1563,24 @@ internal sealed class IslandController : IDisposable
         if (BuildActionsActivity(_builds, now) is { } ghAct) activities.Add(ghAct);
         if (BuildMeetingActivity(_nextMeeting, now) is { } mtAct) activities.Add(mtAct);
 
-        if (_timerRunning)
+        var timerSnap = _pomodoro.Snapshot;
+        if (timerSnap.Running)
         {
             activities.Add(new LiveActivity(
                 "timer", "timer", ActivitySource.Timer,
-                $"Timer {new TimerSnapshot(true, _timerRemaining, _timerDuration).Formatted}",
-                $"Timer {(int)_timerRemaining.TotalMinutes} minutes remaining"));
+                timerSnap.ShortWingLabel,
+                $"{timerSnap.PhaseLabel} {(int)timerSnap.Remaining.TotalMinutes} minutes remaining"));
+        }
+
+        if (_settings.DownloadsMonitorEnabled && !string.IsNullOrWhiteSpace(_activeDownloadName))
+        {
+            var shortDl = _activeDownloadName.Length > 14 ? _activeDownloadName[..13] + "…" : _activeDownloadName;
+            activities.Add(new LiveActivity("downloads", "downloads", ActivitySource.Downloads, $"↓ {shortDl}", $"Downloading {_activeDownloadName}"));
+        }
+
+        if (_settings.BluetoothMonitorEnabled && _bluetoothAudio is { } bt)
+        {
+            activities.Add(new LiveActivity("bluetooth", "audio", ActivitySource.AudioAccessory, bt.WingText, $"Connected to {bt.Name}"));
         }
 
         if (_nowPlaying is { IsPlaying: true } np)
@@ -1448,12 +1634,17 @@ internal sealed class IslandController : IDisposable
             TranscribeRecording = _speech.IsRecording,
             Transcript = _speech.Transcript,
             TranscribeStatus = _speech.StatusMessage,
-            Timer = new TimerSnapshot(_timerRunning, _timerRemaining, _timerDuration),
+            Timer = timerSnap,
             NowPlaying = _nowPlaying,
             CpuPercent = _cpu,
             RamPercent = _ram,
+            CpuHistory = _cpuHistory.ToList(),
+            NetRxBytesPerSec = _netRxPerSec,
+            NetTxBytesPerSec = _netTxPerSec,
             StayAwake = _stayAwake,
             Battery = _battery,
+            ActiveDownloadName = _activeDownloadName,
+            BluetoothAudio = _bluetoothAudio,
             ClipboardItems = _clipboard.Items.ToList(),
             TrayItems = _trayDoc.Items.ToList(),
             IsTrayRowShown = trayShown,
@@ -1461,6 +1652,7 @@ internal sealed class IslandController : IDisposable
             Settings = _settings,
             IsEditMode = _editMode,
             IsPhoneSyncRunning = Sync.IsRunning,
+            IsFloatingPlayerOpen = _floatingPlayerOpen,
             LinkedPeers = Sync.Peers.Peers.Select(p => new LinkedPeerView(
                 p.Id,
                 p.DisplayName,
@@ -1611,6 +1803,7 @@ internal sealed class IslandController : IDisposable
         if (pending is not null) _settingsStore.Save(pending);
         Sync.Dispose();
         _hudMonitor.Dispose();
+        _downloads.Dispose();
         _dragMonitor.Dispose();
         _speech.Dispose();
         _meetings.Dispose();

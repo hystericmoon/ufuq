@@ -115,7 +115,10 @@ internal static class DesignTokens
     /// Calm 2×2 matrix glyph (UI Stacks style) indicating an actively running agent.
     /// Zero timer / idle CPU cost.
     /// </summary>
-    public static Grid MakeMatrixGlyph(uint colorHex = ProviderAntigravity, double dotSize = 2.6, double gap = 1.6)
+    public static Grid MakeMatrixGlyph(uint colorHex = ProviderAntigravity, double dotSize = 2.6, double gap = 1.6) =>
+        MakeMatrixGlyphWithDots(colorHex, dotSize, gap).Glyph;
+
+    public static (Grid Glyph, Ellipse[] Dots) MakeMatrixGlyphWithDots(uint colorHex = ProviderAntigravity, double dotSize = 2.6, double gap = 1.6)
     {
         var grid = new Grid
         {
@@ -129,6 +132,7 @@ internal static class DesignTokens
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var opacities = new[] { 1.0, 0.70, 0.36, 0.90 };
+        var dots = new Ellipse[4];
         for (var i = 0; i < 4; i++)
         {
             var dot = new Ellipse
@@ -141,8 +145,28 @@ internal static class DesignTokens
             Grid.SetRow(dot, i / 2);
             Grid.SetColumn(dot, i % 2);
             grid.Children.Add(dot);
+            dots[i] = dot;
         }
-        return grid;
+        return (grid, dots);
+    }
+
+    public static LinearGradientBrush MakeGlassSurfaceBrush(double glassAmount)
+    {
+        var g = Math.Clamp(glassAmount, 0.0, 1.0);
+        var topAlpha = (byte)Math.Clamp(236 - (g * 54), 174, 236);
+        var midAlpha = (byte)Math.Clamp(244 - (g * 44), 190, 244);
+        var botAlpha = (byte)Math.Clamp(248 - (g * 36), 202, 248);
+        return new LinearGradientBrush
+        {
+            StartPoint = new Point(0.5, 0),
+            EndPoint = new Point(0.5, 1),
+            GradientStops =
+            {
+                new GradientStop { Color = ColorFromHex(0x16161C, topAlpha), Offset = 0.0 },
+                new GradientStop { Color = ColorFromHex(ShellBg, midAlpha), Offset = 0.24 },
+                new GradientStop { Color = ColorFromHex(0x07070A, botAlpha), Offset = 1.0 },
+            },
+        };
     }
 
     /// <summary>

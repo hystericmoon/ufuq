@@ -12,14 +12,17 @@ internal sealed class SystemHudMonitor : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly SemaphoreSlim _wakeSignal = new(0, 1);
     private volatile bool _enabled = true;
+    private volatile bool _brightnessEnabled = true;
+    private volatile bool _brightnessSupported;
     private volatile bool _callbackRegistered;
     private volatile bool _disposed;
 
     public event Action<HudReading>? HudTriggered;
 
-    public void Start(bool enabled = true)
+    public void Start(bool enabled = true, bool brightnessEnabled = true)
     {
         _enabled = enabled;
+        _brightnessEnabled = brightnessEnabled;
         var task = Task.Run(() => LoopAsync(_cts.Token));
         task.ContinueWith(_ =>
         {
@@ -28,21 +31,27 @@ internal sealed class SystemHudMonitor : IDisposable
         }, TaskScheduler.Default);
     }
 
-    public void SetEnabled(bool enabled)
+    public void SetEnabled(bool enabled, bool brightnessEnabled)
     {
-        if (_disposed || _enabled == enabled) return;
+        if (_disposed) return;
+        var changed = _enabled != enabled || _brightnessEnabled != brightnessEnabled;
+        if (!changed) return;
+        var wasEnabled = _enabled;
         _enabled = enabled;
+        _brightnessEnabled = brightnessEnabled;
         if (!enabled)
         {
             _callbackRegistered = false;
             _ = Task.Run(() => AudioEndpointService.SetSpeakerVolumeCallback(null));
         }
-        else
+        else if (!wasEnabled)
         {
             _ = Task.Run(SeedAndSubscribe);
         }
         try { _wakeSignal.Release(); } catch { }
     }
+
+    public void SetEnabled(bool enabled) => SetEnabled(enabled, _brightnessEnabled);
 
     private void SeedAndSubscribe()
     {
@@ -58,6 +67,20 @@ internal sealed class SystemHudMonitor : IDisposable
                 }
             }
             _callbackRegistered = AudioEndpointService.SetSpeakerVolumeCallback(OnVolumeChanged);
+
+            var bright = BrightnessService.ReadBrightness();
+            if (bright is double b)
+            {
+                _brightnessSupported = true;
+                lock (_trackerLock)
+                {
+                    _tracker.Process(new HudSample(HudKind.Brightness, b, false, DateTimeOffset.UtcNow));
+                }
+            }
+            else
+            {
+                _brightnessSupported = false;
+            }
         }
         catch
         {
@@ -79,12 +102,33 @@ internal sealed class SystemHudMonitor : IDisposable
         }
     }
 
+    private void PollBrightnessOnce()
+    {
+        if (_disposed || !_enabled || !_brightnessEnabled || !_brightnessSupported) return;
+        var bright = BrightnessService.ReadBrightness();
+        if (bright is not double b)
+        {
+            _brightnessSupported = false;
+            return;
+        }
+        HudReading? reading;
+        lock (_trackerLock)
+        {
+            reading = _tracker.Process(new HudSample(HudKind.Brightness, b, false, DateTimeOffset.UtcNow));
+        }
+        if (reading is not null)
+        {
+            HudTriggered?.Invoke(reading);
+        }
+    }
+
     private async Task LoopAsync(CancellationToken ct)
     {
         if (_enabled)
         {
             SeedAndSubscribe();
         }
+        var loops = 0;
         while (!ct.IsCancellationRequested && !_disposed)
         {
             try
@@ -95,11 +139,18 @@ internal sealed class SystemHudMonitor : IDisposable
                     continue;
                 }
 
+                PollBrightnessOnce();
+
                 if (_callbackRegistered)
                 {
-                    // Keep endpoint bound if default audio device changes, without polling volume 4x/sec.
-                    _callbackRegistered = AudioEndpointService.EnsureSpeakerBound();
-                    await _wakeSignal.WaitAsync(2000, ct);
+                    // Rebind speaker endpoint every ~2s if audio device changed.
+                    if (loops % 6 == 0)
+                    {
+                        _callbackRegistered = AudioEndpointService.EnsureSpeakerBound();
+                    }
+                    loops++;
+                    var waitMs = (_brightnessEnabled && _brightnessSupported) ? 350 : 2000;
+                    await _wakeSignal.WaitAsync(waitMs, ct);
                     continue;
                 }
 
@@ -108,6 +159,7 @@ internal sealed class SystemHudMonitor : IDisposable
                 {
                     OnVolumeChanged(v, m);
                 }
+                loops++;
                 await _wakeSignal.WaitAsync(250, ct);
             }
             catch (OperationCanceledException) { break; }

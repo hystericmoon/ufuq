@@ -1,9 +1,11 @@
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
+using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Ufuq.App.Platform;
 using Ufuq.App.Services;
@@ -33,6 +35,7 @@ internal sealed partial class FloatingNowPlayingWindow : Window
     private bool _closed;
     private bool _scrubbing;
     private double _pendingSeekSeconds;
+    private bool? _usingAcrylicBackdrop;
 
     public FloatingNowPlayingWindow(IslandController controller)
     {
@@ -44,7 +47,17 @@ internal sealed partial class FloatingNowPlayingWindow : Window
         DesignTokens.ApplyTabular(DurationText);
         RootCard.BorderBrush = DesignTokens.MakeShellRimBrush(0.78);
 
-        try { SystemBackdrop = new TransparentTintBackdrop(); } catch { }
+        try
+        {
+            var wantGlass = controller.Settings.GlassAmount > 0.02 && DesktopAcrylicController.IsSupported();
+            SystemBackdrop = wantGlass ? new DesktopAcrylicBackdrop() : new TransparentTintBackdrop();
+            _usingAcrylicBackdrop = wantGlass;
+        }
+        catch
+        {
+            try { SystemBackdrop = new TransparentTintBackdrop(); } catch { }
+            _usingAcrylicBackdrop = false;
+        }
         if (AppWindow.Presenter is OverlappedPresenter p)
         {
             p.SetBorderAndTitleBar(false, false);
@@ -54,7 +67,8 @@ internal sealed partial class FloatingNowPlayingWindow : Window
         AppWindow.IsShownInSwitchers = false;
 
         _hwnd = WindowNative.GetWindowHandle(this);
-        NativeWin32.ConfigureBorderlessDwm(_hwnd);
+        if (_usingAcrylicBackdrop == true) NativeWin32.ConfigureRoundedDwm(_hwnd);
+        else NativeWin32.ConfigureBorderlessDwm(_hwnd);
         NativeWin32.ConfigureNotchToolWindow(_hwnd, focusable: true);
 
         _wndProcDelegate = WndProc;
@@ -155,7 +169,21 @@ internal sealed partial class FloatingNowPlayingWindow : Window
             var radius = snap.Settings.ShapeStyle.FloatingRadius();
             RootCard.CornerRadius = new CornerRadius(radius);
             var glass = Math.Clamp(snap.Settings.GlassAmount, 0.0, 1.0);
-            var bgAlpha = glass <= 0.02 ? (byte)255 : (byte)Math.Clamp(242 - (glass * 44), 192, 242);
+            var wantAcrylic = glass > 0.02 && DesktopAcrylicController.IsSupported();
+            if (_usingAcrylicBackdrop != wantAcrylic)
+            {
+                _usingAcrylicBackdrop = wantAcrylic;
+                try
+                {
+                    SystemBackdrop = wantAcrylic ? new DesktopAcrylicBackdrop() : new TransparentTintBackdrop();
+                    if (wantAcrylic) NativeWin32.ConfigureRoundedDwm(_hwnd);
+                    else NativeWin32.ConfigureBorderlessDwm(_hwnd);
+                }
+                catch { }
+            }
+            var bgAlpha = glass <= 0.02
+                ? (byte)255
+                : (byte)Math.Clamp((wantAcrylic ? 216 : 242) - (glass * 54), wantAcrylic ? 156 : 192, 242);
             RootCard.Background = DesignTokens.Brush(glass <= 0.02 ? DesignTokens.NotchBg : DesignTokens.ShellBg, bgAlpha);
             RootCard.BorderBrush = DesignTokens.MakeShellRimBrush(glass <= 0.02 ? 0.35 : Math.Max(0.45, glass));
             SeekFillBar.Background = DesignTokens.Brush(accent);

@@ -1,0 +1,394 @@
+<Window
+    x:Class="Ufuq.App.UI.TrayPopoverWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Ufuq">
+
+    <Border x:Name="RootShell"
+            RequestedTheme="Dark"
+            Width="316"
+            CornerRadius="20"
+            Background="#E60B0B0E"
+            BorderThickness="1"
+            Padding="14"
+            KeyDown="OnRootKeyDown">
+        <StackPanel Spacing="12">
+
+            <!-- Header Card (1:1 macOS MenuBarPopoverView) -->
+            <Border x:Name="HeaderCard"
+                    CornerRadius="16"
+                    Background="#FF131317"
+                    BorderBrush="#1AFFFFFF"
+                    BorderThickness="1"
+                    Padding="12">
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border x:Name="BrandBadge"
+                            Width="32"
+                            Height="32"
+                            CornerRadius="9"
+                            Background="#244FD1A5"
+                            BorderBrush="#484FD1A5"
+                            BorderThickness="1"
+                            VerticalAlignment="Center">
+                        <FontIcon x:Name="BrandIcon"
+                                  Glyph="&#xE708;"
+                                  FontSize="15"
+                                  Foreground="#FF4FD1A5"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center" />
+                    </Border>
+
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <TextBlock Text="Ufuq"
+                                       FontSize="15"
+                                       FontWeight="Bold"
+                                       Foreground="#FFFFFFFF" />
+                            <Border CornerRadius="8"
+                                    Padding="6,1"
+                                    Background="#12FFFFFF"
+                                    BorderBrush="#1AFFFFFF"
+                                    BorderThickness="1"
+                                    VerticalAlignment="Center">
+                                <TextBlock x:Name="VersionBadgeText"
+                                           Text="v0.9"
+                                           FontFamily="Cascadia Mono, Consolas"
+                                           FontSize="9.5"
+                                           Foreground="#FF8E8E93" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock x:Name="StatusText"
+                                   Text="Ready in notch"
+                                   FontSize="11.5"
+                                   Foreground="#FFA1A1A6"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+
+                    <Button Grid.Column="2"
+                            Click="OnOpenNotchClicked"
+                            Background="#FFFFFFFF"
+                            Foreground="#FF000000"
+                            BorderThickness="0"
+                            CornerRadius="14"
+                            Padding="11,5"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="Open"
+                                   FontSize="12"
+                                   FontWeight="Bold"
+                                   Foreground="#FF000000" />
+                    </Button>
+                </Grid>
+            </Border>
+
+            <!-- 2x2 Quick Actions Squircle Grid -->
+            <Grid ColumnSpacing="10" RowSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Focus 25m / Pomodoro -->
+                <Button x:Name="QaFocusBtn"
+                        Grid.Row="0"
+                        Grid.Column="0"
+                        Click="OnFocusClicked"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch"
+                        CornerRadius="16"
+                        Background="#FF131317"
+                        BorderBrush="#1AFFFFFF"
+                        BorderThickness="1"
+                        Padding="12">
+                    <StackPanel Spacing="8">
+                        <Grid>
+                            <Border x:Name="QaFocusIconBox"
+                                    Width="28"
+                                    Height="28"
+                                    CornerRadius="9"
+                                    Background="#14FFFFFF"
+                                    BorderBrush="#1AFFFFFF"
+                                    BorderThickness="1"
+                                    HorizontalAlignment="Left">
+                                <FontIcon x:Name="QaFocusIcon" Glyph="&#xE916;" FontSize="13" Foreground="#FFFFFFFF" />
+                            </Border>
+                            <Ellipse x:Name="QaFocusDot"
+                                     Width="6"
+                                     Height="6"
+                                     Fill="#FF4FD1A5"
+                                     HorizontalAlignment="Right"
+                                     VerticalAlignment="Center"
+                                     Visibility="Collapsed" />
+                        </Grid>
+                        <StackPanel Spacing="1">
+                            <TextBlock x:Name="QaFocusTitle" Text="Focus 25m" FontSize="13" FontWeight="SemiBold" Foreground="#FFFFFFFF" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="QaFocusSub" Text="Start session" FontSize="11" Foreground="#FF8E8E93" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </StackPanel>
+                </Button>
+
+                <!-- Stay Awake -->
+                <Button x:Name="QaAwakeBtn"
+                        Grid.Row="0"
+                        Grid.Column="1"
+                        Click="OnAwakeClicked"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch"
+                        CornerRadius="16"
+                        Background="#FF131317"
+                        BorderBrush="#1AFFFFFF"
+                        BorderThickness="1"
+                        Padding="12">
+                    <StackPanel Spacing="8">
+                        <Grid>
+                            <Border x:Name="QaAwakeIconBox"
+                                    Width="28"
+                                    Height="28"
+                                    CornerRadius="9"
+                                    Background="#14FFFFFF"
+                                    BorderBrush="#1AFFFFFF"
+                                    BorderThickness="1"
+                                    HorizontalAlignment="Left">
+                                <FontIcon x:Name="QaAwakeIcon" Glyph="&#xE7F4;" FontSize="13" Foreground="#FFFFFFFF" />
+                            </Border>
+                            <Ellipse x:Name="QaAwakeDot"
+                                     Width="6"
+                                     Height="6"
+                                     Fill="#FF4FD1A5"
+                                     HorizontalAlignment="Right"
+                                     VerticalAlignment="Center"
+                                     Visibility="Collapsed" />
+                        </Grid>
+                        <StackPanel Spacing="1">
+                            <TextBlock Text="Stay Awake" FontSize="13" FontWeight="SemiBold" Foreground="#FFFFFFFF" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="QaAwakeSub" Text="Allow sleep" FontSize="11" Foreground="#FF8E8E93" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </StackPanel>
+                </Button>
+
+                <!-- Voice Note -->
+                <Button x:Name="QaVoiceBtn"
+                        Grid.Row="1"
+                        Grid.Column="0"
+                        Click="OnVoiceClicked"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch"
+                        CornerRadius="16"
+                        Background="#FF131317"
+                        BorderBrush="#1AFFFFFF"
+                        BorderThickness="1"
+                        Padding="12">
+                    <StackPanel Spacing="8">
+                        <Grid>
+                            <Border x:Name="QaVoiceIconBox"
+                                    Width="28"
+                                    Height="28"
+                                    CornerRadius="9"
+                                    Background="#14FFFFFF"
+                                    BorderBrush="#1AFFFFFF"
+                                    BorderThickness="1"
+                                    HorizontalAlignment="Left">
+                                <FontIcon x:Name="QaVoiceIcon" Glyph="&#xE720;" FontSize="13" Foreground="#FFFFFFFF" />
+                            </Border>
+                            <Ellipse x:Name="QaVoiceDot"
+                                     Width="6"
+                                     Height="6"
+                                     Fill="#FFFF6B5E"
+                                     HorizontalAlignment="Right"
+                                     VerticalAlignment="Center"
+                                     Visibility="Collapsed" />
+                        </Grid>
+                        <StackPanel Spacing="1">
+                            <TextBlock x:Name="QaVoiceTitle" Text="Voice Note" FontSize="13" FontWeight="SemiBold" Foreground="#FFFFFFFF" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="QaVoiceSub" Text="Transcribe audio" FontSize="11" Foreground="#FF8E8E93" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </StackPanel>
+                </Button>
+
+                <!-- File Tray -->
+                <Button x:Name="QaTrayBtn"
+                        Grid.Row="1"
+                        Grid.Column="1"
+                        Click="OnFileTrayClicked"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch"
+                        CornerRadius="16"
+                        Background="#FF131317"
+                        BorderBrush="#1AFFFFFF"
+                        BorderThickness="1"
+                        Padding="12">
+                    <StackPanel Spacing="8">
+                        <Grid>
+                            <Border x:Name="QaTrayIconBox"
+                                    Width="28"
+                                    Height="28"
+                                    CornerRadius="9"
+                                    Background="#14FFFFFF"
+                                    BorderBrush="#1AFFFFFF"
+                                    BorderThickness="1"
+                                    HorizontalAlignment="Left">
+                                <FontIcon x:Name="QaTrayIcon" Glyph="&#xE8F1;" FontSize="13" Foreground="#FFFFFFFF" />
+                            </Border>
+                            <TextBlock x:Name="QaTrayCount"
+                                       FontFamily="Cascadia Mono, Consolas"
+                                       FontSize="10.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="#FF4FD1A5"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Center"
+                                       Visibility="Collapsed" />
+                        </Grid>
+                        <StackPanel Spacing="1">
+                            <TextBlock Text="File Tray" FontSize="13" FontWeight="SemiBold" Foreground="#FFFFFFFF" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="QaTraySub" Text="Quick drop shelf" FontSize="11" Foreground="#FF8E8E93" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <!-- Toggles Card -->
+            <Border CornerRadius="16"
+                    Background="#FF131317"
+                    BorderBrush="#1AFFFFFF"
+                    BorderThickness="1"
+                    Padding="14,10">
+                <StackPanel Spacing="8">
+                    <Grid>
+                        <TextBlock Text="Floating Now Playing"
+                                   FontSize="12.5"
+                                   FontWeight="Medium"
+                                   Foreground="#FFFFFFFF"
+                                   VerticalAlignment="Center" />
+                        <ToggleSwitch x:Name="FloatingPlayerToggle"
+                                      HorizontalAlignment="Right"
+                                      MinWidth="0"
+                                      OnContent=""
+                                      OffContent=""
+                                      Toggled="OnFloatingPlayerToggled" />
+                    </Grid>
+                    <Border Height="1" Background="#16FFFFFF" />
+                    <Grid>
+                        <TextBlock Text="Launch at Login"
+                                   FontSize="12.5"
+                                   FontWeight="Medium"
+                                   Foreground="#FFFFFFFF"
+                                   VerticalAlignment="Center" />
+                        <ToggleSwitch x:Name="LaunchAtLoginToggle"
+                                      HorizontalAlignment="Right"
+                                      MinWidth="0"
+                                      OnContent=""
+                                      OffContent=""
+                                      Toggled="OnLaunchAtLoginToggled" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Commands Footer Card -->
+            <Border CornerRadius="16"
+                    Background="#FF131317"
+                    BorderBrush="#1AFFFFFF"
+                    BorderThickness="1"
+                    Padding="8">
+                <StackPanel Spacing="2">
+                    <Button Click="OnPairClicked"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            CornerRadius="10"
+                            Padding="10,7">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Glyph="&#xE8EA;" FontSize="12.5" Foreground="#FFA1A1A6" />
+                            <TextBlock Grid.Column="1" Text="Pair Phone &amp; PCs…" FontSize="13" Foreground="#FFFFFFFF" VerticalAlignment="Center" />
+                            <Border x:Name="LinkedBadge"
+                                    Grid.Column="2"
+                                    CornerRadius="8"
+                                    Padding="6,1"
+                                    Background="#244FD1A5"
+                                    Visibility="Collapsed">
+                                <TextBlock x:Name="LinkedBadgeText" Text="Linked" FontFamily="Cascadia Mono, Consolas" FontSize="9.5" Foreground="#FF4FD1A5" />
+                            </Border>
+                        </Grid>
+                    </Button>
+
+                    <Button Click="OnOnboardingClicked"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            CornerRadius="10"
+                            Padding="10,7">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE897;" FontSize="12.5" Foreground="#FFA1A1A6" />
+                            <TextBlock Text="Setup Guide…" FontSize="13" Foreground="#FFFFFFFF" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button Click="OnSettingsClicked"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            CornerRadius="10"
+                            Padding="10,7">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Glyph="&#xE713;" FontSize="12.5" Foreground="#FFA1A1A6" />
+                            <TextBlock Grid.Column="1" Text="Settings…" FontSize="13" Foreground="#FFFFFFFF" VerticalAlignment="Center" />
+                            <Border Grid.Column="2" CornerRadius="6" Padding="5,1" Background="#12FFFFFF" BorderBrush="#1AFFFFFF" BorderThickness="1">
+                                <TextBlock Text="Win+Alt+Space" FontFamily="Cascadia Mono, Consolas" FontSize="9" Foreground="#FF8E8E93" />
+                            </Border>
+                        </Grid>
+                    </Button>
+
+                    <Button Click="OnUpdatesClicked"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            CornerRadius="10"
+                            Padding="10,7">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE895;" FontSize="12.5" Foreground="#FFA1A1A6" />
+                            <TextBlock Text="Check for Updates…" FontSize="13" Foreground="#FFFFFFFF" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Border Height="1" Background="#16FFFFFF" Margin="6,4" />
+
+                    <Button Click="OnQuitClicked"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            CornerRadius="10"
+                            Padding="10,7">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE7E8;" FontSize="12.5" Foreground="#FFFF6B5E" />
+                            <TextBlock Text="Quit Ufuq" FontSize="13" FontWeight="Medium" Foreground="#FFFF6B5E" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+
+        </StackPanel>
+    </Border>
+</Window>

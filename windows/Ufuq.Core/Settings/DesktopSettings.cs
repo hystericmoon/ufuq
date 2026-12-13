@@ -102,12 +102,50 @@ public sealed record DesktopSettings
     public long SyncLastSeenUnixSec { get; init; }
     public List<string> GithubManualRepos { get; init; } = [];
     public bool HudEnabled { get; init; } = true;
+    public bool BrightnessHudEnabled { get; init; } = true;
+    public bool DownloadsMonitorEnabled { get; init; } = true;
+    public bool BluetoothMonitorEnabled { get; init; } = true;
+    public bool FeedbackSoundsEnabled { get; init; }
     public bool CalendarMeetingsEnabled { get; init; } = true;
     public string? CalendarIcsUrl { get; init; }
     public bool AutoDndEnabled { get; init; }
+    public int PomodoroFocusMinutes { get; init; } = 25;
+    public int PomodoroShortBreakMinutes { get; init; } = 5;
+    public int PomodoroLongBreakMinutes { get; init; } = 15;
+    public int PomodoroCyclesBeforeLong { get; init; } = 4;
+    public bool UseCustomLocation { get; init; }
+    public string CustomLocationName { get; init; } = "Custom";
+    public double CustomLatitude { get; init; } = Cities.Default.Latitude;
+    public double CustomLongitude { get; init; } = Cities.Default.Longitude;
+    public int CustomElevation { get; init; }
+    public string? CustomTimeZoneId { get; init; }
 
     [JsonIgnore]
-    public PrayerLocation Location => Cities.ByName(CityName) ?? Cities.Default;
+    public PrayerLocation Location
+    {
+        get
+        {
+            if (UseCustomLocation)
+            {
+                var name = string.IsNullOrWhiteSpace(CustomLocationName) ? "Custom" : CustomLocationName.Trim();
+                var tzId = string.IsNullOrWhiteSpace(CustomTimeZoneId) ? TimeZoneInfo.Local.Id : CustomTimeZoneId.Trim();
+                return new PrayerLocation(
+                    name,
+                    Math.Clamp(CustomLatitude, -85.0, 85.0),
+                    Math.Clamp(CustomLongitude, -180.0, 180.0),
+                    tzId,
+                    Math.Clamp(CustomElevation, 0, 9000));
+            }
+            return Cities.ByName(CityName) ?? Cities.Default;
+        }
+    }
+
+    [JsonIgnore]
+    public PomodoroConfig Pomodoro => new PomodoroConfig(
+        PomodoroFocusMinutes,
+        PomodoroShortBreakMinutes,
+        PomodoroLongBreakMinutes,
+        PomodoroCyclesBeforeLong).Normalized();
 
     [JsonIgnore]
     public CalculationSettings Calculation => new(
@@ -166,6 +204,13 @@ public sealed class SettingsStore
                 PrayerOffsets = clampedOffsets,
                 CustomFajrAngle = Math.Clamp(loaded.CustomFajrAngle, 10.0, 25.0),
                 CustomIshaAngle = Math.Clamp(loaded.CustomIshaAngle, 10.0, 25.0),
+                PomodoroFocusMinutes = Math.Clamp(loaded.PomodoroFocusMinutes, 5, 90),
+                PomodoroShortBreakMinutes = Math.Clamp(loaded.PomodoroShortBreakMinutes, 1, 30),
+                PomodoroLongBreakMinutes = Math.Clamp(loaded.PomodoroLongBreakMinutes, 5, 60),
+                PomodoroCyclesBeforeLong = Math.Clamp(loaded.PomodoroCyclesBeforeLong, 2, 8),
+                CustomLatitude = double.IsFinite(loaded.CustomLatitude) ? Math.Clamp(loaded.CustomLatitude, -85.0, 85.0) : Cities.Default.Latitude,
+                CustomLongitude = double.IsFinite(loaded.CustomLongitude) ? Math.Clamp(loaded.CustomLongitude, -180.0, 180.0) : Cities.Default.Longitude,
+                CustomElevation = Math.Clamp(loaded.CustomElevation, 0, 9000),
                 Widgets = (loaded.Widgets ?? new BentoWidgetPreferences()).Normalize(),
             };
         }

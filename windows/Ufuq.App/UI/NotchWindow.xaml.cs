@@ -48,8 +48,12 @@ internal sealed partial class NotchWindow : Window
     private readonly IslandController _controller;
     private readonly Action _onOpenUpdates;
     private readonly Action _onOpenOnboarding;
+    private readonly Action<int, int> _onToggleTrayPopover;
     private readonly Action _onQuit;
     private readonly DispatcherQueue _dispatcher;
+    private readonly DispatcherTimer _matrixTimer;
+    private int _matrixStep;
+    private string? _lastCriticalPeekId;
     private readonly IntPtr _hwnd;
     private readonly NativeWin32.WndProcDelegate _wndProcDelegate;
     private readonly IntPtr _prevWndProc;
@@ -110,6 +114,7 @@ internal sealed partial class NotchWindow : Window
     private SpringValue _animH = new(NotchGeometry.CollapsedHeight);
     private SpringValue _animR = new(NotchGeometry.CollapsedRadius);
     private SpringValue _animLean = new(0);
+    private SpringValue _animBulge = new(0);
     private double _targetW = NotchGeometry.CollapsedWidth;
     private double _targetH = NotchGeometry.CollapsedHeight;
     private double _targetR = NotchGeometry.CollapsedRadius;
@@ -134,13 +139,17 @@ internal sealed partial class NotchWindow : Window
         IslandController controller,
         Action onOpenUpdates,
         Action onOpenOnboarding,
+        Action<int, int> onToggleTrayPopover,
         Action onQuit)
     {
         _controller = controller;
         _onOpenUpdates = onOpenUpdates;
         _onOpenOnboarding = onOpenOnboarding;
+        _onToggleTrayPopover = onToggleTrayPopover;
         _onQuit = onQuit;
         _dispatcher = DispatcherQueue.GetForCurrentThread();
+        _matrixTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(330) };
+        _matrixTimer.Tick += OnMatrixTimerTick;
         _latest = controller.Current;
 
         InitializeComponent();
@@ -287,16 +296,24 @@ internal sealed partial class NotchWindow : Window
             _animH = new SpringValue(h);
             _animR = new SpringValue(r);
             _animLean = new SpringValue(0);
+            _animBulge = new SpringValue(0);
             _animating = false;
             DetachRendering();
         }
         else
         {
+            if (snap.Mode == NotchStateKind.Peek &&
+                snap.Peek is { Priority: PeekPriority.Critical } crit &&
+                !string.Equals(crit.Id, _lastCriticalPeekId, StringComparison.Ordinal))
+            {
+                _lastCriticalPeekId = crit.Id;
+                _animLean.Velocity += 115.0;
+            }
             _animating = true;
             EnsureRenderingAttached();
         }
 
-        ResizeWindowToEnvelope(Math.Max(_animW.Value, w) + 28, Math.Max(_animH.Value, h) + 16);
+        ResizeWindowToEnvelope(Math.Max(_animW.Value, w) + 28, Math.Max(_animH.Value, h) + 24);
         RenderJelly();
 
         switch (snap.Mode)
@@ -313,6 +330,33 @@ internal sealed partial class NotchWindow : Window
             case NotchStateKind.Expanded:
                 RenderExpanded(snap, w, h, colW, rowH);
                 break;
+        }
+        SyncMatrixTimer(snap);
+    }
+
+    private void SyncMatrixTimer(IslandViewSnapshot snap)
+    {
+        var reduceMotion = snap.Settings.ReduceMotion ?? !NativeWin32.AnimationsEnabled();
+        var shouldRun = !reduceMotion && snap.Mode == NotchStateKind.Expanded && (_bentoRefs?.MatrixDotGroups.Count ?? 0) > 0;
+        if (shouldRun && !_matrixTimer.IsEnabled) _matrixTimer.Start();
+        else if (!shouldRun && _matrixTimer.IsEnabled) _matrixTimer.Stop();
+    }
+
+    private void OnMatrixTimerTick(object? sender, object e)
+    {
+        if (_disposed || _bentoRefs is not { MatrixDotGroups.Count: > 0 } refs)
+        {
+            _matrixTimer.Stop();
+            return;
+        }
+        _matrixStep = (_matrixStep + 1) % 4;
+        var pattern = new[] { 1.0, 0.72, 0.34, 0.90 };
+        foreach (var dots in refs.MatrixDotGroups)
+        {
+            for (var i = 0; i < dots.Length; i++)
+            {
+                dots[i].Opacity = pattern[(i + _matrixStep) % 4];
+            }
         }
     }
 
@@ -383,9 +427,8 @@ internal sealed partial class NotchWindow : Window
         }
         else
         {
-            var alpha = (byte)Math.Clamp(242 - (glass * 52), 182, 242);
-            JellyPath.Fill = BrushFromHex(DesignTokens.ShellBg, alpha);
-            JellyPath.Stroke = DesignTokens.MakeShellRimBrush(Math.Max(0.45, glass));
+            JellyPath.Fill = DesignTokens.MakeGlassSurfaceBrush(glass);
+            JellyPath.Stroke = DesignTokens.MakeShellRimBrush(Math.Max(0.48, glass));
             JellyPath.StrokeThickness = 1;
         }
     }
@@ -438,7 +481,7 @@ internal sealed partial class NotchWindow : Window
         }
         try
         {
-            if (!_animating && Math.Abs(_targetLean - _animLean.Value) < 0.05)
+            if (!_animating && Math.Abs(_targetLean - _animLean.Value) < 0.05 && Math.Abs(_animBulge.Value) < 0.05 && Math.Abs(_animBulge.Velocity) < 0.5)
             {
                 DetachRendering();
                 return;
@@ -462,13 +505,14 @@ internal sealed partial class NotchWindow : Window
             }
             moving |= _animR.Step(_targetR, dt, response, damping);
             moving |= _animLean.Step(_targetLean, dt, 0.28, 0.55);
+            moving |= _animBulge.Step(0, dt, 0.34, 0.52);
 
             RenderJelly();
             if (!moving)
             {
                 _animating = false;
-                ResizeWindowToEnvelope(Math.Max(_targetW, _animW.Value) + 28, Math.Max(_targetH, _animH.Value) + 16);
-                if (Math.Abs(_targetLean - _animLean.Value) < 0.05)
+                ResizeWindowToEnvelope(Math.Max(_targetW, _animW.Value) + 28, Math.Max(_targetH, _animH.Value) + 24);
+                if (Math.Abs(_targetLean - _animLean.Value) < 0.05 && Math.Abs(_animBulge.Value) < 0.05)
                 {
                     DetachRendering();
                 }
@@ -486,9 +530,12 @@ internal sealed partial class NotchWindow : Window
         var canvasW = RootGrid.Width > 0 ? RootGrid.Width : _targetW + 28;
         var canvasH = RootGrid.Height > 0 ? RootGrid.Height : _targetH + 16;
 
+        var drawW = _animW.Value + (_animBulge.Value * 0.9);
+        var drawH = _animH.Value + (_animBulge.Value * 0.75);
+
         if (Math.Abs(_lastJellyCanvasW - canvasW) < 0.01 &&
-            Math.Abs(_lastJellyW - _animW.Value) < 0.01 &&
-            Math.Abs(_lastJellyH - _animH.Value) < 0.01 &&
+            Math.Abs(_lastJellyW - drawW) < 0.01 &&
+            Math.Abs(_lastJellyH - drawH) < 0.01 &&
             Math.Abs(_lastJellyR - _animR.Value) < 0.01 &&
             Math.Abs(_lastJellyLean - _animLean.Value) < 0.01)
         {
@@ -496,8 +543,8 @@ internal sealed partial class NotchWindow : Window
         }
 
         _lastJellyCanvasW = canvasW;
-        _lastJellyW = _animW.Value;
-        _lastJellyH = _animH.Value;
+        _lastJellyW = drawW;
+        _lastJellyH = drawH;
         _lastJellyR = _animR.Value;
         _lastJellyLean = _animLean.Value;
 
@@ -506,8 +553,8 @@ internal sealed partial class NotchWindow : Window
         _jellyGeometry = JellyPathBuilder.UpdateOrCreate(
             _jellyGeometry,
             canvasW,
-            _animW.Value,
-            _animH.Value,
+            drawW,
+            drawH,
             _animR.Value,
             NotchGeometry.EarRadius,
             _animLean.Value);
@@ -713,6 +760,7 @@ internal sealed partial class NotchWindow : Window
           .Append(_selectedAiPeerId ?? "-").Append('|')
           .Append(_selectedAgentsPeerId ?? "-").Append('|')
           .Append(snap.StayAwake ? '1' : '0').Append('|')
+          .Append((int)snap.Timer.Mode).Append(':').Append((int)snap.Timer.Phase).Append('|')
           .Append(snap.Battery.Present ? '1' : '0').Append('|');
 
         foreach (var p in snap.BentoPlan.Placements)
@@ -1351,7 +1399,17 @@ internal sealed partial class NotchWindow : Window
             if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
             var items = await e.DataView.GetStorageItemsAsync();
             var paths = items.Select(i => i.Path).Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
-            if (paths.Count > 0) _controller.AddTrayPaths(paths);
+            if (paths.Count > 0)
+            {
+                if (!(_latest.Settings.ReduceMotion ?? !NativeWin32.AnimationsEnabled()))
+                {
+                    _animBulge.Velocity += 140.0;
+                    _animating = true;
+                    EnsureRenderingAttached();
+                }
+                FeedbackEngine.Play(FeedbackKind.SoftClick, _latest.Settings.FeedbackSoundsEnabled);
+                _controller.AddTrayPaths(paths);
+            }
         }
         catch (Exception ex)
         {
@@ -1469,7 +1527,9 @@ internal sealed partial class NotchWindow : Window
 
         if (!(_latest.Settings.ReduceMotion ?? !NativeWin32.AnimationsEnabled()))
         {
-            _targetLean = Math.Sign(delta) * JellyTokens.MaxLean;
+            _animLean.Velocity += Math.Sign(delta) * 95.0;
+            _targetLean = 0;
+            _animating = true;
             EnsureRenderingAttached();
         }
 
@@ -1620,13 +1680,14 @@ internal sealed partial class NotchWindow : Window
                         break;
                     case NativeWin32.WM_TRAYICON:
                         var mouseMsg = lParam.ToInt64() & 0xFFFF;
-                        if (mouseMsg == NativeWin32.WM_LBUTTONUP)
+                        if (mouseMsg is NativeWin32.WM_LBUTTONUP or NativeWin32.WM_RBUTTONUP)
                         {
-                            TryOnUi(() => _controller.PillClicked());
-                        }
-                        else if (mouseMsg == NativeWin32.WM_RBUTTONUP)
-                        {
-                            ShowTrayMenu();
+                            NativeWin32.GetCursorPos(out var pt);
+                            TryOnUi(() =>
+                            {
+                                try { _onToggleTrayPopover(pt.X, pt.Y); }
+                                catch { ShowTrayMenu(); }
+                            });
                         }
                         break;
                     case NativeWin32.WM_COMMAND:
@@ -1699,6 +1760,7 @@ internal sealed partial class NotchWindow : Window
     {
         if (_disposed) return;
         _disposed = true;
+        _matrixTimer.Stop();
         DetachRendering();
         _controller.BeforeOpen -= OnBeforeOpen;
         _controller.AfterClose -= OnAfterClose;

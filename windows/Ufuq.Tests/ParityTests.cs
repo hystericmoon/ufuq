@@ -438,4 +438,113 @@ public sealed class MeetingsTrayHudBentoTests
 
         Assert.Null(GitHubReleases.Pick(releases, "0.9.0", includePreReleases: true));
     }
+
+    [Fact]
+    public void PomodoroEngineCyclesThroughFocusShortAndLongBreaks()
+    {
+        var cfg = new PomodoroConfig(FocusMinutes: 25, ShortBreakMinutes: 5, LongBreakMinutes: 15, CyclesBeforeLong: 2);
+        var engine = new PomodoroEngine();
+        var t0 = new DateTimeOffset(2026, 12, 13, 10, 0, 0, TimeSpan.Zero);
+
+        engine.StartFocus(cfg, t0);
+        Assert.True(engine.Snapshot.Running);
+        Assert.Equal(PomodoroMode.Pomodoro, engine.Snapshot.Mode);
+        Assert.Equal(PomodoroPhase.Focus, engine.Snapshot.Phase);
+        Assert.Equal("Focus #1", engine.Snapshot.PhaseLabel);
+
+        // Mid-session tick does not complete
+        Assert.Null(engine.Tick(cfg, t0.AddMinutes(10)));
+        Assert.Equal("15:00", engine.Snapshot.Formatted);
+
+        // Finish Focus #1 -> advances to ShortBreak
+        var c1 = engine.Tick(cfg, t0.AddMinutes(25));
+        Assert.NotNull(c1);
+        Assert.Equal(PomodoroPhase.Focus, c1!.CompletedPhase);
+        Assert.Equal(1, c1.CompletedCycles);
+        Assert.Equal(PomodoroPhase.ShortBreak, c1.NextPhase);
+        Assert.Equal(TimeSpan.FromMinutes(5), c1.NextDuration);
+        Assert.False(engine.Snapshot.Running);
+
+        // Skip ShortBreak -> Focus #2
+        var s1 = engine.SkipPhase(cfg, t0.AddMinutes(26));
+        Assert.Equal(PomodoroPhase.Focus, s1.NextPhase);
+        Assert.Equal("Focus #2", engine.Snapshot.PhaseLabel);
+
+        // Finish Focus #2 (2nd cycle == CyclesBeforeLong) -> LongBreak
+        engine.Toggle(t0.AddMinutes(26));
+        var c2 = engine.Tick(cfg, t0.AddMinutes(51));
+        Assert.NotNull(c2);
+        Assert.Equal(2, c2!.CompletedCycles);
+        Assert.Equal(PomodoroPhase.LongBreak, c2.NextPhase);
+        Assert.Equal(TimeSpan.FromMinutes(15), c2.NextDuration);
+
+        // Countdown preset switches mode cleanly
+        engine.SetCountdown(TimeSpan.FromMinutes(15));
+        Assert.Equal(PomodoroMode.Countdown, engine.Snapshot.Mode);
+        Assert.Equal("15:00", engine.Snapshot.Formatted);
+
+        // Stop returns to idle Focus #1
+        engine.Stop(cfg);
+        Assert.Equal(PomodoroMode.Pomodoro, engine.Snapshot.Mode);
+        Assert.Equal(0, engine.Snapshot.CompletedCycles);
+        Assert.False(engine.Snapshot.Running);
+    }
+
+    [Fact]
+    public void BrightnessHudCustomLocationAndActivitySourcesWork()
+    {
+        // Brightness HUD baseline + delta
+        var tracker = new HudStateTracker();
+        var t = DateTimeOffset.UtcNow;
+        Assert.Null(tracker.Process(new HudSample(HudKind.Brightness, 0.40, false, t)));
+        var bright = tracker.Process(new HudSample(HudKind.Brightness, 0.75, false, t.AddMilliseconds(200)));
+        Assert.NotNull(bright);
+        Assert.Equal("75%", bright!.Label);
+        Assert.Equal("\uE706", bright.Symbol);
+
+        // Custom prayer location + Pomodoro settings persistence & clamping
+        var tmp = Path.Combine(Path.GetTempPath(), $"ufuq-custom-{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new SettingsStore(tmp);
+            store.Save(new DesktopSettings
+            {
+                UseCustomLocation = true,
+                CustomLocationName = "Bandung Lab",
+                CustomLatitude = -6.91,
+                CustomLongitude = 107.61,
+                CustomElevation = 760,
+                CustomTimeZoneId = "Asia/Jakarta",
+                PomodoroFocusMinutes = 120,
+                PomodoroShortBreakMinutes = 0,
+                BrightnessHudEnabled = true,
+                DownloadsMonitorEnabled = false,
+                BluetoothMonitorEnabled = true,
+                FeedbackSoundsEnabled = true,
+            });
+            var loaded = store.Load();
+            Assert.True(loaded.UseCustomLocation);
+            Assert.Equal("Bandung Lab", loaded.Location.Name);
+            Assert.Equal(-6.91, loaded.Location.Latitude, 2);
+            Assert.Equal(90, loaded.PomodoroFocusMinutes);
+            Assert.Equal(1, loaded.PomodoroShortBreakMinutes);
+            Assert.False(loaded.DownloadsMonitorEnabled);
+            Assert.True(loaded.FeedbackSoundsEnabled);
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+
+        // Downloads & AudioAccessory activities rotate cleanly in right wing
+        var arbiter = new ActivityArbiter();
+        var wings = arbiter.Layout(
+        [
+            new LiveActivity("p", "prayer", ActivitySource.Prayer, "Subuh 04:35", "Subuh"),
+            new LiveActivity("dl", "downloads", ActivitySource.Downloads, "↓ setup.msi", "Downloading"),
+            new LiveActivity("bt", "audio", ActivitySource.AudioAccessory, "AirPods 88%", "AirPods"),
+        ], t);
+        Assert.Equal("Subuh 04:35", wings.Left?.Text);
+        Assert.NotNull(wings.RightWingShown);
+    }
 }

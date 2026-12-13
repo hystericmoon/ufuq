@@ -72,6 +72,7 @@ internal sealed partial class NotchWindow
         public bool PrayerCompactSubtitle;
         public TextBlock? TimerValue;
         public TextBlock? TimerStatusText;
+        public TextBlock? TimerPhaseBadge;
         public ProgressBarRefs? TimerBar;
         public RingGaugeRefs? TimerRing;
         public bool TimerShowSecondsRingText;
@@ -80,6 +81,10 @@ internal sealed partial class NotchWindow
         public TextBlock? TimerToggleLabel;
         public TextBlock? SystemCpuValue;
         public TextBlock? SystemRamValue;
+        public TextBlock? SystemNetText;
+        public Polyline? SystemCpuSparkline;
+        public double SystemSparklineWidth;
+        public double SystemSparklineHeight;
         public ProgressBarRefs? SystemCpuBar;
         public ProgressBarRefs? SystemRamBar;
         public RingGaugeRefs? SystemCpuRing;
@@ -103,6 +108,7 @@ internal sealed partial class NotchWindow
         public TextBlock? NowPlayingElapsedText;
         public bool NowPlayingScrubbing;
         public List<(AgentSession Session, TextBlock Label)> AgentLabels = [];
+        public List<Ellipse[]> MatrixDotGroups = [];
     }
 
     private void UpdateExpandedInPlace(IslandViewSnapshot snap, uint accentHex)
@@ -124,9 +130,17 @@ internal sealed partial class NotchWindow
         }
         refs.PrayerBar?.Update(snap.PrayerProgress, accentHex);
 
+        var timerAccentHex = snap.Timer.Mode == PomodoroMode.Pomodoro && snap.Timer.Phase != PomodoroPhase.Focus
+            ? DesignTokens.ProviderAntigravity
+            : accentHex;
         if (refs.TimerValue is not null)
         {
             refs.TimerValue.Text = snap.Timer.Formatted;
+        }
+        if (refs.TimerPhaseBadge is not null)
+        {
+            refs.TimerPhaseBadge.Text = snap.Timer.PhaseLabel;
+            refs.TimerPhaseBadge.Foreground = BrushFromHex(timerAccentHex);
         }
         if (refs.TimerStatusText is not null)
         {
@@ -135,8 +149,8 @@ internal sealed partial class NotchWindow
         var timerFrac = snap.Timer.Duration.TotalSeconds > 0
             ? (float)(1.0 - (snap.Timer.Remaining.TotalSeconds / snap.Timer.Duration.TotalSeconds))
             : 0f;
-        refs.TimerBar?.Update(timerFrac, accentHex);
-        refs.TimerRing?.Update(timerFrac, accentHex, refs.TimerShowSecondsRingText ? snap.Timer.Formatted : null);
+        refs.TimerBar?.Update(timerFrac, timerAccentHex);
+        refs.TimerRing?.Update(timerFrac, timerAccentHex, refs.TimerShowSecondsRingText ? snap.Timer.Formatted : null);
         if (refs.TimerToggleIcon is not null)
         {
             refs.TimerToggleIcon.Glyph = snap.Timer.Running ? "\uE769" : "\uE768";
@@ -153,6 +167,15 @@ internal sealed partial class NotchWindow
 
         if (refs.SystemCpuValue is not null) refs.SystemCpuValue.Text = $"{cpuPct}%";
         if (refs.SystemRamValue is not null) refs.SystemRamValue.Text = $"{ramPct}%";
+        if (refs.SystemNetText is not null)
+        {
+            refs.SystemNetText.Text = $"↓ {NativeWin32.FormatBytesPerSec(snap.NetRxBytesPerSec)}  ↑ {NativeWin32.FormatBytesPerSec(snap.NetTxBytesPerSec)}";
+        }
+        if (refs.SystemCpuSparkline is not null)
+        {
+            UpdateSparklinePoints(refs.SystemCpuSparkline, snap.CpuHistory, refs.SystemSparklineWidth, refs.SystemSparklineHeight);
+            refs.SystemCpuSparkline.Stroke = BrushFromHex(cpuHex);
+        }
         refs.SystemCpuBar?.Update((float)(snap.CpuPercent / 100.0), cpuHex);
         refs.SystemRamBar?.Update((float)(snap.RamPercent / 100.0), ramHex);
         refs.SystemCpuRing?.Update((float)(snap.CpuPercent / 100.0), cpuHex, $"{cpuPct}");
@@ -941,7 +964,9 @@ internal sealed partial class NotchWindow
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             if (a.State == AgentSessionState.Running)
             {
-                row.Children.Add(DesignTokens.MakeMatrixGlyph(DesignTokens.ProviderAntigravity));
+                var (glyph, dots) = DesignTokens.MakeMatrixGlyphWithDots(DesignTokens.ProviderAntigravity);
+                refs.MatrixDotGroups.Add(dots);
+                row.Children.Add(glyph);
             }
             else
             {
@@ -1474,18 +1499,52 @@ internal sealed partial class NotchWindow
             ? (float)(1.0 - (snap.Timer.Remaining.TotalSeconds / snap.Timer.Duration.TotalSeconds))
             : 0f;
 
+        var timerAccentHex = snap.Timer.Mode == PomodoroMode.Pomodoro && snap.Timer.Phase != PomodoroPhase.Focus
+            ? DesignTokens.ProviderAntigravity
+            : accentHex;
+
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         var header = new Grid { Margin = EditHeaderMargin(snap, compactRow ? 3 : 6) };
-        header.Children.Add(MakeTileTitle("TIMER"));
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        titleRow.Children.Add(MakeTileTitle(snap.Timer.Mode == PomodoroMode.Pomodoro ? "POMODORO" : "TIMER"));
+        if (!narrow && !snap.IsEditMode)
+        {
+            var phaseBadge = new TextBlock
+            {
+                Text = snap.Timer.PhaseLabel,
+                FontFamily = DesignTokens.MonoFont,
+                FontSize = 9.5,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = BrushFromHex(timerAccentHex),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            refs.TimerPhaseBadge = phaseBadge;
+            titleRow.Children.Add(phaseBadge);
+        }
+        header.Children.Add(titleRow);
         if (!snap.IsEditMode && cols >= 2)
         {
             var presetRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right };
+            var isPomo = snap.Timer.Mode == PomodoroMode.Pomodoro;
+            var pomoChip = new Button
+            {
+                Content = "Pomo",
+                FontSize = 9.5,
+                Padding = new Thickness(5, 1, 5, 1),
+                CornerRadius = new CornerRadius(6),
+                Background = BrushFromHex(isPomo ? timerAccentHex : DesignTokens.TextPrimary, (byte)(isPomo ? 46 : 18)),
+                Foreground = BrushFromHex(isPomo ? timerAccentHex : DesignTokens.TextSecondary),
+                BorderThickness = new Thickness(0),
+            };
+            pomoChip.Click += (_, _) => _controller.StartPomodoroFocus();
+            presetRow.Children.Add(pomoChip);
+
             foreach (var mins in new[] { 15, 25, 45 })
             {
-                var active = (int)snap.Timer.Duration.TotalMinutes == mins;
+                var active = !isPomo && (int)snap.Timer.Duration.TotalMinutes == mins;
                 var chip = new Button
                 {
                     Content = $"{mins}m",
@@ -1674,8 +1733,10 @@ internal sealed partial class NotchWindow
         topRow.Children.Add(meta);
         hero.Children.Add(topRow);
 
-        var actionGrid = new Grid { ColumnSpacing = 8 };
+        var actionGrid = new Grid { ColumnSpacing = 6 };
+        var showSkip = snap.Timer.Mode == PomodoroMode.Pomodoro;
         actionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        if (showSkip) actionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         actionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var (heroToggle, heroToggleIcon, heroToggleLabel) = MakeIconOrLabeledButton(
@@ -1690,8 +1751,22 @@ internal sealed partial class NotchWindow
         refs.TimerToggleLabel = heroToggleLabel;
         actionGrid.Children.Add(heroToggle);
 
-        var (heroReset, _, _) = MakeIconOrLabeledButton("\uE72C", "Reset", () => _controller.ResetTimer(), compact: false, stretch: true);
-        Grid.SetColumn(heroReset, 1);
+        var resetCol = 1;
+        if (showSkip)
+        {
+            var (skipBtn, _, _) = MakeIconOrLabeledButton("\uE893", null, () => _controller.SkipPomodoroPhase(), compact: false);
+            ToolTipService.SetToolTip(skipBtn, "Next Pomodoro phase");
+            Grid.SetColumn(skipBtn, 1);
+            actionGrid.Children.Add(skipBtn);
+            resetCol = 2;
+        }
+
+        var (heroReset, _, _) = MakeIconOrLabeledButton("\uE72C", showSkip ? "Stop" : "Reset", () =>
+        {
+            if (showSkip) _controller.StopTimer();
+            else _controller.ResetTimer();
+        }, compact: false, stretch: true);
+        Grid.SetColumn(heroReset, resetCol);
         actionGrid.Children.Add(heroReset);
 
         Grid.SetRow(actionGrid, 1);
@@ -1702,13 +1777,7 @@ internal sealed partial class NotchWindow
         return root;
     }
 
-    private static string FormatTimerStatus(TimerSnapshot timer)
-    {
-        if (timer.Running) return "Counting down";
-        if (timer.Remaining <= TimeSpan.Zero) return "Session complete";
-        if (timer.Remaining < timer.Duration) return "Paused";
-        return $"{(int)timer.Duration.TotalMinutes} min focus";
-    }
+    private static string FormatTimerStatus(PomodoroSnapshot timer) => timer.StatusText;
 
     private UIElement BuildNowPlayingTile(IslandViewSnapshot snap, BentoGridPlacement placement, double colWidth, double rowHeight, uint accentHex, BentoLiveRefs refs)
     {
@@ -2225,11 +2294,11 @@ internal sealed partial class NotchWindow
 
             var (focus, _, _) = MakeIconOrLabeledButton(
                 "\uE916",
-                labeled ? (snap.Timer.Running ? "Timer On" : (expandedLabels ? "Focus 25m" : "Focus")) : null,
+                labeled ? (snap.Timer.Running ? snap.Timer.PhaseLabel : (expandedLabels ? "Focus 25m" : "Focus")) : null,
                 () =>
                 {
-                    if (snap.Timer.Running) _controller.ResetTimer();
-                    else { _controller.SetTimerPreset(TimeSpan.FromMinutes(25)); _controller.ToggleTimer(); }
+                    if (snap.Timer.Running) _controller.StopTimer();
+                    else _controller.StartPomodoroFocus();
                 },
                 tintHex: snap.Timer.Running ? accentHex : null,
                 compact: !labeled || compactCol,
@@ -2321,9 +2390,10 @@ internal sealed partial class NotchWindow
             return root;
         }
 
-        // 2x1 / 3x1 / 4x1 and 2x2 / 3x2 / 4x2: side-by-side CPU & RAM cards + labeled action row
+        // 2x1 / 3x1 / 4x1 and 2x2 / 3x2 / 4x2: side-by-side CPU & RAM cards + sparkline/network (2x2+) + labeled action row
         var wideBody = new Grid();
         wideBody.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        if (!compactRow) wideBody.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         wideBody.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         var metrics = new Grid { ColumnSpacing = 8 };
@@ -2343,14 +2413,94 @@ internal sealed partial class NotchWindow
 
         wideBody.Children.Add(metrics);
 
+        var actionRowIndex = 1;
+        if (!compactRow)
+        {
+            var telemetryStrip = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Background = BrushFromHex(DesignTokens.TextPrimary, 10),
+                BorderBrush = BrushFromHex(DesignTokens.TextPrimary, 16),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(10, 5, 10, 5),
+                Margin = new Thickness(0, 8, 0, 0),
+            };
+            var stripGrid = new Grid { ColumnSpacing = 10 };
+            stripGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            stripGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            const double sparkW = 86;
+            const double sparkH = 20;
+            var sparkCanvas = new Canvas { Width = sparkW, Height = sparkH, VerticalAlignment = VerticalAlignment.Center };
+            var sparkLine = new Polyline
+            {
+                Stroke = BrushFromHex(cpuHex),
+                StrokeThickness = 1.6,
+                StrokeLineJoin = PenLineJoin.Round,
+            };
+            UpdateSparklinePoints(sparkLine, snap.CpuHistory, sparkW, sparkH);
+            sparkCanvas.Children.Add(sparkLine);
+            refs.SystemCpuSparkline = sparkLine;
+            refs.SystemSparklineWidth = sparkW;
+            refs.SystemSparklineHeight = sparkH;
+            stripGrid.Children.Add(sparkCanvas);
+
+            var netTb = DesignTokens.ApplyTabular(new TextBlock
+            {
+                Text = $"↓ {NativeWin32.FormatBytesPerSec(snap.NetRxBytesPerSec)}  ↑ {NativeWin32.FormatBytesPerSec(snap.NetTxBytesPerSec)}",
+                FontFamily = DesignTokens.MonoFont,
+                FontSize = 10.5,
+                Foreground = BrushFromHex(DesignTokens.TextSecondary),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            refs.SystemNetText = netTb;
+            Grid.SetColumn(netTb, 1);
+            stripGrid.Children.Add(netTb);
+
+            telemetryStrip.Child = stripGrid;
+            Grid.SetRow(telemetryStrip, 1);
+            wideBody.Children.Add(telemetryStrip);
+            actionRowIndex = 2;
+        }
+
         var wideActions = MakeActionCluster(labeled: true, verticalStack: false, expandedLabels: cols >= 3);
-        wideActions.Margin = new Thickness(0, compactRow ? 6 : 10, 0, 0);
-        Grid.SetRow(wideActions, 1);
+        wideActions.Margin = new Thickness(0, compactRow ? 6 : 8, 0, 0);
+        Grid.SetRow(wideActions, actionRowIndex);
         wideBody.Children.Add(wideActions);
 
         Grid.SetRow(wideBody, 1);
         root.Children.Add(wideBody);
         return root;
+    }
+
+    private static void UpdateSparklinePoints(Polyline line, IReadOnlyList<double> samples, double width, double height)
+    {
+        var pts = new PointCollection();
+        if (samples.Count == 0)
+        {
+            pts.Add(new Point(0, height - 2));
+            pts.Add(new Point(width, height - 2));
+            line.Points = pts;
+            return;
+        }
+        if (samples.Count == 1)
+        {
+            var y = height - 2 - (Math.Clamp(samples[0], 0, 100) / 100.0 * (height - 4));
+            pts.Add(new Point(0, y));
+            pts.Add(new Point(width, y));
+            line.Points = pts;
+            return;
+        }
+        var step = width / (samples.Count - 1);
+        for (var i = 0; i < samples.Count; i++)
+        {
+            var frac = Math.Clamp(samples[i], 0, 100) / 100.0;
+            var y = (height - 2) - (frac * (height - 4));
+            pts.Add(new Point(i * step, y));
+        }
+        line.Points = pts;
     }
 
     private static (StackPanel Row, TextBlock ValueTb, ProgressBarRefs Bar) MakeCompactMetricRow(string label, string value, float frac, uint colorHex)

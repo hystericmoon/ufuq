@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32;
@@ -25,6 +26,7 @@ internal static class NativeWin32
     private const int DWMWA_USE_HOSTBACKDROPBRUSH = 17;
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     private const uint DWMWCP_DONOTROUND = 1;
+    private const uint DWMWCP_ROUND = 2;
     private const int DWMWA_BORDER_COLOR = 34;
     private const uint DWMWA_COLOR_NONE = 0xFFFFFFFE;
     private const int DWMWA_VISIBLE_FRAME_BORDER_THICKNESS = 35;
@@ -146,6 +148,8 @@ internal static class NativeWin32
     [DllImport("user32.dll")] public static extern bool OpenClipboard(IntPtr hWndNewOwner);
     [DllImport("user32.dll")] public static extern bool CloseClipboard();
     [DllImport("user32.dll")] public static extern IntPtr GetClipboardData(uint uFormat);
+    [DllImport("user32.dll")] public static extern bool IsClipboardFormatAvailable(uint format);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterClipboardFormatW(string lpszFormat);
     [DllImport("user32.dll")] public static extern bool EmptyClipboard();
     [DllImport("user32.dll")] public static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
     [DllImport("kernel32.dll")] public static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
@@ -240,11 +244,97 @@ internal static class NativeWin32
         return LoadIconW(IntPtr.Zero, new IntPtr(32512));
     }
 
+    public static void ConfigureRoundedDwm(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        try
+        {
+            var style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
+            style &= ~(WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+            SetWindowLongPtr(hwnd, GWL_STYLE, new IntPtr(style));
+
+            uint corner = DWMWCP_ROUND;
+            DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(uint));
+
+            uint borderNone = DWMWA_COLOR_NONE;
+            DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderNone, sizeof(uint));
+
+            uint borderThickness = 0;
+            DwmSetWindowAttribute(hwnd, DWMWA_VISIBLE_FRAME_BORDER_THICKNESS, ref borderThickness, sizeof(uint));
+
+            var margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
+            DwmExtendFrameIntoClientArea(hwnd, ref margins);
+        }
+        catch { }
+    }
+
     public static void SleepDisplay(IntPtr hwnd)
     {
         const uint WM_SYSCOMMAND = 0x0112;
         const int SC_MONITORPOWER = 0xF170;
-        SendMessageW(hwnd, WM_SYSCOMMAND, new IntPtr(SC_MONITORPOWER), new IntPtr(2));
+        var target = hwnd != IntPtr.Zero ? hwnd : new IntPtr(0xFFFF);
+        SendMessageW(target, WM_SYSCOMMAND, new IntPtr(SC_MONITORPOWER), new IntPtr(2));
+    }
+
+    public static void SleepDisplay() => SleepDisplay(new IntPtr(0xFFFF));
+
+    private const string NotificationsKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings";
+    private const string ToastsEnabledValue = "NOC_GLOBAL_SETTING_TOASTS_ENABLED";
+
+    public static bool IsDoNotDisturbActive()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(NotificationsKeyPath, writable: false);
+            var val = key?.GetValue(ToastsEnabledValue);
+            return val is int i && i == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool ToggleDoNotDisturb()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(NotificationsKeyPath, writable: true);
+            if (key is null) return false;
+            var currentlyQuiet = key.GetValue(ToastsEnabledValue) is int i && i == 0;
+            key.SetValue(ToastsEnabledValue, currentlyQuiet ? 1 : 0, RegistryValueKind.DWord);
+            return !currentlyQuiet;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static (long BytesReceived, long BytesSent) ReadNetworkTotals()
+    {
+        long rx = 0;
+        long tx = 0;
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up) continue;
+                if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
+                var stats = nic.GetIPStatistics();
+                rx += stats.BytesReceived;
+                tx += stats.BytesSent;
+            }
+        }
+        catch { }
+        return (rx, tx);
+    }
+
+    public static string FormatBytesPerSec(double bytesPerSec)
+    {
+        if (!double.IsFinite(bytesPerSec) || bytesPerSec <= 0) return "0 KB/s";
+        if (bytesPerSec >= 1024 * 1024) return $"{bytesPerSec / (1024 * 1024):F1} MB/s";
+        return $"{Math.Max(1, (int)Math.Round(bytesPerSec / 1024.0))} KB/s";
     }
 
     public static bool AnimationsEnabled() =>
@@ -333,11 +423,48 @@ internal static class NativeWin32
         return (cpu, ram);
     }
 
+    private static readonly Lazy<uint> FmtExcludeMonitor = new(() => RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing"));
+    private static readonly Lazy<uint> FmtCanIncludeHistory = new(() => RegisterClipboardFormatW("CanIncludeInClipboardHistory"));
+    private static readonly Lazy<uint> FmtViewerIgnore = new(() => RegisterClipboardFormatW("Clipboard Viewer Ignore"));
+
+    private static bool IsSensitiveClipboardLocked()
+    {
+        var exFmt = FmtExcludeMonitor.Value;
+        if (exFmt != 0 && IsClipboardFormatAvailable(exFmt)) return true;
+
+        var ignFmt = FmtViewerIgnore.Value;
+        if (ignFmt != 0 && IsClipboardFormatAvailable(ignFmt)) return true;
+
+        var histFmt = FmtCanIncludeHistory.Value;
+        if (histFmt != 0 && IsClipboardFormatAvailable(histFmt))
+        {
+            var h = GetClipboardData(histFmt);
+            if (h != IntPtr.Zero)
+            {
+                var ptr = GlobalLock(h);
+                if (ptr != IntPtr.Zero)
+                {
+                    try
+                    {
+                        var allowed = Marshal.ReadInt32(ptr);
+                        if (allowed == 0) return true;
+                    }
+                    finally
+                    {
+                        GlobalUnlock(h);
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     public static string? TryReadClipboardText(int maxBytes = 512 * 1024)
     {
         if (!OpenClipboard(IntPtr.Zero)) return null;
         try
         {
+            if (IsSensitiveClipboardLocked()) return null;
             const uint CF_UNICODETEXT = 13;
             var h = GetClipboardData(CF_UNICODETEXT);
             if (h == IntPtr.Zero) return null;
