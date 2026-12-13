@@ -52,6 +52,7 @@ public partial class App : Application
     private GlobalHotkey? _hotkey;
     private DispatcherQueue? _uiDispatcher;
     private NotchWindow? _notchWindow;
+    private readonly List<NotchWindow> _secondaryNotches = [];
     private SettingsWindow? _settingsWindow;
     private UpdateWindow? _updateWindow;
     private PairingWindow? _pairingWindow;
@@ -114,14 +115,31 @@ public partial class App : Application
         _controller.OpenSettingsRequested += OpenSettings;
         _controller.OpenPairingRequested += OpenPairing;
         _controller.ToggleFloatingPlayerRequested += ToggleFloatingPlayer;
+        _controller.DisplaysPreferenceChanged += () =>
+            _uiDispatcher?.TryEnqueue(() =>
+            {
+                if (!_exiting) ReconcileSecondaryNotches();
+            });
         _controller.ShakeTrayRequested += (x, y) =>
             _uiDispatcher?.TryEnqueue(() =>
             {
                 if (!_exiting) OpenFloatingTray(x, y);
             });
 
-        _notchWindow = new NotchWindow(_controller, OpenUpdatesManual, OpenOnboarding, ToggleTrayPopover, QuitApp);
+        _notchWindow = new NotchWindow(
+            _controller,
+            OpenUpdatesManual,
+            OpenOnboarding,
+            ToggleTrayPopover,
+            QuitApp,
+            targetMonitorHandle: IntPtr.Zero,
+            isPrimary: true,
+            onDisplayTopologyChanged: () =>
+            {
+                if (!_exiting) ReconcileSecondaryNotches();
+            });
         _notchWindow.Activate();
+        ReconcileSecondaryNotches();
 
         _hotkey = new GlobalHotkey(() =>
             _uiDispatcher?.TryEnqueue(() =>
@@ -267,6 +285,41 @@ public partial class App : Application
         _updateWindow.Activate();
     }
 
+    private void ReconcileSecondaryNotches()
+    {
+        if (_controller is null || _exiting) return;
+        foreach (var sec in _secondaryNotches)
+        {
+            try { sec.Close(); } catch { }
+        }
+        _secondaryNotches.Clear();
+
+        if (!_controller.Settings.ShowOnAllDisplays) return;
+        var monitors = NativeWin32.EnumerateMonitors();
+        foreach (var mon in monitors)
+        {
+            if (mon.IsPrimary) continue;
+            try
+            {
+                var win = new NotchWindow(
+                    _controller,
+                    OpenUpdatesManual,
+                    OpenOnboarding,
+                    ToggleTrayPopover,
+                    QuitApp,
+                    targetMonitorHandle: mon.Handle,
+                    isPrimary: false,
+                    onDisplayTopologyChanged: null);
+                _secondaryNotches.Add(win);
+                win.Activate();
+            }
+            catch (Exception ex)
+            {
+                LogCrash("App.SpawnSecondaryNotch", ex);
+            }
+        }
+    }
+
     private void QuitApp()
     {
         _exiting = true;
@@ -279,6 +332,11 @@ public partial class App : Application
         _onboardingWindow?.Close();
         _settingsWindow?.Close();
         _updateWindow?.Close();
+        foreach (var sec in _secondaryNotches)
+        {
+            try { sec.Close(); } catch { }
+        }
+        _secondaryNotches.Clear();
         _notchWindow?.Close();
         Exit();
     }

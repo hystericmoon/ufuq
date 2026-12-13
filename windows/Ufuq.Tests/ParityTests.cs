@@ -11,6 +11,7 @@ using Ufuq.Core.Settings;
 using Ufuq.Core.Sync;
 using Ufuq.Core.Tray;
 using Ufuq.Core.Update;
+using Ufuq.Core.Usage;
 using Xunit;
 
 namespace Ufuq.Tests;
@@ -588,6 +589,74 @@ public sealed class MeetingsTrayHudBentoTests
             var loaded = store.Load();
             Assert.Equal(2, loaded.PinnedFolders.Count);
             Assert.Contains(@"C:\Projects", loaded.PinnedFolders);
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+    }
+
+    [Fact]
+    public void AutoDndTrackerAndClaudeLiveLimitsWork()
+    {
+        var now = new DateTimeOffset(2026, 12, 13, 14, 0, 0, TimeSpan.Zero);
+        var videoMeeting = new MeetingEvent("m1", "Standup", now.AddMinutes(-2), now.AddMinutes(28), "https://meet.google.com/abc-defg-hij", MeetingProvider.GoogleMeet);
+        var plainMeeting = new MeetingEvent("m2", "Lunch", now.AddMinutes(-2), now.AddMinutes(28), null, null);
+
+        var tracker = new AutoDndTracker();
+        // Disabled -> no transition
+        Assert.Equal(AutoDndTransitionKind.None, tracker.Update(enabled: false, videoMeeting).Kind);
+        // Plain meeting with requireVideoLink -> ignored
+        Assert.Equal(AutoDndTransitionKind.None, tracker.Update(enabled: true, plainMeeting, requireVideoLink: true).Kind);
+        // Video meeting starts -> Enable
+        var en = tracker.Update(enabled: true, videoMeeting);
+        Assert.Equal(AutoDndTransitionKind.Enable, en.Kind);
+        Assert.True(tracker.IsManagedActive);
+        // Continuing same meeting -> None
+        Assert.Equal(AutoDndTransitionKind.None, tracker.Update(enabled: true, videoMeeting).Kind);
+        // Meeting ends -> Disable
+        Assert.Equal(AutoDndTransitionKind.Disable, tracker.Update(enabled: true, null).Kind);
+        Assert.False(tracker.IsManagedActive);
+        // Still no meeting -> None
+        Assert.Equal(AutoDndTransitionKind.None, tracker.Update(enabled: true, null).Kind);
+
+        // Claude OAuth credentials extraction
+        Assert.Equal("tok-abc", ClaudeLiveLimits.ExtractTokenFromCredentialsJson("""{"claudeAiOauth":{"accessToken":"tok-abc"}}"""));
+        Assert.Equal("tok-2", ClaudeLiveLimits.ExtractTokenFromCredentialsJson("""{"accessToken":"tok-2"}"""));
+        Assert.Equal("tok-3", ClaudeLiveLimits.ExtractTokenFromCredentialsJson("""{"oauth_token":"tok-3"}"""));
+        Assert.Null(ClaudeLiveLimits.ExtractTokenFromCredentialsJson("{}"));
+
+        // Claude OAuth usage JSON parsing
+        var usageJson = """
+            {
+              "five_hour": { "utilization": 42.5, "resets_at": "2026-12-13T17:00:00Z" },
+              "seven_day": { "utilization": 18.0, "resets_at": "2026-12-18T00:00:00Z" }
+            }
+            """;
+        var samples = ClaudeLiveLimits.ParseUsageResponseJson(usageJson, now);
+        Assert.Equal(2, samples.Count);
+        Assert.Equal(0.425, samples[0].Fraction, 3);
+        Assert.Equal("5-hour", samples[0].Window);
+        Assert.False(samples[0].IsTokenCount);
+        Assert.Equal(TimeSpan.FromHours(3), samples[0].ResetsIn);
+        Assert.Equal(0.18, samples[1].Fraction, 3);
+        Assert.Equal("Week", samples[1].Window);
+
+        // Settings persistence for Phase 4 flags
+        var tmp = Path.Combine(Path.GetTempPath(), $"ufuq-p4-{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new SettingsStore(tmp);
+            store.Save(new DesktopSettings
+            {
+                ShowOnAllDisplays = true,
+                AutoDndEnabled = true,
+                ClaudeLiveLimitsEnabled = true,
+            });
+            var loaded = store.Load();
+            Assert.True(loaded.ShowOnAllDisplays);
+            Assert.True(loaded.AutoDndEnabled);
+            Assert.True(loaded.ClaudeLiveLimitsEnabled);
         }
         finally
         {

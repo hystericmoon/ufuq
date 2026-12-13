@@ -6,6 +6,8 @@ using Microsoft.UI.Input;
 using DispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -51,10 +53,14 @@ internal sealed partial class NotchWindow : Window
     private readonly Action _onOpenOnboarding;
     private readonly Action<int, int> _onToggleTrayPopover;
     private readonly Action _onQuit;
+    private readonly IntPtr _targetMonitorHandle;
+    private readonly bool _isPrimary;
+    private readonly Action? _onDisplayTopologyChanged;
     private readonly DispatcherQueue _dispatcher;
     private readonly DispatcherTimer _matrixTimer;
     private int _matrixStep;
     private string? _lastCriticalPeekId;
+    private BentoWidgetId? _focusedWidget;
     private readonly IntPtr _hwnd;
     private readonly NativeWin32.WndProcDelegate _wndProcDelegate;
     private readonly IntPtr _prevWndProc;
@@ -141,13 +147,19 @@ internal sealed partial class NotchWindow : Window
         Action onOpenUpdates,
         Action onOpenOnboarding,
         Action<int, int> onToggleTrayPopover,
-        Action onQuit)
+        Action onQuit,
+        IntPtr targetMonitorHandle = default,
+        bool isPrimary = true,
+        Action? onDisplayTopologyChanged = null)
     {
         _controller = controller;
         _onOpenUpdates = onOpenUpdates;
         _onOpenOnboarding = onOpenOnboarding;
         _onToggleTrayPopover = onToggleTrayPopover;
         _onQuit = onQuit;
+        _targetMonitorHandle = targetMonitorHandle;
+        _isPrimary = isPrimary;
+        _onDisplayTopologyChanged = onDisplayTopologyChanged;
         _dispatcher = DispatcherQueue.GetForCurrentThread();
         _matrixTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(330) };
         _matrixTimer.Tick += OnMatrixTimerTick;
@@ -175,7 +187,10 @@ internal sealed partial class NotchWindow : Window
         _hwnd = WindowNative.GetWindowHandle(this);
         NativeWin32.ConfigureBorderlessDwm(_hwnd);
         NativeWin32.ConfigureNotchToolWindow(_hwnd, focusable: false);
-        NativeWin32.AddClipboardFormatListener(_hwnd);
+        if (_isPrimary)
+        {
+            NativeWin32.AddClipboardFormatListener(_hwnd);
+        }
 
         _wndProcDelegate = WndProc;
         _prevWndProc = NativeWin32.SetWindowLongPtr(
@@ -183,7 +198,10 @@ internal sealed partial class NotchWindow : Window
             NativeWin32.GWL_WNDPROC,
             Marshal.GetFunctionPointerForDelegate(_wndProcDelegate));
 
-        SetupTrayIcon();
+        if (_isPrimary)
+        {
+            SetupTrayIcon();
+        }
 
         controller.BeforeOpen += OnBeforeOpen;
         controller.AfterClose += OnAfterClose;
@@ -363,12 +381,11 @@ internal sealed partial class NotchWindow : Window
 
     private (double MaxDipW, double MaxDipH, double Scale, NativeWin32.RECT Work) GetMonitorMetrics()
     {
-        var work = NativeWin32.PrimaryMonitorWorkArea();
-        var dpi = NativeWin32.GetDpiForWindow(_hwnd);
-        if (dpi == 0)
-        {
-            dpi = NativeWin32.GetDpiForMonitorAt((work.Left + work.Right) / 2, work.Top);
-        }
+        var work = _targetMonitorHandle != IntPtr.Zero
+            ? NativeWin32.MonitorWorkAreaForHandle(_targetMonitorHandle)
+            : NativeWin32.PrimaryMonitorWorkArea();
+        var dpi = NativeWin32.GetDpiForMonitorAt((work.Left + work.Right) / 2, work.Top);
+        if (dpi == 0) dpi = NativeWin32.GetDpiForWindow(_hwnd);
         var scale = dpi > 0 ? dpi / 96.0 : 1.0;
         var workDipW = Math.Max(340.0, (work.Right - work.Left) / scale);
         var workDipH = Math.Max(220.0, (work.Bottom - work.Top) / scale);
@@ -597,6 +614,8 @@ internal sealed partial class NotchWindow : Window
         PeekTitleText.Text = peek.Title;
         PeekAlertBadge.Visibility = critical ? Visibility.Visible : Visibility.Collapsed;
         PeekMessageText.Text = peek.Message;
+        AutomationProperties.SetLiveSetting(PeekPanel, AutomationLiveSetting.Assertive);
+        AutomationProperties.SetName(PeekPanel, peek.SpokenAnnouncement);
 
         if (!string.IsNullOrWhiteSpace(peek.ActionTitle) && !string.IsNullOrWhiteSpace(peek.ActionUrl))
         {
@@ -616,6 +635,7 @@ internal sealed partial class NotchWindow : Window
         if (snap.Hud is not { } hud) return;
         HudIcon.Glyph = hud.Symbol;
         HudValueText.Text = hud.Label;
+        AutomationProperties.SetName(HudPanel, hud.AccessibilityLabel);
         var accentHex = snap.Settings.Accent.ToHex();
         if (_hudBarRefs is null)
         {
@@ -704,7 +724,11 @@ internal sealed partial class NotchWindow : Window
             BentoCanvas.Children.Add(card);
             _tileCards[p.Widget] = card;
             _tilePlacements[p.Widget] = p;
+            AutomationProperties.SetName(card, DescribeTileAccessibility(p.Widget, snap));
         }
+
+        if (snap.IsEditMode) _focusedWidget = null;
+        ApplyTileFocusVisuals(accentHex);
 
         TrayBar.Visibility = snap.IsTrayRowShown ? Visibility.Visible : Visibility.Collapsed;
         if (snap.IsTrayRowShown) RenderTrayRow(snap, accentHex);
@@ -1769,10 +1793,147 @@ internal sealed partial class NotchWindow : Window
     {
         if (e.Key == VirtualKey.Escape)
         {
+            _focusedWidget = null;
             _controller.Escape();
             e.Handled = true;
+            return;
+        }
+
+        if (_latest.Mode != NotchStateKind.Expanded || _latest.IsEditMode) return;
+        if (_latest.BentoPlan.Placements.Count == 0) return;
+
+        switch (e.Key)
+        {
+            case VirtualKey.Right:
+            case VirtualKey.Tab:
+                MoveTileFocus(+1, vertical: false);
+                e.Handled = true;
+                break;
+            case VirtualKey.Left:
+                MoveTileFocus(-1, vertical: false);
+                e.Handled = true;
+                break;
+            case VirtualKey.Down:
+                MoveTileFocus(+1, vertical: true);
+                e.Handled = true;
+                break;
+            case VirtualKey.Up:
+                MoveTileFocus(-1, vertical: true);
+                e.Handled = true;
+                break;
+            case VirtualKey.Enter:
+            case VirtualKey.Space:
+                if (_focusedWidget is { } focused)
+                {
+                    TriggerFocusedTileAction(focused);
+                    e.Handled = true;
+                }
+                break;
         }
     }
+
+    private void MoveTileFocus(int delta, bool vertical)
+    {
+        var ordered = _latest.BentoPlan.Placements
+            .OrderBy(p => p.Row)
+            .ThenBy(p => p.Col)
+            .ToList();
+        if (ordered.Count == 0) return;
+
+        if (_focusedWidget is not { } current || ordered.All(p => p.Widget != current))
+        {
+            _focusedWidget = ordered[0].Widget;
+        }
+        else if (vertical)
+        {
+            var curP = ordered.First(p => p.Widget == current);
+            var targetRow = curP.Row == 0 ? 1 : 0;
+            var rowCandidate = ordered
+                .Where(p => p.Row == targetRow)
+                .OrderBy(p => Math.Abs(p.Col - curP.Col))
+                .FirstOrDefault();
+            _focusedWidget = rowCandidate is not null
+                ? rowCandidate.Widget
+                : ordered[(ordered.FindIndex(p => p.Widget == current) + delta + ordered.Count) % ordered.Count].Widget;
+        }
+        else
+        {
+            var idx = ordered.FindIndex(p => p.Widget == current);
+            _focusedWidget = ordered[(idx + delta + ordered.Count) % ordered.Count].Widget;
+        }
+
+        FeedbackEngine.Play(FeedbackKind.SoftClick, _latest.Settings.FeedbackSoundsEnabled);
+        ApplyTileFocusVisuals(_latest.Settings.Accent.ToHex());
+    }
+
+    private void ApplyTileFocusVisuals(uint accentHex)
+    {
+        if (_latest.IsEditMode) return;
+        foreach (var (id, card) in _tileCards)
+        {
+            if (_focusedWidget == id)
+            {
+                card.BorderBrush = BrushFromHex(accentHex, 235);
+                card.BorderThickness = new Thickness(2);
+            }
+            else
+            {
+                card.BorderBrush = DesignTokens.MakeTileRimBrush(hovered: false);
+                card.BorderThickness = new Thickness(1);
+            }
+        }
+    }
+
+    private void TriggerFocusedTileAction(BentoWidgetId id)
+    {
+        switch (id)
+        {
+            case BentoWidgetId.Timer:
+                _controller.ToggleTimer();
+                break;
+            case BentoWidgetId.NowPlaying:
+                _ = _controller.ToggleMediaPlayPauseAsync();
+                break;
+            case BentoWidgetId.System:
+                _controller.ToggleStayAwake();
+                break;
+            case BentoWidgetId.Transcribe:
+                _ = _controller.ToggleTranscribeAsync();
+                break;
+            case BentoWidgetId.Meetings:
+                if (_latest.NextMeeting is { } m && m.CanJoin(DateTimeOffset.Now) && !string.IsNullOrWhiteSpace(m.JoinUrl))
+                {
+                    TrayHookHelpers.OpenPath(m.JoinUrl);
+                }
+                else
+                {
+                    _controller.ToggleMicMute();
+                }
+                break;
+            case BentoWidgetId.Clipboard:
+                if (_latest.ClipboardItems.Count > 0)
+                {
+                    _controller.CopyClipboardEntry(_latest.ClipboardItems[0].Id);
+                }
+                break;
+            case BentoWidgetId.Ai:
+                _controller.RequestRefreshUsage();
+                break;
+        }
+    }
+
+    private static string DescribeTileAccessibility(BentoWidgetId id, IslandViewSnapshot snap) => id switch
+    {
+        BentoWidgetId.Prayer => snap.Prayer is { } p ? $"Prayer Times. Next {p.Next.DisplayName}." : "Prayer Times.",
+        BentoWidgetId.Timer => $"Pomodoro Timer. {snap.Timer.PhaseLabel}, {snap.Timer.Formatted}. Press Enter to start or pause.",
+        BentoWidgetId.NowPlaying => snap.NowPlaying is { } np ? $"Now Playing. {np.Title} by {np.Artist}. Press Enter to play or pause." : "Now Playing.",
+        BentoWidgetId.System => $"System. CPU {(int)Math.Round(snap.CpuPercent)} percent, RAM {(int)Math.Round(snap.RamPercent)} percent. Press Enter to toggle Stay Awake.",
+        BentoWidgetId.Battery => $"Battery. {snap.Battery.Percent} percent.",
+        BentoWidgetId.Transcribe => $"Voice Notes. {(snap.TranscribeRecording ? "Recording" : "Ready")}. Press Enter to toggle.",
+        BentoWidgetId.Meetings => snap.NextMeeting is { } m ? $"Meetings. {m.Title}." : "Meetings and microphone status.",
+        BentoWidgetId.Clipboard => $"Clipboard. {snap.ClipboardItems.Count} saved items.",
+        _ => id.DisplayName(),
+    };
 
     private void OnPeekActionClicked(object sender, RoutedEventArgs e)
     {
@@ -1924,10 +2085,17 @@ internal sealed partial class NotchWindow : Window
                         }
                         break;
                     case NativeWin32.WM_DPICHANGED:
-                    case NativeWin32.WM_DISPLAYCHANGE:
                         TryOnUi(() => ApplySnapshot(_latest, immediate: true));
                         break;
+                    case NativeWin32.WM_DISPLAYCHANGE:
+                        TryOnUi(() =>
+                        {
+                            ApplySnapshot(_latest, immediate: true);
+                            if (_isPrimary) _onDisplayTopologyChanged?.Invoke();
+                        });
+                        break;
                     case NativeWin32.WM_CLIPBOARDUPDATE:
+                        if (!_isPrimary) break;
                         var clip = NativeWin32.TryReadClipboardText();
                         TryOnUi(() => _controller.RecordClipboard(clip));
                         break;
@@ -2027,18 +2195,21 @@ internal sealed partial class NotchWindow : Window
         {
             NativeWin32.SetWindowLongPtr(_hwnd, NativeWin32.GWL_WNDPROC, _prevWndProc);
         }
-        NativeWin32.RemoveClipboardFormatListener(_hwnd);
-        var nid = new NativeWin32.NOTIFYICONDATA
+        if (_isPrimary)
         {
-            cbSize = (uint)Marshal.SizeOf<NativeWin32.NOTIFYICONDATA>(),
-            hWnd = _hwnd,
-            uID = TrayIconId,
-        };
-        NativeWin32.Shell_NotifyIconW(2, ref nid);
-        if (_trayIconHandle != IntPtr.Zero)
-        {
-            NativeWin32.DestroyIcon(_trayIconHandle);
-            _trayIconHandle = IntPtr.Zero;
+            NativeWin32.RemoveClipboardFormatListener(_hwnd);
+            var nid = new NativeWin32.NOTIFYICONDATA
+            {
+                cbSize = (uint)Marshal.SizeOf<NativeWin32.NOTIFYICONDATA>(),
+                hWnd = _hwnd,
+                uID = TrayIconId,
+            };
+            NativeWin32.Shell_NotifyIconW(2, ref nid);
+            if (_trayIconHandle != IntPtr.Zero)
+            {
+                NativeWin32.DestroyIcon(_trayIconHandle);
+                _trayIconHandle = IntPtr.Zero;
+            }
         }
     }
 

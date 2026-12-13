@@ -11,6 +11,7 @@ using Ufuq.Core.GitHub;
 using Ufuq.Core.Notch;
 using Ufuq.Core.Prayer;
 using Ufuq.Core.Settings;
+using Ufuq.Core.Usage;
 using Windows.Devices.Geolocation;
 
 namespace Ufuq.App.UI;
@@ -237,6 +238,11 @@ internal sealed partial class SettingsWindow : Window
 
         MeetingsSwitch.IsOn = s.CalendarMeetingsEnabled;
         IcsUrlBox.Text = s.CalendarIcsUrl ?? string.Empty;
+        AutoDndSwitch.IsOn = s.AutoDndEnabled;
+        DndStatusText.Text = NativeWin32.IsDoNotDisturbActive() ? "Windows DND is currently On" : "Windows DND is Off";
+
+        ClaudeLiveSwitch.IsOn = s.ClaudeLiveLimitsEnabled;
+        RefreshClaudeLiveStatus(s);
 
         PomoFocusBox.Value = s.Pomodoro.FocusMinutes;
         PomoShortBox.Value = s.Pomodoro.ShortBreakMinutes;
@@ -252,6 +258,7 @@ internal sealed partial class SettingsWindow : Window
         GlassSlider.Value = Math.Round(s.GlassAmount * 100);
         HoverSwitch.IsOn = s.HoverToOpen;
         LoginSwitch.IsOn = s.LaunchAtLogin;
+        AllDisplaysSwitch.IsOn = s.ShowOnAllDisplays;
         ReduceMotionSwitch.IsOn = s.ReduceMotion ?? !NativeWin32.AnimationsEnabled();
         AutoUpdateSwitch.IsOn = s.AutoCheckUpdates;
         BetaSwitch.IsOn = s.BetaUpdates;
@@ -760,6 +767,60 @@ internal sealed partial class SettingsWindow : Window
         }
     }
 
+    private void RefreshClaudeLiveStatus(DesktopSettings s)
+    {
+        var hasToken = ClaudeLiveLimits.ReadSavedToken() is not null;
+        if (!s.ClaudeLiveLimitsEnabled)
+        {
+            ClaudeLiveStatusText.Text = hasToken
+                ? "Token saved · Turn on the switch above to fetch live 5h & weekly %."
+                : "Off · Uses local Claude Code logs by default.";
+        }
+        else if (!string.IsNullOrWhiteSpace(_controller.ClaudeLiveStatus))
+        {
+            ClaudeLiveStatusText.Text = _controller.ClaudeLiveStatus;
+        }
+        else
+        {
+            ClaudeLiveStatusText.Text = hasToken
+                ? "Connected · Live 5h & weekly % active."
+                : "No token imported yet — click Import from Claude Code.";
+        }
+    }
+
+    private void OnClaudeLiveToggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        var next = _controller.Settings with { ClaudeLiveLimitsEnabled = ClaudeLiveSwitch.IsOn };
+        _controller.UpdateSettings(next);
+        RefreshClaudeLiveStatus(next);
+    }
+
+    private void OnImportClaudeTokenClicked(object sender, RoutedEventArgs e)
+    {
+        var (ok, msg) = ClaudeLiveLimits.ImportTokenFromClaudeCredentials();
+        ClaudeLiveStatusText.Text = msg;
+        if (ok)
+        {
+            _loading = true;
+            ClaudeLiveSwitch.IsOn = true;
+            _loading = false;
+            _controller.UpdateSettings(_controller.Settings with { ClaudeLiveLimitsEnabled = true });
+            _controller.RequestRefreshUsage();
+        }
+    }
+
+    private void OnClearClaudeTokenClicked(object sender, RoutedEventArgs e)
+    {
+        ClaudeLiveLimits.ClearToken();
+        _loading = true;
+        ClaudeLiveSwitch.IsOn = false;
+        _loading = false;
+        var next = _controller.Settings with { ClaudeLiveLimitsEnabled = false };
+        _controller.UpdateSettings(next);
+        ClaudeLiveStatusText.Text = "Saved Claude token removed.";
+    }
+
     private void OnSaveGithubTokenClicked(object sender, RoutedEventArgs e)
     {
         try
@@ -796,6 +857,17 @@ internal sealed partial class SettingsWindow : Window
         if (_loading) return;
         var val = string.IsNullOrWhiteSpace(IcsUrlBox.Text) ? null : IcsUrlBox.Text.Trim();
         _controller.UpdateSettings(_controller.Settings with { CalendarIcsUrl = val });
+    }
+
+    private void OnAutoDndToggled(object sender, RoutedEventArgs e)
+    {
+        if (!_loading) _controller.UpdateSettings(_controller.Settings with { AutoDndEnabled = AutoDndSwitch.IsOn });
+    }
+
+    private void OnTestDndClicked(object sender, RoutedEventArgs e)
+    {
+        var nowOn = NativeWin32.ToggleDoNotDisturb();
+        DndStatusText.Text = nowOn ? "Windows DND is currently On" : "Windows DND is Off";
     }
 
     private void OnHudToggled(object sender, RoutedEventArgs e)
@@ -849,6 +921,11 @@ internal sealed partial class SettingsWindow : Window
     private void OnLoginToggled(object sender, RoutedEventArgs e)
     {
         if (!_loading) _controller.UpdateSettings(_controller.Settings with { LaunchAtLogin = LoginSwitch.IsOn });
+    }
+
+    private void OnAllDisplaysToggled(object sender, RoutedEventArgs e)
+    {
+        if (!_loading) _controller.UpdateSettings(_controller.Settings with { ShowOnAllDisplays = AllDisplaysSwitch.IsOn });
     }
 
     private void OnReduceMotionToggled(object sender, RoutedEventArgs e)
