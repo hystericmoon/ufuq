@@ -1,3 +1,4 @@
+using System.Text;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Ufuq.App.Platform;
@@ -24,6 +25,16 @@ internal static class Program
             return;
         }
 
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            if (e.ExceptionObject is Exception ex) App.LogCrash("AppDomain.UnhandledException", ex);
+        };
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            App.LogCrash("TaskScheduler.UnobservedTaskException", e.Exception);
+            e.SetObserved();
+        };
+
         WinRT.ComWrappersSupport.InitializeComWrappers();
         Application.Start(_ =>
         {
@@ -39,6 +50,7 @@ public partial class App : Application
     private IslandController? _controller;
     private UpdateService? _updater;
     private GlobalHotkey? _hotkey;
+    private DispatcherQueue? _uiDispatcher;
     private NotchWindow? _notchWindow;
     private SettingsWindow? _settingsWindow;
     private UpdateWindow? _updateWindow;
@@ -46,14 +58,54 @@ public partial class App : Application
     private OnboardingWindow? _onboardingWindow;
     private FloatingNowPlayingWindow? _floatingPlayer;
     private FloatingTrayWindow? _floatingTray;
+    private bool _exiting;
 
     public App()
     {
         InitializeComponent();
+        UnhandledException += OnAppUnhandledException;
+    }
+
+    internal static void LogCrash(string source, Exception ex)
+    {
+        try
+        {
+            var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            var dir = string.IsNullOrWhiteSpace(appData)
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "ufuq")
+                : Path.Combine(appData, "Ufuq");
+            Directory.CreateDirectory(dir);
+            var logPath = Path.Combine(dir, "crash.log");
+            if (File.Exists(logPath) && new FileInfo(logPath).Length > 128 * 1024)
+            {
+                File.WriteAllText(logPath, string.Empty);
+            }
+            var entry = new StringBuilder()
+                .Append('[')
+                .Append(DateTimeOffset.Now.ToString("O"))
+                .Append("] ")
+                .AppendLine(source)
+                .AppendLine(ex.ToString())
+                .AppendLine("---")
+                .ToString();
+            File.AppendAllText(logPath, entry);
+        }
+        catch { }
+    }
+
+    private void OnAppUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
+    {
+        LogCrash("Application.UnhandledException", e.Exception);
+        // Keep the background notch running on recoverable UI/layout exceptions instead of silent force-close.
+        if (!_exiting)
+        {
+            e.Handled = true;
+        }
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        _uiDispatcher = DispatcherQueue.GetForCurrentThread();
         var store = SettingsStore.Default();
         _controller = new IslandController(store);
         _updater = new UpdateService();
@@ -62,13 +114,19 @@ public partial class App : Application
         _controller.OpenPairingRequested += OpenPairing;
         _controller.ToggleFloatingPlayerRequested += ToggleFloatingPlayer;
         _controller.ShakeTrayRequested += (x, y) =>
-            _notchWindow?.DispatcherQueue.TryEnqueue(() => OpenFloatingTray(x, y));
+            _uiDispatcher?.TryEnqueue(() =>
+            {
+                if (!_exiting) OpenFloatingTray(x, y);
+            });
 
         _notchWindow = new NotchWindow(_controller, OpenUpdatesManual, OpenOnboarding, QuitApp);
         _notchWindow.Activate();
 
         _hotkey = new GlobalHotkey(() =>
-            _notchWindow.DispatcherQueue.TryEnqueue(() => _controller.ToggleWithHotkey()));
+            _uiDispatcher?.TryEnqueue(() =>
+            {
+                if (!_exiting) _controller.ToggleWithHotkey();
+            }));
         _hotkey.Start();
 
         _controller.StartLoop();
@@ -86,15 +144,25 @@ public partial class App : Application
 
     private async Task AutoCheckUpdatesAsync()
     {
-        if (_controller is null || _updater is null) return;
-        var last = _controller.Settings.LastUpdateCheckUnixMs;
-        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        if (last > 0 && (nowMs - last) < TimeSpan.FromDays(1).TotalMilliseconds) return;
-        await _updater.CheckAsync(_controller.Settings.BetaUpdates);
-        _controller.UpdateSettings(_controller.Settings with { LastUpdateCheckUnixMs = nowMs });
-        if (_updater.State is UpdateUiState.Available)
+        try
         {
-            _notchWindow?.DispatcherQueue.TryEnqueue(OpenUpdatesWindowOnly);
+            if (_controller is null || _updater is null) return;
+            var last = _controller.Settings.LastUpdateCheckUnixMs;
+            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (last > 0 && (nowMs - last) < TimeSpan.FromDays(1).TotalMilliseconds) return;
+            await _updater.CheckAsync(_controller.Settings.BetaUpdates);
+            _controller.UpdateSettings(_controller.Settings with { LastUpdateCheckUnixMs = nowMs });
+            if (_updater.State is UpdateUiState.Available)
+            {
+                _uiDispatcher?.TryEnqueue(() =>
+                {
+                    if (!_exiting) OpenUpdatesWindowOnly();
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            LogCrash("AutoCheckUpdatesAsync", ex);
         }
     }
 
@@ -180,6 +248,7 @@ public partial class App : Application
 
     private void QuitApp()
     {
+        _exiting = true;
         _hotkey?.Dispose();
         _controller?.Dispose();
         _floatingPlayer?.Close();

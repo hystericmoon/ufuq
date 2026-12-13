@@ -149,6 +149,7 @@ internal static class NativeWin32
     [DllImport("user32.dll")] public static extern bool EmptyClipboard();
     [DllImport("user32.dll")] public static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
     [DllImport("kernel32.dll")] public static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
+    [DllImport("kernel32.dll")] public static extern IntPtr GlobalFree(IntPtr hMem);
     [DllImport("kernel32.dll")] public static extern IntPtr GlobalLock(IntPtr hMem);
     [DllImport("kernel32.dll")] public static extern bool GlobalUnlock(IntPtr hMem);
     [DllImport("kernel32.dll")] private static extern UIntPtr GlobalSize(IntPtr hMem);
@@ -174,42 +175,52 @@ internal static class NativeWin32
 
     public static void ConfigureBorderlessDwm(IntPtr hwnd)
     {
-        var style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
-        style &= ~(WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
-        SetWindowLongPtr(hwnd, GWL_STYLE, new IntPtr(style));
+        if (hwnd == IntPtr.Zero) return;
+        try
+        {
+            var style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
+            style &= ~(WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+            SetWindowLongPtr(hwnd, GWL_STYLE, new IntPtr(style));
 
-        uint ncrp = DWMNCRP_DISABLED;
-        DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, ref ncrp, sizeof(uint));
+            uint ncrp = DWMNCRP_DISABLED;
+            DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, ref ncrp, sizeof(uint));
 
-        uint corner = DWMWCP_DONOTROUND;
-        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(uint));
+            uint corner = DWMWCP_DONOTROUND;
+            DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(uint));
 
-        uint borderNone = DWMWA_COLOR_NONE;
-        DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderNone, sizeof(uint));
+            uint borderNone = DWMWA_COLOR_NONE;
+            DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderNone, sizeof(uint));
 
-        uint borderThickness = 0;
-        DwmSetWindowAttribute(hwnd, DWMWA_VISIBLE_FRAME_BORDER_THICKNESS, ref borderThickness, sizeof(uint));
+            uint borderThickness = 0;
+            DwmSetWindowAttribute(hwnd, DWMWA_VISIBLE_FRAME_BORDER_THICKNESS, ref borderThickness, sizeof(uint));
 
-        uint hostBackdrop = 1;
-        DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, ref hostBackdrop, sizeof(uint));
+            uint hostBackdrop = 1;
+            DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, ref hostBackdrop, sizeof(uint));
 
-        var margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
-        DwmExtendFrameIntoClientArea(hwnd, ref margins);
+            var margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
+            DwmExtendFrameIntoClientArea(hwnd, ref margins);
+        }
+        catch { }
     }
 
     public static void ConfigureNotchToolWindow(IntPtr hwnd, bool focusable)
     {
-        var style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
-        style &= ~(WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
-        SetWindowLongPtr(hwnd, GWL_STYLE, new IntPtr(style));
+        if (hwnd == IntPtr.Zero) return;
+        try
+        {
+            var style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
+            style &= ~(WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+            SetWindowLongPtr(hwnd, GWL_STYLE, new IntPtr(style));
 
-        var exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
-        exStyle |= WS_EX_TOOLWINDOW;
-        exStyle &= ~WS_EX_APPWINDOW;
-        if (focusable) exStyle &= ~WS_EX_NOACTIVATE;
-        else exStyle |= WS_EX_NOACTIVATE;
-        SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(exStyle));
-        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            var exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
+            exStyle |= WS_EX_TOOLWINDOW;
+            exStyle &= ~WS_EX_APPWINDOW;
+            if (focusable) exStyle &= ~WS_EX_NOACTIVATE;
+            else exStyle |= WS_EX_NOACTIVATE;
+            SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(exStyle));
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+        catch { }
     }
 
     public static IntPtr LoadAppIcon(int size = 16)
@@ -331,17 +342,25 @@ internal static class NativeWin32
             var h = GetClipboardData(CF_UNICODETEXT);
             if (h == IntPtr.Zero) return null;
             var size = (ulong)GlobalSize(h).ToUInt64();
-            if (size == 0 || size > (ulong)maxBytes) return null;
+            if (size < 2 || size > (ulong)maxBytes) return null;
             var ptr = GlobalLock(h);
             if (ptr == IntPtr.Zero) return null;
             try
             {
-                return Marshal.PtrToStringUni(ptr);
+                var maxChars = (int)(size / 2);
+                var raw = Marshal.PtrToStringUni(ptr, maxChars);
+                if (raw is null) return null;
+                var nul = raw.IndexOf('\0');
+                return nul >= 0 ? raw[..nul] : raw;
             }
             finally
             {
                 GlobalUnlock(h);
             }
+        }
+        catch
+        {
+            return null;
         }
         finally
         {
@@ -361,7 +380,11 @@ internal static class NativeWin32
             var hMem = GlobalAlloc(GMEM_MOVEABLE, (UIntPtr)bytes.Length);
             if (hMem == IntPtr.Zero) return;
             var ptr = GlobalLock(hMem);
-            if (ptr == IntPtr.Zero) return;
+            if (ptr == IntPtr.Zero)
+            {
+                GlobalFree(hMem);
+                return;
+            }
             try
             {
                 Marshal.Copy(bytes, 0, ptr, bytes.Length);
@@ -370,8 +393,12 @@ internal static class NativeWin32
             {
                 GlobalUnlock(hMem);
             }
-            SetClipboardData(CF_UNICODETEXT, hMem);
+            if (SetClipboardData(CF_UNICODETEXT, hMem) == IntPtr.Zero)
+            {
+                GlobalFree(hMem);
+            }
         }
+        catch { }
         finally
         {
             CloseClipboard();
@@ -443,31 +470,35 @@ internal sealed class GlobalHotkey : IDisposable
 
     private IntPtr Callback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0)
+        try
         {
-            var vk = Marshal.ReadInt32(lParam);
-            var msg = wParam.ToInt32();
-            var down = msg is WM_KEYDOWN or WM_SYSKEYDOWN;
-            var up = msg is WM_KEYUP or WM_SYSKEYUP;
-
-            if (down || up)
+            if (nCode >= 0)
             {
-                if (vk is VK_LWIN or VK_RWIN) _winDown = down;
-                else if (vk is VK_LMENU or VK_RMENU) _altDown = down;
-                else if (vk == VK_SPACE)
+                var vk = Marshal.ReadInt32(lParam);
+                var msg = wParam.ToInt32();
+                var down = msg is WM_KEYDOWN or WM_SYSKEYDOWN;
+                var up = msg is WM_KEYUP or WM_SYSKEYUP;
+
+                if (down || up)
                 {
-                    if (up)
+                    if (vk is VK_LWIN or VK_RWIN) _winDown = down;
+                    else if (vk is VK_LMENU or VK_RMENU) _altDown = down;
+                    else if (vk == VK_SPACE)
                     {
-                        _spaceDown = false;
-                    }
-                    else if (!_spaceDown)
-                    {
-                        _spaceDown = true;
-                        if (_winDown && _altDown) _onChord();
+                        if (up)
+                        {
+                            _spaceDown = false;
+                        }
+                        else if (!_spaceDown)
+                        {
+                            _spaceDown = true;
+                            if (_winDown && _altDown) _onChord();
+                        }
                     }
                 }
             }
         }
+        catch { }
         return NativeWin32.CallNextHookEx(_hook, nCode, wParam, lParam);
     }
 

@@ -1,10 +1,13 @@
 using System.Text;
 using System.Text.Json;
 using Ufuq.Core.Agents;
+using Ufuq.Core.Clipboard;
 using Ufuq.Core.GitHub;
 using Ufuq.Core.HUD;
 using Ufuq.Core.Meetings;
 using Ufuq.Core.Notch;
+using Ufuq.Core.Prayer;
+using Ufuq.Core.Settings;
 using Ufuq.Core.Sync;
 using Ufuq.Core.Tray;
 using Ufuq.Core.Update;
@@ -242,6 +245,158 @@ public sealed class MeetingsTrayHudBentoTests
         var hidden = cycled.ToggleHidden(BentoWidgetId.Timer);
         Assert.Contains(BentoWidgetId.Timer, hidden.Hidden);
         Assert.Empty(hidden.ShowAll().Hidden);
+    }
+
+    [Fact]
+    public void BentoDefaultsIncludeAllElevenWidgetsAndNormalizeLegacyOrders()
+    {
+        Assert.Equal(11, BentoWidgetIdExtensions.DefaultOrder.Count);
+        Assert.Contains(BentoWidgetId.Meetings, BentoWidgetIdExtensions.DefaultOrder);
+        Assert.Contains(BentoWidgetId.Transcribe, BentoWidgetIdExtensions.DefaultOrder);
+
+        // Simulate legacy v0.9.x saved order that lacked Meetings & Transcribe
+        var legacy = new BentoWidgetPreferences
+        {
+            Order =
+            [
+                BentoWidgetId.Prayer,
+                BentoWidgetId.Ai,
+                BentoWidgetId.Timer,
+                BentoWidgetId.NowPlaying,
+            ],
+            Spans = new Dictionary<BentoWidgetId, BentoWidgetSpan>
+            {
+                [BentoWidgetId.Timer] = new(2, 1),
+            },
+        };
+
+        var normalized = legacy.Normalize();
+        Assert.Equal(11, normalized.Order.Count);
+        Assert.Equal(BentoWidgetId.Timer, normalized.Order[2]);
+        Assert.Contains(BentoWidgetId.Meetings, normalized.Order);
+        Assert.Contains(BentoWidgetId.Transcribe, normalized.Order);
+        Assert.Equal(new BentoWidgetSpan(2, 1), normalized.SpanOf(BentoWidgetId.Timer));
+
+        var reordered = normalized.MoveInOrder(BentoWidgetId.Meetings, -1);
+        var prevIdx = normalized.Order.IndexOf(BentoWidgetId.Meetings);
+        Assert.Equal(prevIdx - 1, reordered.Order.IndexOf(BentoWidgetId.Meetings));
+    }
+
+    [Fact]
+    public void BentoCornerDragAndMultiSizeScreenScalingWorkAcrossDisplaySizes()
+    {
+        // Corner drag snapping (1x1 -> 2x1 -> 3x2 -> clamped 4x2)
+        var s1 = BentoLayout.SpanFromCornerDrag(BentoLayout.SmallWidth, BentoLayout.RowHeight, 10, 0);
+        Assert.Equal(new BentoWidgetSpan(1, 1), s1);
+
+        var s2 = BentoLayout.SpanFromCornerDrag(BentoLayout.SmallWidth, BentoLayout.RowHeight, BentoLayout.SmallWidth + BentoLayout.Gap, 0);
+        Assert.Equal(new BentoWidgetSpan(2, 1), s2);
+
+        var s32 = BentoLayout.SpanFromCornerDrag(
+            BentoLayout.SmallWidth,
+            BentoLayout.RowHeight,
+            2 * (BentoLayout.SmallWidth + BentoLayout.Gap),
+            BentoLayout.RowHeight + BentoLayout.Gap);
+        Assert.Equal(new BentoWidgetSpan(3, 2), s32);
+
+        var sMax = BentoLayout.SpanFromCornerDrag(BentoLayout.SmallWidth, BentoLayout.RowHeight, 2000, 2000);
+        Assert.Equal(new BentoWidgetSpan(4, 2), sMax);
+
+        // Multi-resolution & DPI DIP constraints (width & height adapt smoothly down to clamped bounds)
+        var col853 = BentoLayout.EffectiveColumnWidth(6, 825, customizing: true);
+        var row480 = BentoLayout.EffectiveRowHeight(NotchGeometry.CollapsedHeight, 440, customizing: true, trayRow: true);
+        Assert.InRange(col853, BentoLayout.MinSmallWidth, BentoLayout.SmallWidth);
+        Assert.InRange(row480, BentoLayout.MinRowHeight, BentoLayout.RowHeight);
+
+        var col960 = BentoLayout.EffectiveColumnWidth(6, 932);
+        var row540 = BentoLayout.EffectiveRowHeight(NotchGeometry.CollapsedHeight, 524);
+        Assert.InRange(col960, BentoLayout.MinSmallWidth, BentoLayout.SmallWidth);
+        Assert.Equal(BentoLayout.RowHeight, row540);
+
+        var col1280 = BentoLayout.EffectiveColumnWidth(6, 1252);
+        var row720 = BentoLayout.EffectiveRowHeight(NotchGeometry.CollapsedHeight, 704);
+        Assert.Equal(BentoLayout.SmallWidth, col1280);
+        Assert.Equal(BentoLayout.RowHeight, row720);
+
+        var col1920 = BentoLayout.EffectiveColumnWidth(6, 1892);
+        var row1080 = BentoLayout.EffectiveRowHeight(NotchGeometry.CollapsedHeight, 1064, customizing: true, trayRow: true);
+        Assert.Equal(BentoLayout.SmallWidth, col1920);
+        Assert.Equal(BentoLayout.RowHeight, row1080);
+    }
+
+    [Fact]
+    public void ClipboardHistoryKeepsThirtyItemsAndPreservesPinnedEntries()
+    {
+        var history = new ClipboardHistory();
+        var t0 = DateTimeOffset.UtcNow;
+
+        Assert.False(history.Record("   \n ", t0));
+        Assert.True(history.Record("keep-me\n  multiline", t0));
+        var keepId = history.Items[0].Id;
+        Assert.Equal("keep-me multiline", history.Items[0].Preview);
+        Assert.True(history.TogglePin(keepId));
+
+        for (var i = 0; i < 40; i++)
+        {
+            Assert.True(history.Record($"item-{i}", t0.AddSeconds(i + 1)));
+        }
+
+        Assert.Equal(30, history.Items.Count);
+        Assert.Equal(keepId, history.Items[0].Id);
+        Assert.True(history.Items[0].IsPinned);
+
+        // Re-copying an existing item bumps timestamp without losing pin
+        Assert.True(history.Record("keep-me\n  multiline", t0.AddMinutes(5)));
+        Assert.True(history.Items[0].IsPinned);
+
+        var cleared = history.ClearUnpinned();
+        Assert.Equal(29, cleared);
+        Assert.Single(history.Items);
+        Assert.True(history.Remove(keepId));
+        Assert.Empty(history.Items);
+    }
+
+    [Fact]
+    public void PrayerPresetsTimeZonesAndSettingsClampingWork()
+    {
+        Assert.True(Cities.All.Count >= 18);
+        foreach (var city in Cities.All)
+        {
+            Assert.NotNull(city.TimeZone);
+        }
+        Assert.NotNull(Cities.ByName("Istanbul"));
+        Assert.NotNull(Cities.ByName("London"));
+        Assert.NotNull(Cities.ByName("New York"));
+        Assert.NotNull(Cities.ByName("Semarang"));
+
+        var tmp = Path.Combine(Path.GetTempPath(), $"ufuq-prayer-{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new SettingsStore(tmp);
+            store.Save(new DesktopSettings
+            {
+                CityName = "Cairo",
+                Method = CalcMethod.Custom,
+                Asr = AsrMethod.Hanafi,
+                CustomFajrAngle = 40.0,
+                CustomIshaAngle = 2.0,
+                PrayerPreAdhanMinutes = 999,
+                PrayerOffsets = new PrayerOffsets(Fajr: 99, Isha: -99),
+            });
+            var loaded = store.Load();
+            Assert.Equal("Cairo", loaded.CityName);
+            Assert.Equal(CalcMethod.Custom, loaded.Method);
+            Assert.Equal(AsrMethod.Hanafi, loaded.Asr);
+            Assert.Equal(25.0, loaded.CustomFajrAngle);
+            Assert.Equal(10.0, loaded.CustomIshaAngle);
+            Assert.Equal(60, loaded.PrayerPreAdhanMinutes);
+            Assert.Equal(30, loaded.PrayerOffsets.Fajr);
+            Assert.Equal(-30, loaded.PrayerOffsets.Isha);
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
     }
 
     [Fact]

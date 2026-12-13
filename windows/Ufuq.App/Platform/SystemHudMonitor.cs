@@ -13,42 +13,40 @@ internal sealed class SystemHudMonitor : IDisposable
     private readonly SemaphoreSlim _wakeSignal = new(0, 1);
     private volatile bool _enabled = true;
     private volatile bool _callbackRegistered;
+    private volatile bool _disposed;
 
     public event Action<HudReading>? HudTriggered;
 
     public void Start(bool enabled = true)
     {
         _enabled = enabled;
-        if (enabled)
-        {
-            SeedAndSubscribe();
-        }
         var task = Task.Run(() => LoopAsync(_cts.Token));
         task.ContinueWith(_ =>
         {
-            _cts.Dispose();
-            _wakeSignal.Dispose();
+            try { _cts.Dispose(); } catch { }
+            try { _wakeSignal.Dispose(); } catch { }
         }, TaskScheduler.Default);
     }
 
     public void SetEnabled(bool enabled)
     {
-        if (_enabled == enabled) return;
+        if (_disposed || _enabled == enabled) return;
         _enabled = enabled;
         if (!enabled)
         {
             _callbackRegistered = false;
-            AudioEndpointService.SetSpeakerVolumeCallback(null);
+            _ = Task.Run(() => AudioEndpointService.SetSpeakerVolumeCallback(null));
         }
         else
         {
-            SeedAndSubscribe();
+            _ = Task.Run(SeedAndSubscribe);
         }
         try { _wakeSignal.Release(); } catch { }
     }
 
     private void SeedAndSubscribe()
     {
+        if (_disposed || !_enabled) return;
         try
         {
             var (vol, muted) = AudioEndpointService.ReadSpeaker();
@@ -69,7 +67,7 @@ internal sealed class SystemHudMonitor : IDisposable
 
     private void OnVolumeChanged(double volume, bool muted)
     {
-        if (!_enabled) return;
+        if (_disposed || !_enabled) return;
         HudReading? reading;
         lock (_trackerLock)
         {
@@ -83,7 +81,11 @@ internal sealed class SystemHudMonitor : IDisposable
 
     private async Task LoopAsync(CancellationToken ct)
     {
-        while (!ct.IsCancellationRequested)
+        if (_enabled)
+        {
+            SeedAndSubscribe();
+        }
+        while (!ct.IsCancellationRequested && !_disposed)
         {
             try
             {
@@ -120,8 +122,9 @@ internal sealed class SystemHudMonitor : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _enabled = false;
-        AudioEndpointService.SetSpeakerVolumeCallback(null);
         AudioEndpointService.ReleaseAll();
         try { _cts.Cancel(); } catch { }
     }

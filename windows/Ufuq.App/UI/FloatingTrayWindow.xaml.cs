@@ -1,3 +1,4 @@
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -19,15 +20,17 @@ internal sealed partial class FloatingTrayWindow : Window
     private static readonly SolidColorBrush ItemBgBrush = new(Color.FromArgb(28, 255, 255, 255));
 
     private readonly IslandController _controller;
+    private readonly DispatcherQueue _dispatcher;
     private readonly IntPtr _hwnd;
     private bool _closed;
 
     public FloatingTrayWindow(IslandController controller, int cursorX, int cursorY)
     {
         _controller = controller;
+        _dispatcher = DispatcherQueue.GetForCurrentThread();
         InitializeComponent();
 
-        SystemBackdrop = new TransparentTintBackdrop();
+        try { SystemBackdrop = new TransparentTintBackdrop(); } catch { }
         if (AppWindow.Presenter is OverlappedPresenter p)
         {
             p.SetBorderAndTitleBar(false, false);
@@ -61,7 +64,7 @@ internal sealed partial class FloatingTrayWindow : Window
         Refresh(_controller.Current);
     }
 
-    private void OnStateChanged() => DispatcherQueue.TryEnqueue(() =>
+    private void OnStateChanged() => _dispatcher.TryEnqueue(() =>
     {
         if (!_closed) Refresh(_controller.Current);
     });
@@ -114,9 +117,21 @@ internal sealed partial class FloatingTrayWindow : Window
 
     private async void OnDrop(object sender, DragEventArgs e)
     {
-        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
-        var items = await e.DataView.GetStorageItemsAsync();
-        _controller.AddTrayPaths(items.Select(i => i.Path));
+        try
+        {
+            if (_closed || !e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+            var items = await e.DataView.GetStorageItemsAsync();
+            var paths = items.Select(i =>
+            {
+                try { return i.Path; }
+                catch { return string.Empty; }
+            }).Where(p => !string.IsNullOrWhiteSpace(p));
+            _controller.AddTrayPaths(paths);
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("FloatingTrayWindow.OnDrop", ex);
+        }
     }
 
     private void OnCloseClicked(object sender, RoutedEventArgs e) => Close();

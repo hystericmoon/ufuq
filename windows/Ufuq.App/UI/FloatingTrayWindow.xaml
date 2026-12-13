@@ -5,8 +5,10 @@
     Title="File Tray — Ufuq">
 
     <Border x:Name="RootCard"
-            CornerRadius="18"
-            Background="#EE0A0A0D"
+            CornerRadius="22"
+            Background="#EE0B0B0E"
+            BorderBrush="#26FFFFFF"
+            BorderThickness="1"
             Padding="12"
             AllowDrop="True"
             DragOver="OnDragOver"
@@ -19,16 +21,19 @@
 
             <Grid>
                 <TextBlock Text="FILE TRAY"
-                           Foreground="#FF8E8E93"
-                           FontSize="11"
+                           Foreground="#FFA1A1A6"
+                           FontSize="10.5"
                            FontWeight="SemiBold"
+                           CharacterSpacing="55"
                            VerticalAlignment="Center" />
                 <Button Click="OnCloseClicked"
-                        Background="Transparent"
-                        BorderThickness="0"
-                        Padding="4"
+                        Background="#18FFFFFF"
+                        BorderBrush="#1AFFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="5"
                         HorizontalAlignment="Right">
-                    <FontIcon Glyph="&#xE711;" FontSize="11" Foreground="#FFA1A1A6" />
+                    <FontIcon Glyph="&#xE711;" FontSize="9.5" Foreground="#FFA1A1A6" />
                 </Button>
             </Grid>
 
@@ -39,7 +44,7 @@
                             Spacing="6"
                             VerticalAlignment="Top">
                     <TextBlock Text="Drop files here to hold them"
-                               Foreground="#FFA1A1A6"
+                               Foreground="#FF8E8E93"
                                FontSize="11"
                                HorizontalAlignment="Center" />
                 </StackPanel>

@@ -69,38 +69,57 @@
             <!-- PEEK ALERT (352 x 92) -->
             <Grid x:Name="PeekPanel"
                   Height="92"
-                  Padding="24,10,24,10"
+                  Padding="20,10,20,10"
                   Visibility="Collapsed">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <FontIcon x:Name="PeekIcon"
-                          Grid.Column="0"
-                          Glyph="&#xEA8F;"
-                          FontSize="16"
-                          Foreground="#FF4FD1A5"
-                          VerticalAlignment="Center"
-                          Margin="0,0,12,0" />
+                <Border x:Name="PeekIconBadge"
+                        Grid.Column="0"
+                        Width="32"
+                        Height="32"
+                        CornerRadius="10"
+                        Background="#244FD1A5"
+                        BorderBrush="#484FD1A5"
+                        BorderThickness="1"
+                        VerticalAlignment="Center"
+                        Margin="0,0,12,0">
+                    <FontIcon x:Name="PeekIcon"
+                              Glyph="&#xEA8F;"
+                              FontSize="14"
+                              Foreground="#FF4FD1A5"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center" />
+                </Border>
                 <StackPanel Grid.Column="1"
                             VerticalAlignment="Center"
                             Spacing="3">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                         <TextBlock x:Name="PeekTitleText"
                                    Foreground="#FFFFFFFF"
                                    FontSize="13"
-                                   FontWeight="SemiBold" />
-                        <TextBlock x:Name="PeekAlertBadge"
-                                   Text="Alert"
-                                   Foreground="#FFFF6B5E"
-                                   FontSize="13"
                                    FontWeight="SemiBold"
-                                   Visibility="Collapsed" />
+                                   TextTrimming="CharacterEllipsis" />
+                        <Border x:Name="PeekAlertBadge"
+                                CornerRadius="8"
+                                Padding="6,1"
+                                Background="#28FF6B5E"
+                                BorderBrush="#52FF6B5E"
+                                BorderThickness="1"
+                                VerticalAlignment="Center"
+                                Visibility="Collapsed">
+                            <TextBlock Text="ALERT"
+                                       Foreground="#FFFF6B5E"
+                                       FontSize="9.5"
+                                       FontWeight="SemiBold"
+                                       CharacterSpacing="40" />
+                        </Border>
                     </StackPanel>
                     <TextBlock x:Name="PeekMessageText"
                                Foreground="#FFA1A1A6"
-                               FontSize="12"
+                               FontSize="11.5"
                                TextWrapping="Wrap"
                                MaxLines="2" />
                 </StackPanel>
@@ -108,14 +127,15 @@
                         Grid.Column="2"
                         Click="OnPeekActionClicked"
                         Visibility="Collapsed"
-                        Padding="10,4"
-                        FontSize="11"
+                        Padding="12,5"
+                        FontSize="11.5"
                         FontWeight="SemiBold"
                         Foreground="#FF000000"
-                        Background="#FF4FD1A5"
-                        CornerRadius="8"
+                        Background="#FFFFFFFF"
+                        BorderThickness="0"
+                        CornerRadius="14"
                         VerticalAlignment="Center"
-                        Margin="8,0,0,0" />
+                        Margin="10,0,0,0" />
             </Grid>
 
             <!-- SYSTEM HUD CAPSULE (248 x 54) -->
@@ -154,7 +174,7 @@
                         Visibility="Collapsed">
 
                 <!-- Top strip preserving collapsed wings + trailing Tray, Pair, Edit & Settings buttons -->
-                <Grid Height="32" Padding="16,0">
+                <Grid Height="32" Padding="16,0" ColumnSpacing="6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -174,46 +194,55 @@
                                FontWeight="SemiBold"
                                VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis"
-                               MaxWidth="180"
-                               Margin="0,0,10,0" />
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                               MaxWidth="160"
+                               Margin="0,0,4,0" />
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                         <Button x:Name="TrayToggleButton"
                                 Click="OnTrayToggleClicked"
-                                Background="Transparent"
-                                BorderThickness="0"
-                                Padding="6,4"
+                                Background="#18FFFFFF"
+                                BorderBrush="#1AFFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="7,3"
                                 ToolTipService.ToolTip="File Tray">
-                            <StackPanel Orientation="Horizontal" Spacing="3">
-                                <FontIcon Glyph="&#xE8F1;" FontSize="12" Foreground="#FFA1A1A6" />
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <FontIcon Glyph="&#xE8F1;" FontSize="11" Foreground="#FFA1A1A6" />
                                 <TextBlock x:Name="TrayCountBadge"
                                            FontSize="10"
+                                           FontWeight="SemiBold"
                                            Foreground="#FF4FD1A5"
                                            Visibility="Collapsed" />
                             </StackPanel>
                         </Button>
                         <Button x:Name="PairButton"
                                 Click="OnPairClicked"
-                                Background="Transparent"
-                                BorderThickness="0"
-                                Padding="6,4"
+                                Background="#18FFFFFF"
+                                BorderBrush="#1AFFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="6,3"
                                 ToolTipService.ToolTip="Pair phone on LAN">
-                            <FontIcon x:Name="PairIcon" Glyph="&#xE8EA;" FontSize="12" Foreground="#FFA1A1A6" />
+                            <FontIcon x:Name="PairIcon" Glyph="&#xE8EA;" FontSize="11" Foreground="#FFA1A1A6" />
                         </Button>
                         <Button x:Name="EditButton"
                                 Click="OnEditClicked"
-                                Background="Transparent"
-                                BorderThickness="0"
-                                Padding="6,4"
+                                Background="#18FFFFFF"
+                                BorderBrush="#1AFFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="6,3"
                                 ToolTipService.ToolTip="Customize Bento layout">
-                            <FontIcon Glyph="&#xE70F;" FontSize="12" Foreground="#FFA1A1A6" />
+                            <FontIcon Glyph="&#xE70F;" FontSize="11" Foreground="#FFA1A1A6" />
                         </Button>
                         <Button x:Name="SettingsButton"
                                 Click="OnSettingsClicked"
-                                Background="Transparent"
-                                BorderThickness="0"
-                                Padding="6,4"
+                                Background="#18FFFFFF"
+                                BorderBrush="#1AFFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="6,3"
                                 ToolTipService.ToolTip="Settings">
-                            <FontIcon Glyph="&#xE713;" FontSize="12" Foreground="#FFA1A1A6" />
+                            <FontIcon Glyph="&#xE713;" FontSize="11" Foreground="#FFA1A1A6" />
                         </Button>
                     </StackPanel>
                 </Grid>
@@ -223,23 +252,24 @@
                               VerticalScrollBarVisibility="Auto">
                     <StackPanel Orientation="Vertical" Spacing="0">
 
-                        <!-- Dynamic Bento 5x2 Grid -->
+                        <!-- Dynamic Bento 5x2 Squircle Grid (Canvas for direct Mac-parity drag & corner resize) -->
                         <ScrollViewer x:Name="BentoGridScrollViewer"
                                       HorizontalScrollBarVisibility="Auto"
                                       VerticalScrollBarVisibility="Disabled">
-                            <Grid x:Name="BentoGridContainer"
-                                  Padding="12"
-                                  RowSpacing="8"
-                                  ColumnSpacing="8" />
+                            <Grid x:Name="BentoGridContainer" Padding="16">
+                                <Canvas x:Name="BentoCanvas" />
+                            </Grid>
                         </ScrollViewer>
 
-                        <!-- File Tray Shelf (88px) -->
+                        <!-- File Tray Shelf (96px) -->
                         <Border x:Name="TrayBar"
-                                Height="88"
-                                Margin="12,0,12,8"
-                                Padding="10,8"
-                                CornerRadius="12"
-                                Background="#12FFFFFF"
+                                Height="96"
+                                Margin="16,0,16,12"
+                                Padding="12,10"
+                                CornerRadius="20"
+                                Background="#0EFFFFFF"
+                                BorderBrush="#1AFFFFFF"
+                                BorderThickness="1"
                                 Visibility="Collapsed">
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
@@ -258,20 +288,22 @@
                                             Spacing="4"
                                             VerticalAlignment="Center">
                                     <StackPanel Orientation="Horizontal" Spacing="4">
-                                        <Button Content="Add" Click="OnTrayAddClicked" Padding="8,3" FontSize="10" CornerRadius="6" Background="#20FFFFFF" Foreground="#FFFFFFFF" />
-                                        <Button x:Name="TrayZipButton" Content="Zip" Click="OnTrayZipClicked" Padding="8,3" FontSize="10" CornerRadius="6" Background="#20FFFFFF" Foreground="#FFFFFFFF" />
+                                        <Button Content="Add" Click="OnTrayAddClicked" Padding="9,3" FontSize="10" CornerRadius="10" Background="#1CFFFFFF" BorderBrush="#1EFFFFFF" BorderThickness="1" Foreground="#FFFFFFFF" />
+                                        <Button x:Name="TrayZipButton" Content="Zip" Click="OnTrayZipClicked" Padding="9,3" FontSize="10" CornerRadius="10" Background="#1CFFFFFF" BorderBrush="#1EFFFFFF" BorderThickness="1" Foreground="#FFFFFFFF" />
                                     </StackPanel>
-                                    <Button x:Name="TrayClearButton" Content="Clear" Click="OnTrayClearClicked" HorizontalAlignment="Stretch" Padding="8,3" FontSize="10" CornerRadius="6" Background="#16FFFFFF" Foreground="#FFA1A1A6" />
+                                    <Button x:Name="TrayClearButton" Content="Clear" Click="OnTrayClearClicked" HorizontalAlignment="Stretch" Padding="9,3" FontSize="10" CornerRadius="10" Background="#12FFFFFF" BorderBrush="#18FFFFFF" BorderThickness="1" Foreground="#FFA1A1A6" />
                                 </StackPanel>
                             </Grid>
                         </Border>
 
                         <!-- Direct-on-HUD Edit Mode Bar -->
                         <Border x:Name="EditTrayBar"
-                                Margin="12,0,12,12"
-                                Padding="10,6"
-                                CornerRadius="12"
-                                Background="#14FFFFFF"
+                                Margin="16,0,16,16"
+                                Padding="12,8"
+                                CornerRadius="20"
+                                Background="#0EFFFFFF"
+                                BorderBrush="#1AFFFFFF"
+                                BorderThickness="1"
                                 Visibility="Collapsed">
                             <Grid x:Name="EditTrayGrid" ColumnSpacing="8">
                                 <Grid.RowDefinitions>
@@ -306,23 +338,33 @@
                                                 Spacing="4"
                                                 VerticalAlignment="Center" />
                                 </ScrollViewer>
+                                <TextBlock x:Name="EditHintText"
+                                           Grid.Row="0"
+                                           Grid.Column="2"
+                                           Text="Drag tiles to reorder · Tap badge or drag corner to resize"
+                                           Foreground="#FFA1A1A6"
+                                           FontSize="10.5"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis"
+                                           Visibility="Collapsed" />
                                 <StackPanel x:Name="EditActionButtons"
                                             Grid.Row="0"
                                             Grid.Column="3"
                                             Orientation="Horizontal"
                                             Spacing="4"
                                             VerticalAlignment="Center">
-                                    <Button Content="Show All" Click="OnEditShowAllClicked" Padding="8,4" FontSize="10" CornerRadius="8" Background="#20FFFFFF" Foreground="#FFFFFFFF" />
-                                    <Button Content="Reset" Click="OnEditResetClicked" Padding="8,4" FontSize="10" CornerRadius="8" Background="#20FFFFFF" Foreground="#FFA1A1A6" />
+                                    <Button x:Name="EditShowAllButton" Content="Show All" Click="OnEditShowAllClicked" Padding="9,4" FontSize="10" CornerRadius="10" Background="#1CFFFFFF" BorderBrush="#1EFFFFFF" BorderThickness="1" Foreground="#FFFFFFFF" />
+                                    <Button Content="Reset" Click="OnEditResetClicked" Padding="9,4" FontSize="10" CornerRadius="10" Background="#16FFFFFF" BorderBrush="#1AFFFFFF" BorderThickness="1" Foreground="#FFA1A1A6" />
                                     <Button x:Name="EditDoneButton"
                                             Content="Done"
                                             Click="OnEditDoneClicked"
-                                            Padding="10,4"
+                                            Padding="12,4"
                                             FontSize="11"
                                             FontWeight="SemiBold"
                                             Foreground="#FF000000"
-                                            Background="#FF4FD1A5"
-                                            CornerRadius="8" />
+                                            Background="#FFFFFFFF"
+                                            BorderThickness="0"
+                                            CornerRadius="12" />
                                 </StackPanel>
                             </Grid>
                         </Border>

@@ -5,71 +5,97 @@
     Title="Pair Phone — Ufuq">
 
     <ScrollViewer Padding="24,20">
-        <StackPanel Spacing="14" MaxWidth="420">
-            <TextBlock Text="Pair Phone on LAN" Style="{ThemeResource TitleTextBlockStyle}" />
-            <TextBlock Text="Scan this QR code in Ufuq for Android to view live AI usage, prayer times, media controls, and beam files over your local network."
-                       Style="{ThemeResource CaptionTextBlockStyle}"
-                       TextWrapping="Wrap" />
+        <StackPanel Spacing="14" MaxWidth="430">
+            <StackPanel Spacing="2">
+                <TextBlock Text="Pair Phone on LAN" Style="{ThemeResource TitleTextBlockStyle}" />
+                <TextBlock Text="Scan this QR code in Ufuq for Android to view live AI usage, prayer times, media controls, and beam files over your local network."
+                           Style="{ThemeResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           TextWrapping="Wrap" />
+            </StackPanel>
 
-            <ToggleSwitch x:Name="ShareToggle"
-                          Header="Share with phone on this network"
-                          Toggled="OnShareToggled" />
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="14"
+                    Padding="16">
+                <StackPanel Spacing="12">
+                    <ToggleSwitch x:Name="ShareToggle"
+                                  Header="Share with phone on this network"
+                                  Toggled="OnShareToggled" />
 
-            <Border x:Name="QrCard"
-                    Background="#FFFFFFFF"
-                    CornerRadius="16"
-                    Padding="16"
-                    HorizontalAlignment="Center">
-                <Image x:Name="QrImage" Width="220" Height="220" Stretch="Uniform" />
+                    <Border x:Name="QrCard"
+                            Background="#FFFFFFFF"
+                            BorderBrush="#22000000"
+                            BorderThickness="1"
+                            CornerRadius="14"
+                            Padding="14"
+                            HorizontalAlignment="Center">
+                        <Image x:Name="QrImage" Width="216" Height="216" Stretch="Uniform" />
+                    </Border>
+
+                    <TextBlock x:Name="StatusText"
+                               HorizontalAlignment="Center"
+                               TextAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               TextWrapping="Wrap"
+                               Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                    <TextBlock x:Name="EndpointText"
+                               HorizontalAlignment="Center"
+                               FontFamily="Cascadia Mono, Consolas"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               Style="{ThemeResource CaptionTextBlockStyle}" />
+
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                                  VerticalScrollBarVisibility="Disabled"
+                                  HorizontalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                            <Button x:Name="CopyLinkButton" Content="Copy pairing link" Click="OnCopyLinkClicked" />
+                            <Button x:Name="ForgetButton" Content="Forget phone" Click="OnForgetClicked" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </StackPanel>
             </Border>
 
-            <TextBlock x:Name="StatusText"
-                       HorizontalAlignment="Center"
-                       TextAlignment="Center"
-                       TextTrimming="CharacterEllipsis"
-                       TextWrapping="Wrap"
-                       Style="{ThemeResource BodyStrongTextBlockStyle}" />
-            <TextBlock x:Name="EndpointText"
-                       HorizontalAlignment="Center"
-                       TextTrimming="CharacterEllipsis"
-                       Style="{ThemeResource CaptionTextBlockStyle}" />
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="14"
+                    Padding="16">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="LINKED COMPUTERS"
+                               FontSize="10.5"
+                               FontWeight="SemiBold"
+                               CharacterSpacing="55"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="Paste a pairing link from Ufuq on Mac or another PC to sync File Beam, clipboard, and tagged alerts in 1 step."
+                               Style="{ThemeResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap" />
 
-            <ScrollViewer HorizontalScrollBarVisibility="Auto"
-                          VerticalScrollBarVisibility="Disabled"
-                          HorizontalAlignment="Center">
-                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                    <Button x:Name="CopyLinkButton" Content="Copy pairing link" Click="OnCopyLinkClicked" />
-                    <Button x:Name="ForgetButton" Content="Forget phone" Click="OnForgetClicked" />
+                    <StackPanel x:Name="PeersPanel" Spacing="8" />
+
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="PeerLinkBox"
+                                 Grid.Column="0"
+                                 PlaceholderText="Paste ufuq://pair#... link" />
+                        <Button x:Name="LinkPeerButton"
+                                Grid.Column="1"
+                                Content="Link"
+                                Click="OnLinkPeerClicked" />
+                    </Grid>
+
+                    <TextBlock x:Name="PeerFeedbackText"
+                               Style="{ThemeResource CaptionTextBlockStyle}"
+                               TextWrapping="Wrap"
+                               Visibility="Collapsed" />
                 </StackPanel>
-            </ScrollViewer>
-
-            <Border Height="1" Background="#22FFFFFF" Margin="0,6,0,2" />
-
-            <TextBlock Text="Linked Computers" Style="{ThemeResource SubtitleTextBlockStyle}" />
-            <TextBlock Text="Paste a pairing link from Ufuq on Mac or another PC to sync File Beam, clipboard, and tagged alerts in 1 step."
-                       Style="{ThemeResource CaptionTextBlockStyle}"
-                       TextWrapping="Wrap" />
-
-            <StackPanel x:Name="PeersPanel" Spacing="8" />
-
-            <Grid ColumnSpacing="8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBox x:Name="PeerLinkBox"
-                         Grid.Column="0"
-                         PlaceholderText="Paste ufuq://pair#... link" />
-                <Button x:Name="LinkPeerButton"
-                        Grid.Column="1"
-                        Content="Link"
-                        Click="OnLinkPeerClicked" />
-            </Grid>
-
-            <TextBlock x:Name="PeerFeedbackText"
-                       Style="{ThemeResource CaptionTextBlockStyle}"
-                       TextWrapping="Wrap"
-                       Visibility="Collapsed" />
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </Window>
