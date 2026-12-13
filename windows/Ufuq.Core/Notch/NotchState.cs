@@ -190,7 +190,7 @@ public sealed class PeekQueue
     }
 }
 
-public enum ActivitySource { Prayer, AiUsage, Agent, NowPlaying, Timer, System, Other }
+public enum ActivitySource { Prayer, AiUsage, Agent, NowPlaying, Timer, System, Other, Downloads, AudioAccessory }
 
 public sealed record LiveActivity(
     string Id,

@@ -101,25 +101,25 @@ public enum UfuqShapeStyle: String, CaseIterable, Codable, Equatable, Sendable {
 
     public var collapsedRadius: Double {
         switch self {
-        case .standard: return 14
-        case .pill: return 18
-        case .crisp: return 8
+        case .standard: return 16
+        case .pill: return 20
+        case .crisp: return 10
         }
     }
 
     public var peekRadius: Double {
         switch self {
-        case .standard: return 22
-        case .pill: return 26
-        case .crisp: return 14
+        case .standard: return 26
+        case .pill: return 30
+        case .crisp: return 18
         }
     }
 
     public var expandedRadius: Double {
         switch self {
-        case .standard: return 28
-        case .pill: return 34
-        case .crisp: return 18
+        case .standard: return 38
+        case .pill: return 44
+        case .crisp: return 28
         }
     }
 }

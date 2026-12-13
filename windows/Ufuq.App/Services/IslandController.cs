@@ -1,6 +1,7 @@
 using Ufuq.App.Platform;
 using Ufuq.App.Sync;
 using Ufuq.Core.Agents;
+using Ufuq.Core.Clipboard;
 using Ufuq.Core.GitHub;
 using Ufuq.Core.HUD;
 using Ufuq.Core.Meetings;
@@ -14,11 +15,6 @@ using Ufuq.Core.Usage;
 namespace Ufuq.App.Services;
 
 internal sealed record BatteryInfo(bool Present, int Percent, bool Charging, string StatusText);
-
-internal sealed record TimerSnapshot(bool Running, TimeSpan Remaining, TimeSpan Duration)
-{
-    public string Formatted => $"{(int)Remaining.TotalMinutes}:{Remaining.Seconds:D2}";
-}
 
 internal sealed record LinkedPeerView(
     string DeviceId,
@@ -46,19 +42,26 @@ internal sealed class IslandViewSnapshot
     public required bool TranscribeRecording { get; init; }
     public required string Transcript { get; init; }
     public required string? TranscribeStatus { get; init; }
-    public required TimerSnapshot Timer { get; init; }
+    public required PomodoroSnapshot Timer { get; init; }
     public required NowPlayingInfo? NowPlaying { get; init; }
     public required double CpuPercent { get; init; }
     public required double RamPercent { get; init; }
+    public required IReadOnlyList<double> CpuHistory { get; init; }
+    public required double NetRxBytesPerSec { get; init; }
+    public required double NetTxBytesPerSec { get; init; }
     public required bool StayAwake { get; init; }
     public required BatteryInfo Battery { get; init; }
-    public required IReadOnlyList<string> ClipboardItems { get; init; }
+    public required string? ActiveDownloadName { get; init; }
+    public required BluetoothAudioDevice? BluetoothAudio { get; init; }
+    public required IReadOnlyList<ClipboardEntry> ClipboardItems { get; init; }
     public required IReadOnlyList<TrayItem> TrayItems { get; init; }
+    public required IReadOnlyList<string> PinnedFolders { get; init; }
     public required bool IsTrayRowShown { get; init; }
     public required BentoGridPlan BentoPlan { get; init; }
     public required DesktopSettings Settings { get; init; }
     public required bool IsEditMode { get; init; }
     public required bool IsPhoneSyncRunning { get; init; }
+    public required bool IsFloatingPlayerOpen { get; init; }
     public required IReadOnlyList<LinkedPeerView> LinkedPeers { get; init; }
 }
 
@@ -79,9 +82,14 @@ internal sealed class IslandController : IDisposable
     private readonly TrayStore _trayStore = TrayStore.Default();
     private readonly SystemHudMonitor _hudMonitor = new();
     private readonly TrayDragMonitor _dragMonitor = new();
+    private readonly DownloadsMonitor _downloads = new();
+    private readonly BluetoothAudioMonitor _bluetooth = new();
+    private readonly PomodoroEngine _pomodoro = new();
+    private readonly AutoDndTracker _autoDnd = new();
 
-    private readonly List<string> _clipboard = [];
+    private readonly ClipboardHistory _clipboard = new();
     private string? _lastRemoteClipboardText;
+    private string? _suppressNextClipboardText;
     private readonly Dictionary<string, DateTimeOffset> _firedPrayerPeeks = [];
     private readonly Dictionary<string, AgentSessionState> _prevAgentStates = [];
     private readonly Dictionary<string, GitHubBuildState> _prevBuildStates = [];
@@ -102,6 +110,10 @@ internal sealed class IslandController : IDisposable
     private DateTimeOffset? _usageUpdatedAt;
     private bool _usageDue = true;
     private DateTimeOffset _lastUsageFetch = DateTimeOffset.MinValue;
+    private IReadOnlyList<AiUsageSample>? _cachedClaudeLive;
+    private DateTimeOffset _lastClaudeLiveFetch = DateTimeOffset.MinValue;
+    private bool _claudeAuthExpired;
+    public string? ClaudeLiveStatus { get; private set; }
 
     private IReadOnlyList<AgentSession> _agents = [];
     private IReadOnlyList<GitHubBuild> _builds = [];
@@ -110,20 +122,23 @@ internal sealed class IslandController : IDisposable
     private NowPlayingInfo? _nowPlaying;
     private double _cpu;
     private double _ram;
+    private readonly Queue<double> _cpuHistory = new(16);
     private ulong _prevIdle;
     private ulong _prevTotal;
+    private long _prevNetRx;
+    private long _prevNetTx;
+    private DateTimeOffset _prevNetAt = DateTimeOffset.MinValue;
+    private double _netRxPerSec;
+    private double _netTxPerSec;
     private bool _stayAwake;
     private BatteryInfo _battery = new(false, 100, false, "AC");
+    private string? _activeDownloadName;
+    private BluetoothAudioDevice? _bluetoothAudio;
     private bool _editMode;
+    private bool _floatingPlayerOpen;
 
     private HudReading? _activeHud;
     private DateTimeOffset _hudUntil = DateTimeOffset.MinValue;
-
-    // Timer state
-    private TimeSpan _timerDuration = TimeSpan.FromMinutes(25);
-    private TimeSpan _timerRemaining = TimeSpan.FromMinutes(25);
-    private bool _timerRunning;
-    private DateTimeOffset? _timerLastTick;
 
     private readonly CancellationTokenSource _cts = new();
 
@@ -136,12 +151,14 @@ internal sealed class IslandController : IDisposable
     public event Action? OpenSettingsRequested;
     public event Action? OpenPairingRequested;
     public event Action? ToggleFloatingPlayerRequested;
+    public event Action? DisplaysPreferenceChanged;
     public event Action<int, int>? ShakeTrayRequested;
 
     public IslandController(SettingsStore settingsStore)
     {
         _settingsStore = settingsStore;
         _settings = settingsStore.Load();
+        _settings = _settings with { Widgets = _settings.Widgets.Normalize() };
         _trayDoc = _trayStore.Load();
         _ghPoller = new GitHubActionsPoller(_ghTokens);
 
@@ -189,6 +206,35 @@ internal sealed class IslandController : IDisposable
 
         _dragMonitor.ShakeDetected += (x, y) => ShakeTrayRequested?.Invoke(x, y);
 
+        _downloads.ActiveDownloadChanged += name =>
+        {
+            lock (_lock)
+            {
+                _activeDownloadName = name;
+                Current = BuildSnapshot(DateTimeOffset.Now);
+            }
+            StateChanged?.Invoke();
+        };
+        _downloads.DownloadCompleted += (fullPath, fileName) =>
+        {
+            bool playSound;
+            lock (_lock)
+            {
+                playSound = _settings.FeedbackSoundsEnabled;
+                EmitPeekAndSync(new PeekEvent(
+                    $"dl.done.{Guid.NewGuid():N}",
+                    "downloads",
+                    "Download ready",
+                    fileName,
+                    ActionTitle: "Open",
+                    ActionUrl: fullPath), DateTimeOffset.Now);
+                Current = BuildSnapshot(DateTimeOffset.Now);
+            }
+            FeedbackEngine.Play(FeedbackKind.Chime, playSound);
+            StateChanged?.Invoke();
+        };
+
+        _pomodoro.ApplyConfigWhenIdle(_settings.Pomodoro);
         Current = BuildSnapshot(DateTimeOffset.Now);
     }
 
@@ -202,19 +248,63 @@ internal sealed class IslandController : IDisposable
         bool loginChanged;
         bool syncChanged;
         bool hudChanged;
+        bool downloadsChanged;
+        bool displaysChanged;
         lock (_lock)
         {
             loginChanged = next.LaunchAtLogin != _settings.LaunchAtLogin;
             syncChanged = next.SyncEnabled != _settings.SyncEnabled;
-            hudChanged = next.HudEnabled != _settings.HudEnabled;
+            hudChanged = next.HudEnabled != _settings.HudEnabled || next.BrightnessHudEnabled != _settings.BrightnessHudEnabled;
+            downloadsChanged = next.DownloadsMonitorEnabled != _settings.DownloadsMonitorEnabled;
+            displaysChanged = next.ShowOnAllDisplays != _settings.ShowOnAllDisplays;
+            if (next.ClaudeLiveLimitsEnabled && !_settings.ClaudeLiveLimitsEnabled)
+            {
+                _claudeAuthExpired = false;
+                _lastClaudeLiveFetch = DateTimeOffset.MinValue;
+            }
+            if (!next.AutoDndEnabled && _autoDnd.IsManagedActive)
+            {
+                _autoDnd.Reset();
+                NativeWin32.SetDoNotDisturb(false);
+            }
             _settings = next;
+            _pomodoro.ApplyConfigWhenIdle(next.Pomodoro);
+            if (!next.BluetoothMonitorEnabled) _bluetoothAudio = null;
             _usageDue = true;
             ScheduleSettingsSaveLocked(next);
             Current = BuildSnapshot(DateTimeOffset.Now);
         }
         if (loginChanged) LaunchAtLogin.Set(next.LaunchAtLogin);
         if (syncChanged) Sync.Apply();
-        if (hudChanged) _hudMonitor.SetEnabled(next.HudEnabled);
+        if (hudChanged) _hudMonitor.SetEnabled(next.HudEnabled, next.BrightnessHudEnabled);
+        if (downloadsChanged) _downloads.SetEnabled(next.DownloadsMonitorEnabled);
+        if (displaysChanged) DisplaysPreferenceChanged?.Invoke();
+        StateChanged?.Invoke();
+    }
+
+    public void SetFloatingPlayerOpen(bool open)
+    {
+        lock (_lock)
+        {
+            if (_floatingPlayerOpen == open) return;
+            _floatingPlayerOpen = open;
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        StateChanged?.Invoke();
+    }
+
+    public void OpenExpandedWithTray()
+    {
+        BeforeOpen?.Invoke();
+        bool playSound;
+        lock (_lock)
+        {
+            _trayRevealed = true;
+            _machine.Open(ExpandOrigin.Click);
+            playSound = _settings.FeedbackSoundsEnabled;
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        FeedbackEngine.Play(FeedbackKind.SoftClick, playSound);
         StateChanged?.Invoke();
     }
 
@@ -246,6 +336,13 @@ internal sealed class IslandController : IDisposable
     public void ToggleWithHotkey()
     {
         bool opened;
+        bool callBeforeOpen;
+        lock (_lock)
+        {
+            callBeforeOpen = !_machine.IsExpanded;
+        }
+        if (callBeforeOpen) BeforeOpen?.Invoke();
+
         lock (_lock)
         {
             if (_machine.IsExpanded)
@@ -256,7 +353,6 @@ internal sealed class IslandController : IDisposable
             }
             else
             {
-                BeforeOpen?.Invoke();
                 _machine.Open(ExpandOrigin.Hotkey);
                 opened = true;
             }
@@ -268,10 +364,14 @@ internal sealed class IslandController : IDisposable
 
     public void PillClicked()
     {
+        bool alreadyExpanded;
+        lock (_lock) alreadyExpanded = _machine.IsExpanded;
+        if (alreadyExpanded) return;
+        BeforeOpen?.Invoke();
+
         lock (_lock)
         {
             if (_machine.IsExpanded) return;
-            BeforeOpen?.Invoke();
             _machine.Open(ExpandOrigin.Click);
             Current = BuildSnapshot(DateTimeOffset.Now);
         }
@@ -280,10 +380,14 @@ internal sealed class IslandController : IDisposable
 
     public void HoverEntered()
     {
+        bool canOpen;
+        lock (_lock) canOpen = _settings.HoverToOpen && !_machine.IsExpanded;
+        if (!canOpen) return;
+        BeforeOpen?.Invoke();
+
         lock (_lock)
         {
             if (!_settings.HoverToOpen || _machine.IsExpanded) return;
-            BeforeOpen?.Invoke();
             _machine.MouseEntered(hoverEnabled: true);
             Current = BuildSnapshot(DateTimeOffset.Now);
         }
@@ -359,11 +463,21 @@ internal sealed class IslandController : IDisposable
 
     public void SwipeCollapsed(int direction)
     {
+        bool skipTrack;
         lock (_lock)
         {
             if (_machine.IsExpanded) return;
-            _arbiter.AdvanceRotation();
-            Current = BuildSnapshot(DateTimeOffset.Now);
+            skipTrack = _nowPlaying is { IsPlaying: true };
+            if (!skipTrack)
+            {
+                _arbiter.AdvanceRotation();
+                Current = BuildSnapshot(DateTimeOffset.Now);
+            }
+        }
+        if (skipTrack)
+        {
+            _ = direction >= 0 ? NextMediaAsync() : PrevMediaAsync();
+            return;
         }
         StateChanged?.Invoke();
     }
@@ -458,27 +572,305 @@ internal sealed class IslandController : IDisposable
         StateChanged?.Invoke();
     }
 
-    public void ZipTray() => _ = ZipTrayAsync();
-
-    public async Task ZipTrayAsync()
+    public void PinFolder(string folderPath)
     {
-        List<string> paths;
-        lock (_lock) paths = _trayDoc.Items.Select(i => i.Path).ToList();
-        var zip = await Task.Run(() => TrayArchiveHelper.ZipItems(paths));
-        if (zip is not null)
+        if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath)) return;
+        var full = Path.GetFullPath(folderPath.Trim());
+        var changed = false;
+        lock (_lock)
         {
-            AddTrayPaths([zip]);
-            TrayHookHelpers.RevealInExplorer(zip);
+            var list = new List<string>(_trayDoc.PinnedFolders);
+            if (!list.Any(p => string.Equals(p, full, StringComparison.OrdinalIgnoreCase)))
+            {
+                list.Add(full);
+                _trayDoc = _trayDoc with { PinnedFolders = list };
+                _trayStore.Save(_trayDoc);
+                _trayRevealed = true;
+                Current = BuildSnapshot(DateTimeOffset.Now);
+                changed = true;
+            }
         }
+        if (changed) StateChanged?.Invoke();
     }
 
-    public async Task ConvertTrayImageAsync(Guid id, bool toPng)
+    public void UnpinFolder(string folderPath)
+    {
+        var changed = false;
+        lock (_lock)
+        {
+            var next = _trayDoc.PinnedFolders.Where(p => !string.Equals(p, folderPath, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (next.Count != _trayDoc.PinnedFolders.Count)
+            {
+                _trayDoc = _trayDoc with { PinnedFolders = next };
+                _trayStore.Save(_trayDoc);
+                Current = BuildSnapshot(DateTimeOffset.Now);
+                changed = true;
+            }
+        }
+        if (changed) StateChanged?.Invoke();
+    }
+
+    public bool RenameTrayItem(Guid id, string newName)
+    {
+        TrayItem? item;
+        lock (_lock) item = _trayDoc.Items.FirstOrDefault(i => i.Id == id);
+        if (item is null) return false;
+        var renamedPath = TrayPowerTools.RenameOnDisk(item.Path, newName);
+        if (renamedPath is null) return false;
+
+        lock (_lock)
+        {
+            var list = _trayDoc.Items.Select(i =>
+                i.Id == id
+                    ? i with { Path = renamedPath, Name = Path.GetFileName(renamedPath) }
+                    : i).ToList();
+            _trayDoc = _trayDoc with { Items = list };
+            _trayStore.Save(_trayDoc);
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        FeedbackEngine.Play(FeedbackKind.SoftClick, _settings.FeedbackSoundsEnabled);
+        StateChanged?.Invoke();
+        return true;
+    }
+
+    public void SendTrayItemToPinnedFolder(Guid id, string targetFolder, bool move = false)
     {
         TrayItem? item;
         lock (_lock) item = _trayDoc.Items.FirstOrDefault(i => i.Id == id);
         if (item is null) return;
-        var outPath = await TrayHookHelpers.ConvertImageAsync(item.Path, toPng);
-        if (outPath is not null) AddTrayPaths([outPath]);
+        var dest = TrayPowerTools.CopyOrMoveToFolder(item.Path, targetFolder, move);
+        if (dest is null) return;
+
+        var folderName = Path.GetFileName(targetFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        lock (_lock)
+        {
+            if (move)
+            {
+                var list = _trayDoc.Items.Select(i => i.Id == id ? i with { Path = dest, Name = Path.GetFileName(dest) } : i).ToList();
+                _trayDoc = _trayDoc with { Items = list };
+                _trayStore.Save(_trayDoc);
+            }
+            _peeks.Enqueue(new PeekEvent($"tray.pin.{Guid.NewGuid():N}", "tray", move ? "Moved to folder" : "Copied to folder", $"{item.Name} → {folderName}", ActionTitle: "Open", ActionUrl: targetFolder), DateTimeOffset.Now);
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        FeedbackEngine.Play(FeedbackKind.Chime, _settings.FeedbackSoundsEnabled);
+        StateChanged?.Invoke();
+    }
+
+    public void ZipTray() => _ = ZipTrayAsync();
+
+    public async Task ZipTrayAsync()
+    {
+        try
+        {
+            List<string> paths;
+            lock (_lock) paths = _trayDoc.Items.Select(i => i.Path).ToList();
+            var zip = await Task.Run(() => TrayArchiveHelper.ZipItems(paths));
+            if (zip is not null)
+            {
+                AddTrayPaths([zip]);
+                TrayHookHelpers.RevealInExplorer(zip);
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("IslandController.ZipTrayAsync", ex);
+        }
+    }
+
+    public async Task CombineTrayImagesToPdfAsync()
+    {
+        try
+        {
+            List<string> images;
+            lock (_lock) images = _trayDoc.Items.Where(i => i.Kind == TrayItemKind.File && TrayFileFormat.IsImage(i.Path)).Select(i => i.Path).ToList();
+            if (images.Count == 0) return;
+
+            var pdf = await TrayPowerTools.CombineImagesToPdfAsync(images);
+            if (pdf is not null)
+            {
+                AddTrayPaths([pdf]);
+                lock (_lock)
+                {
+                    _peeks.Enqueue(new PeekEvent($"tray.pdf.{Guid.NewGuid():N}", "tray", "PDF created", Path.GetFileName(pdf), ActionTitle: "Open", ActionUrl: pdf), DateTimeOffset.Now);
+                    Current = BuildSnapshot(DateTimeOffset.Now);
+                }
+                FeedbackEngine.Play(FeedbackKind.Chime, _settings.FeedbackSoundsEnabled);
+                StateChanged?.Invoke();
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("IslandController.CombineTrayImagesToPdfAsync", ex);
+        }
+    }
+
+    public async Task OcrTrayItemAsync(Guid id)
+    {
+        try
+        {
+            TrayItem? item;
+            lock (_lock) item = _trayDoc.Items.FirstOrDefault(i => i.Id == id);
+            if (item is null) return;
+            var text = await TrayPowerTools.RecognizeImageTextAsync(item.Path);
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                NativeWin32.TryWriteClipboardText(text);
+                RecordClipboard(text, fromRemote: false);
+                var preview = text.Length > 72 ? text[..72].Replace('\r', ' ').Replace('\n', ' ') + "…" : text.Replace('\r', ' ').Replace('\n', ' ');
+                lock (_lock)
+                {
+                    _peeks.Enqueue(new PeekEvent($"tray.ocr.{Guid.NewGuid():N}", "tray", "Text copied (OCR)", preview), DateTimeOffset.Now);
+                    Current = BuildSnapshot(DateTimeOffset.Now);
+                }
+                FeedbackEngine.Play(FeedbackKind.Chime, _settings.FeedbackSoundsEnabled);
+                StateChanged?.Invoke();
+            }
+            else
+            {
+                lock (_lock)
+                {
+                    _peeks.Enqueue(new PeekEvent($"tray.ocr.empty.{Guid.NewGuid():N}", "tray", "No text detected", item.Name), DateTimeOffset.Now);
+                    Current = BuildSnapshot(DateTimeOffset.Now);
+                }
+                StateChanged?.Invoke();
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("IslandController.OcrTrayItemAsync", ex);
+        }
+    }
+
+    public async Task CaptureScreenOcrAsync()
+    {
+        try
+        {
+            // Small delay so any popover/notch collapses cleanly before grabbing pixels
+            await Task.Delay(180);
+            var text = await TrayPowerTools.CaptureScreenOcrAsync();
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                NativeWin32.TryWriteClipboardText(text);
+                RecordClipboard(text, fromRemote: false);
+                var preview = text.Length > 72 ? text[..72].Replace('\r', ' ').Replace('\n', ' ') + "…" : text.Replace('\r', ' ').Replace('\n', ' ');
+                lock (_lock)
+                {
+                    _peeks.Enqueue(new PeekEvent($"screen.ocr.{Guid.NewGuid():N}", "tray", "Screen text copied (OCR)", preview), DateTimeOffset.Now);
+                    Current = BuildSnapshot(DateTimeOffset.Now);
+                }
+                FeedbackEngine.Play(FeedbackKind.Chime, _settings.FeedbackSoundsEnabled);
+                StateChanged?.Invoke();
+            }
+            else
+            {
+                lock (_lock)
+                {
+                    _peeks.Enqueue(new PeekEvent($"screen.ocr.empty.{Guid.NewGuid():N}", "tray", "Screen OCR", "No readable text found"), DateTimeOffset.Now);
+                    Current = BuildSnapshot(DateTimeOffset.Now);
+                }
+                StateChanged?.Invoke();
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("IslandController.CaptureScreenOcrAsync", ex);
+        }
+    }
+
+    public async Task ConvertTrayImageAsync(Guid id, string format)
+    {
+        try
+        {
+            TrayItem? item;
+            lock (_lock) item = _trayDoc.Items.FirstOrDefault(i => i.Id == id);
+            if (item is null) return;
+            var outPath = await TrayPowerTools.ConvertImageFormatAsync(item.Path, format);
+            if (outPath is not null)
+            {
+                AddTrayPaths([outPath]);
+                FeedbackEngine.Play(FeedbackKind.Chime, _settings.FeedbackSoundsEnabled);
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("IslandController.ConvertTrayImageAsync", ex);
+        }
+    }
+
+    public Task ConvertTrayImageAsync(Guid id, bool toPng) => ConvertTrayImageAsync(id, toPng ? "png" : "jpg");
+
+    public async Task ResizeCompressTrayImageAsync(Guid id)
+    {
+        try
+        {
+            TrayItem? item;
+            lock (_lock) item = _trayDoc.Items.FirstOrDefault(i => i.Id == id);
+            if (item is null) return;
+            var outPath = await TrayPowerTools.ResizeCompressImageAsync(item.Path);
+            if (outPath is not null)
+            {
+                AddTrayPaths([outPath]);
+                FeedbackEngine.Play(FeedbackKind.Chime, _settings.FeedbackSoundsEnabled);
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("IslandController.ResizeCompressTrayImageAsync", ex);
+        }
+    }
+
+    public async Task RemoveTrayImageBackgroundAsync(Guid id)
+    {
+        try
+        {
+            TrayItem? item;
+            lock (_lock) item = _trayDoc.Items.FirstOrDefault(i => i.Id == id);
+            if (item is null) return;
+            var outPath = await TrayPowerTools.RemoveBackgroundAsync(item.Path);
+            if (outPath is not null)
+            {
+                AddTrayPaths([outPath]);
+                FeedbackEngine.Play(FeedbackKind.Chime, _settings.FeedbackSoundsEnabled);
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("IslandController.RemoveTrayImageBackgroundAsync", ex);
+        }
+    }
+
+    public async Task CompressTrayVideoAsync(Guid id)
+    {
+        try
+        {
+            TrayItem? item;
+            lock (_lock) item = _trayDoc.Items.FirstOrDefault(i => i.Id == id);
+            if (item is null) return;
+            lock (_lock)
+            {
+                _peeks.Enqueue(new PeekEvent($"tray.vid.start.{id:N}", "tray", "Compressing video…", item.Name), DateTimeOffset.Now);
+                Current = BuildSnapshot(DateTimeOffset.Now);
+            }
+            StateChanged?.Invoke();
+
+            var outPath = await TrayPowerTools.CompressVideoAsync(item.Path);
+            if (outPath is not null)
+            {
+                AddTrayPaths([outPath]);
+                lock (_lock)
+                {
+                    _peeks.Enqueue(new PeekEvent($"tray.vid.done.{Guid.NewGuid():N}", "tray", "Video compressed (720p)", Path.GetFileName(outPath), ActionTitle: "Open", ActionUrl: outPath), DateTimeOffset.Now);
+                    Current = BuildSnapshot(DateTimeOffset.Now);
+                }
+                FeedbackEngine.Play(FeedbackKind.Chime, _settings.FeedbackSoundsEnabled);
+                StateChanged?.Invoke();
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("IslandController.CompressTrayVideoAsync", ex);
+        }
     }
 
     public void BeamTrayItemToPhone(Guid id)
@@ -510,6 +902,21 @@ internal sealed class IslandController : IDisposable
         UpdateSettings(_settings with { Widgets = _settings.Widgets.CycleSpan(id) });
     }
 
+    public void SetWidgetSpan(BentoWidgetId id, BentoWidgetSpan span)
+    {
+        UpdateSettings(_settings with { Widgets = _settings.Widgets.SetSpan(id, span) });
+    }
+
+    public void MoveWidgetTo(BentoWidgetId source, BentoWidgetId target)
+    {
+        UpdateSettings(_settings with { Widgets = _settings.Widgets.MoveTo(source, target) });
+    }
+
+    public void MoveWidgetInOrder(BentoWidgetId id, int delta)
+    {
+        UpdateSettings(_settings with { Widgets = _settings.Widgets.MoveInOrder(id, delta) });
+    }
+
     public void MoveWidgetBy(BentoWidgetId id, int delta)
     {
         var visible = Current.BentoPlan.Placements.Select(p => p.Widget).ToList();
@@ -522,17 +929,35 @@ internal sealed class IslandController : IDisposable
     public void RequestOpenSettings() => OpenSettingsRequested?.Invoke();
     public void RequestOpenPairing() => OpenPairingRequested?.Invoke();
     public void RequestToggleFloatingPlayer() => ToggleFloatingPlayerRequested?.Invoke();
-    public void RequestRefreshUsage() { lock (_lock) _usageDue = true; }
-
-    public void ToggleMicMute()
+    public void RequestRefreshUsage()
     {
-        _meetings.ToggleMicMute();
         lock (_lock)
         {
-            _mediaDevices = _meetings.ReadDevices();
-            Current = BuildSnapshot(DateTimeOffset.Now);
+            _claudeAuthExpired = false;
+            _lastClaudeLiveFetch = DateTimeOffset.MinValue;
+            _usageDue = true;
         }
-        StateChanged?.Invoke();
+    }
+
+    public void ToggleMicMute() => _ = ToggleMicMuteAsync();
+
+    public async Task ToggleMicMuteAsync()
+    {
+        try
+        {
+            await Task.Run(() => _meetings.ToggleMicMute());
+            var devices = await Task.Run(() => _meetings.ReadDevices());
+            lock (_lock)
+            {
+                _mediaDevices = devices;
+                Current = BuildSnapshot(DateTimeOffset.Now);
+            }
+            StateChanged?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("IslandController.ToggleMicMuteAsync", ex);
+        }
     }
 
     public Task ToggleTranscribeAsync() => _speech.ToggleRecordingAsync();
@@ -541,57 +966,93 @@ internal sealed class IslandController : IDisposable
 
     public void ToggleStayAwake()
     {
+        bool playSound;
         lock (_lock)
         {
             _stayAwake = !_stayAwake;
             NativeWin32.SetStayAwake(_stayAwake);
+            playSound = _settings.FeedbackSoundsEnabled;
             Current = BuildSnapshot(DateTimeOffset.Now);
         }
+        FeedbackEngine.Play(FeedbackKind.Toggle, playSound);
+        StateChanged?.Invoke();
+    }
+
+    public void StartPomodoroFocus()
+    {
+        bool playSound;
+        lock (_lock)
+        {
+            _pomodoro.StartFocus(_settings.Pomodoro, DateTimeOffset.Now);
+            playSound = _settings.FeedbackSoundsEnabled;
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        FeedbackEngine.Play(FeedbackKind.Toggle, playSound);
         StateChanged?.Invoke();
     }
 
     public void SetTimerPreset(TimeSpan duration)
     {
+        bool playSound;
         lock (_lock)
         {
-            _timerDuration = duration;
-            _timerRemaining = duration;
-            _timerRunning = false;
-            _timerLastTick = null;
+            _pomodoro.SetCountdown(duration);
+            playSound = _settings.FeedbackSoundsEnabled;
             Current = BuildSnapshot(DateTimeOffset.Now);
         }
+        FeedbackEngine.Play(FeedbackKind.SoftClick, playSound);
         StateChanged?.Invoke();
     }
 
     public void ToggleTimer()
     {
+        bool playSound;
         lock (_lock)
         {
-            if (_timerRunning)
-            {
-                _timerRunning = false;
-                _timerLastTick = null;
-            }
-            else
-            {
-                if (_timerRemaining <= TimeSpan.Zero) _timerRemaining = _timerDuration;
-                _timerRunning = true;
-                _timerLastTick = DateTimeOffset.Now;
-            }
+            _pomodoro.Toggle(DateTimeOffset.Now);
+            playSound = _settings.FeedbackSoundsEnabled;
             Current = BuildSnapshot(DateTimeOffset.Now);
         }
+        FeedbackEngine.Play(FeedbackKind.Toggle, playSound);
+        StateChanged?.Invoke();
+    }
+
+    public void SkipPomodoroPhase()
+    {
+        bool playSound;
+        lock (_lock)
+        {
+            _pomodoro.SkipPhase(_settings.Pomodoro, DateTimeOffset.Now);
+            playSound = _settings.FeedbackSoundsEnabled;
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        FeedbackEngine.Play(FeedbackKind.SoftClick, playSound);
+        StateChanged?.Invoke();
+    }
+
+    public void StopTimer()
+    {
+        bool playSound;
+        lock (_lock)
+        {
+            _pomodoro.Stop(_settings.Pomodoro);
+            playSound = _settings.FeedbackSoundsEnabled;
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        FeedbackEngine.Play(FeedbackKind.SoftClick, playSound);
         StateChanged?.Invoke();
     }
 
     public void ResetTimer()
     {
+        bool playSound;
         lock (_lock)
         {
-            _timerRunning = false;
-            _timerRemaining = _timerDuration;
-            _timerLastTick = null;
+            _pomodoro.Reset(_settings.Pomodoro);
+            playSound = _settings.FeedbackSoundsEnabled;
             Current = BuildSnapshot(DateTimeOffset.Now);
         }
+        FeedbackEngine.Play(FeedbackKind.SoftClick, playSound);
         StateChanged?.Invoke();
     }
 
@@ -599,15 +1060,18 @@ internal sealed class IslandController : IDisposable
     {
         if (string.IsNullOrWhiteSpace(text)) return;
         var raw = text;
-        var normalized = raw.Trim();
-        if (normalized.Length > 400) normalized = normalized[..400];
+        if (!fromRemote && string.Equals(raw, _suppressNextClipboardText, StringComparison.Ordinal))
+        {
+            _suppressNextClipboardText = null;
+            return;
+        }
 
-        bool shouldBeam = false;
+        var shouldBeam = false;
+        var recorded = false;
         lock (_lock)
         {
-            _clipboard.RemoveAll(s => s == normalized);
-            _clipboard.Insert(0, normalized);
-            if (_clipboard.Count > 10) _clipboard.RemoveRange(10, _clipboard.Count - 10);
+            recorded = _clipboard.Record(raw, DateTimeOffset.Now);
+            if (!recorded) return;
 
             if (!fromRemote && _settings.SyncEnabled && _settings.AutoSyncClipboard && Sync.IsRunning)
             {
@@ -626,42 +1090,132 @@ internal sealed class IslandController : IDisposable
         StateChanged?.Invoke();
     }
 
+    public void CopyClipboardEntry(Guid id)
+    {
+        ClipboardEntry? entry;
+        lock (_lock) entry = _clipboard.Find(id);
+        if (entry is null) return;
+        _suppressNextClipboardText = entry.Text;
+        NativeWin32.TryWriteClipboardText(entry.Text);
+    }
+
+    public void ToggleClipboardPin(Guid id)
+    {
+        var changed = false;
+        lock (_lock)
+        {
+            changed = _clipboard.TogglePin(id);
+            if (changed) Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        if (changed) StateChanged?.Invoke();
+    }
+
+    public void RemoveClipboardEntry(Guid id)
+    {
+        var changed = false;
+        lock (_lock)
+        {
+            changed = _clipboard.Remove(id);
+            if (changed) Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        if (changed) StateChanged?.Invoke();
+    }
+
+    public void ClearUnpinnedClipboard()
+    {
+        var removed = 0;
+        lock (_lock)
+        {
+            removed = _clipboard.ClearUnpinned();
+            if (removed > 0) Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        if (removed > 0) StateChanged?.Invoke();
+    }
+
+    public void BeamClipboardEntry(Guid id)
+    {
+        ClipboardEntry? entry;
+        lock (_lock) entry = _clipboard.Find(id);
+        if (entry is null) return;
+        if (!_settings.SyncEnabled)
+        {
+            OpenPairingRequested?.Invoke();
+            return;
+        }
+        Sync.AddOutgoingClipboard(entry.Text, autoSynced: false);
+        lock (_lock)
+        {
+            _peeks.Enqueue(new PeekEvent($"beam.clip.{Guid.NewGuid():N}", "beam", "Sent to devices", entry.Preview), DateTimeOffset.Now);
+            Current = BuildSnapshot(DateTimeOffset.Now);
+        }
+        StateChanged?.Invoke();
+    }
+
     public async Task ToggleMediaPlayPauseAsync()
     {
-        await _media.TogglePlayPauseAsync();
-        _nowPlaying = await _media.PollAsync();
-        lock (_lock) Current = BuildSnapshot(DateTimeOffset.Now);
-        StateChanged?.Invoke();
+        try
+        {
+            await _media.TogglePlayPauseAsync();
+            _nowPlaying = await _media.PollAsync();
+            lock (_lock) Current = BuildSnapshot(DateTimeOffset.Now);
+            StateChanged?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("IslandController.ToggleMediaPlayPauseAsync", ex);
+        }
     }
 
     public async Task NextMediaAsync()
     {
-        await _media.NextAsync();
-        _nowPlaying = await _media.PollAsync();
-        lock (_lock) Current = BuildSnapshot(DateTimeOffset.Now);
-        StateChanged?.Invoke();
+        try
+        {
+            await _media.NextAsync();
+            _nowPlaying = await _media.PollAsync();
+            lock (_lock) Current = BuildSnapshot(DateTimeOffset.Now);
+            StateChanged?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("IslandController.NextMediaAsync", ex);
+        }
     }
 
     public async Task PrevMediaAsync()
     {
-        await _media.PreviousAsync();
-        _nowPlaying = await _media.PollAsync();
-        lock (_lock) Current = BuildSnapshot(DateTimeOffset.Now);
-        StateChanged?.Invoke();
+        try
+        {
+            await _media.PreviousAsync();
+            _nowPlaying = await _media.PollAsync();
+            lock (_lock) Current = BuildSnapshot(DateTimeOffset.Now);
+            StateChanged?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("IslandController.PrevMediaAsync", ex);
+        }
     }
 
     public async Task SeekMediaAsync(double seconds)
     {
-        await _media.SeekAsync(seconds);
-        _nowPlaying = await _media.PollAsync();
-        lock (_lock) Current = BuildSnapshot(DateTimeOffset.Now);
-        StateChanged?.Invoke();
+        try
+        {
+            await _media.SeekAsync(seconds);
+            _nowPlaying = await _media.PollAsync();
+            lock (_lock) Current = BuildSnapshot(DateTimeOffset.Now);
+            StateChanged?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("IslandController.SeekMediaAsync", ex);
+        }
     }
 
     public void StartLoop()
     {
         Sync.Apply();
-        _hudMonitor.Start(_settings.HudEnabled);
+        _hudMonitor.Start(_settings.HudEnabled, _settings.BrightnessHudEnabled);
+        _downloads.Start(_settings.DownloadsMonitorEnabled);
         _dragMonitor.Start();
         _ = Task.Run(() => LoopAsync(_cts.Token));
     }
@@ -671,104 +1225,155 @@ internal sealed class IslandController : IDisposable
         var tickCount = 0;
         while (!ct.IsCancellationRequested)
         {
-            var now = DateTimeOffset.Now;
-
-            bool due;
-            DesktopSettings settingsSnapshot;
-            bool expanded;
-            lock (_lock)
+            try
             {
-                due = _usageDue || (now - _lastUsageFetch) >= TimeSpan.FromMinutes(1);
-                settingsSnapshot = _settings;
-                expanded = _machine.IsExpanded;
-            }
+                var now = DateTimeOffset.Now;
 
-            if (due)
-            {
-                _lastUsageFetch = now;
-                var loaded = await Task.Run(() => LoadUsage(settingsSnapshot, now), ct);
+                bool due;
+                DesktopSettings settingsSnapshot;
+                bool expanded;
                 lock (_lock)
                 {
-                    EnqueueThresholdPeeks(_usage, loaded, now);
-                    _usage = loaded;
-                    _usageUpdatedAt = now;
-                    _usageDue = false;
+                    due = _usageDue || (now - _lastUsageFetch) >= TimeSpan.FromMinutes(1);
+                    settingsSnapshot = _settings;
+                    expanded = _machine.IsExpanded;
                 }
-            }
 
-            var activeAgents = await Task.Run(() => _agentStore.LoadActive(now), ct);
-            foreach (var a in activeAgents)
-            {
-                if (!string.IsNullOrWhiteSpace(a.Cwd) && TrayHookHelpers.ResolveGitHubRepo(a.Cwd) is { } repo)
+                if (due)
                 {
-                    lock (_lock) _autoRepos.Add(repo);
+                    _lastUsageFetch = now;
+                    var loaded = await LoadUsageAsync(settingsSnapshot, now, ct);
+                    lock (_lock)
+                    {
+                        EnqueueThresholdPeeks(_usage, loaded, now);
+                        _usage = loaded;
+                        _usageUpdatedAt = now;
+                        _usageDue = false;
+                    }
                 }
-            }
 
-            if (_ghPoller.ShouldPoll(now))
-            {
-                List<string> repos;
-                lock (_lock) repos = settingsSnapshot.GithubManualRepos.Concat(_autoRepos).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                var builds = await _ghPoller.PollAsync(repos, now, ct);
+                var activeAgents = await Task.Run(() => _agentStore.LoadActive(now), ct);
+                foreach (var a in activeAgents)
+                {
+                    if (!string.IsNullOrWhiteSpace(a.Cwd) && TrayHookHelpers.ResolveGitHubRepo(a.Cwd) is { } repo)
+                    {
+                        lock (_lock) _autoRepos.Add(repo);
+                    }
+                }
+
+                if (_ghPoller.ShouldPoll(now))
+                {
+                    List<string> repos;
+                    lock (_lock) repos = settingsSnapshot.GithubManualRepos.Concat(_autoRepos).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    var builds = await _ghPoller.PollAsync(repos, now, ct);
+                    lock (_lock)
+                    {
+                        CheckBuildPeeks(builds, now);
+                        _builds = builds;
+                    }
+                }
+
+                if (settingsSnapshot.CalendarMeetingsEnabled)
+                {
+                    await _meetings.RefreshCalendarAsync(settingsSnapshot.CalendarIcsUrl, now);
+                }
+
+                if (expanded || tickCount % 5 == 0)
+                {
+                    var devices = await Task.Run(() => _meetings.ReadDevices(), ct);
+                    lock (_lock) _mediaDevices = devices;
+                }
+
+                if (tickCount % 2 == 0)
+                {
+                    var media = await _media.PollAsync();
+                    var (cpu, ram) = NativeWin32.ReadSystemStats(ref _prevIdle, ref _prevTotal);
+                    var (netRx, netTx) = NativeWin32.ReadNetworkTotals();
+                    var batt = ReadBattery();
+                    lock (_lock)
+                    {
+                        _nowPlaying = media;
+                        _cpu = cpu;
+                        _ram = ram;
+                        _cpuHistory.Enqueue(cpu);
+                        while (_cpuHistory.Count > 14) _cpuHistory.Dequeue();
+
+                        if (_prevNetAt != DateTimeOffset.MinValue)
+                        {
+                            var sec = Math.Max(0.25, (now - _prevNetAt).TotalSeconds);
+                            _netRxPerSec = netRx >= _prevNetRx ? (netRx - _prevNetRx) / sec : 0;
+                            _netTxPerSec = netTx >= _prevNetTx ? (netTx - _prevNetTx) / sec : 0;
+                        }
+                        _prevNetRx = netRx;
+                        _prevNetTx = netTx;
+                        _prevNetAt = now;
+                        _battery = batt;
+                    }
+                }
+
+                if (settingsSnapshot.BluetoothMonitorEnabled && tickCount % 10 == 0)
+                {
+                    var (btDev, justConnected) = await _bluetooth.PollAsync(ct);
+                    lock (_lock)
+                    {
+                        _bluetoothAudio = btDev;
+                        if (justConnected && btDev is not null)
+                        {
+                            var detail = btDev.BatteryPercent is int pct ? $"{btDev.Name} · {pct}%" : btDev.Name;
+                            EmitPeekAndSync(new PeekEvent($"bt.conn.{btDev.Id}.{now.ToUnixTimeSeconds()}", "audio", "Headphones connected", detail), now);
+                        }
+                    }
+                }
+
+                IslandViewSnapshot snap;
+                bool shouldNotify;
                 lock (_lock)
                 {
-                    CheckBuildPeeks(builds, now);
-                    _builds = builds;
+                    CheckAgentPeeks(activeAgents, now);
+                    _agents = activeAgents;
+                    _nextMeeting = settingsSnapshot.CalendarMeetingsEnabled ? _meetings.NextMeeting(now) : null;
+                    CheckMeetingPeeks(_nextMeeting, now);
+                    var ongoingMeeting = _nextMeeting is { } om && om.StartDate <= now && om.EndDate > now ? om : null;
+                    var dndTransition = _autoDnd.Update(settingsSnapshot.AutoDndEnabled, ongoingMeeting, requireVideoLink: true);
+                    if (dndTransition.Kind == AutoDndTransitionKind.Enable)
+                    {
+                        NativeWin32.SetDoNotDisturb(true);
+                        EmitPeekAndSync(new PeekEvent($"dnd.on.{now.ToUnixTimeSeconds()}", "meetings", "Do Not Disturb on", $"In {dndTransition.Meeting?.Title ?? "meeting"}"), now);
+                    }
+                    else if (dndTransition.Kind == AutoDndTransitionKind.Disable)
+                    {
+                        NativeWin32.SetDoNotDisturb(false);
+                        EmitPeekAndSync(new PeekEvent($"dnd.off.{now.ToUnixTimeSeconds()}", "meetings", "Do Not Disturb off", "Meeting ended"), now);
+                    }
+                    AdvanceTimer(now);
+                    CheckPrayerPeeks(now);
+                    if (tickCount > 0 && tickCount % 300 == 0)
+                    {
+                        PruneTransientCachesLocked(now);
+                    }
+                    snap = BuildSnapshot(now);
+                    Current = snap;
+
+                    var visualKey = ComputeCollapsedVisualKey(snap);
+                    shouldNotify = snap.Mode == NotchStateKind.Expanded || !string.Equals(visualKey, _lastCollapsedVisualKey, StringComparison.Ordinal);
+                    _lastCollapsedVisualKey = visualKey;
                 }
-            }
-
-            if (settingsSnapshot.CalendarMeetingsEnabled)
-            {
-                await _meetings.RefreshCalendarAsync(settingsSnapshot.CalendarIcsUrl, now);
-            }
-
-            if (expanded || tickCount % 5 == 0)
-            {
-                var devices = _meetings.ReadDevices();
-                lock (_lock) _mediaDevices = devices;
-            }
-
-            if (tickCount % 2 == 0)
-            {
-                var media = await _media.PollAsync();
-                var (cpu, ram) = NativeWin32.ReadSystemStats(ref _prevIdle, ref _prevTotal);
-                var batt = ReadBattery();
-                lock (_lock)
+                if (shouldNotify)
                 {
-                    _nowPlaying = media;
-                    _cpu = cpu;
-                    _ram = ram;
-                    _battery = batt;
+                    StateChanged?.Invoke();
                 }
-            }
 
-            IslandViewSnapshot snap;
-            bool shouldNotify;
-            lock (_lock)
+                tickCount++;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                CheckAgentPeeks(activeAgents, now);
-                _agents = activeAgents;
-                _nextMeeting = settingsSnapshot.CalendarMeetingsEnabled ? _meetings.NextMeeting(now) : null;
-                CheckMeetingPeeks(_nextMeeting, now);
-                AdvanceTimer(now);
-                CheckPrayerPeeks(now);
-                if (tickCount > 0 && tickCount % 300 == 0)
-                {
-                    PruneTransientCachesLocked(now);
-                }
-                snap = BuildSnapshot(now);
-                Current = snap;
-
-                var visualKey = ComputeCollapsedVisualKey(snap);
-                shouldNotify = snap.Mode == NotchStateKind.Expanded || !string.Equals(visualKey, _lastCollapsedVisualKey, StringComparison.Ordinal);
-                _lastCollapsedVisualKey = visualKey;
+                break;
             }
-            if (shouldNotify)
+            catch (Exception ex)
             {
-                StateChanged?.Invoke();
+                App.LogCrash("IslandController.LoopAsync", ex);
             }
 
-            tickCount++;
             try { await Task.Delay(1000, ct); }
             catch (OperationCanceledException) { break; }
         }
@@ -976,18 +1581,27 @@ internal sealed class IslandController : IDisposable
             }
             : null;
 
-        var timerStatus = snap.Timer.Running ? "running" :
-            (snap.Timer.Remaining < snap.Timer.Duration && snap.Timer.Remaining > TimeSpan.Zero ? "paused" : "idle");
+        var timerStatus = snap.Timer.Running ? "running" : (snap.Timer.IsPaused ? "paused" : "idle");
+        var timerMode = snap.Timer.Mode == PomodoroMode.Pomodoro
+            ? snap.Timer.Phase switch
+            {
+                PomodoroPhase.ShortBreak => "shortBreak",
+                PomodoroPhase.LongBreak => "longBreak",
+                _ => "focus",
+            }
+            : "countdown";
 
         return new SyncMacStatus
         {
             Volume = vol,
             IsMuted = muted,
-            HasDndShortcut = false,
+            HasDndShortcut = true,
+            IsDndActive = NativeWin32.IsDoNotDisturbActive(),
             NowPlaying = np,
             Timer = new SyncTimerStatus
             {
-                Mode = "countdown",
+                Mode = timerMode,
+                CycleCount = snap.Timer.CompletedCycles,
                 Status = timerStatus,
                 RemainingSeconds = snap.Timer.Remaining.TotalSeconds,
                 TotalSeconds = snap.Timer.Duration.TotalSeconds,
@@ -1088,9 +1702,29 @@ internal sealed class IslandController : IDisposable
                 ResetTimer();
                 msg = "Timer reset";
                 break;
+            case "timerStartFocus":
+                StartPomodoroFocus();
+                msg = "Focus session started";
+                break;
+            case "timerSkip":
+                SkipPomodoroPhase();
+                msg = "Skipped phase";
+                break;
+            case "timerStop":
+                StopTimer();
+                msg = "Timer stopped";
+                break;
             case "lockScreen":
                 ok = NativeWin32.LockWorkStation();
                 msg = ok ? "Locked PC" : "Lock failed";
+                break;
+            case "sleepDisplay":
+                NativeWin32.SleepDisplay();
+                msg = "Display sleeping";
+                break;
+            case "toggleDnd":
+                var dndOn = NativeWin32.ToggleDoNotDisturb();
+                msg = dndOn ? "Do Not Disturb on" : "Do Not Disturb off";
                 break;
             default:
                 ok = false;
@@ -1111,21 +1745,35 @@ internal sealed class IslandController : IDisposable
 
     private void AdvanceTimer(DateTimeOffset now)
     {
-        if (!_timerRunning) return;
-        var prev = _timerLastTick ?? now;
-        var dt = now - prev;
-        _timerLastTick = now;
-        _timerRemaining -= dt;
-        if (_timerRemaining <= TimeSpan.Zero)
+        var done = _pomodoro.Tick(_settings.Pomodoro, now);
+        if (done is null) return;
+
+        FeedbackEngine.Play(FeedbackKind.Chime, _settings.FeedbackSoundsEnabled);
+        if (done.Mode == PomodoroMode.Pomodoro)
         {
-            _timerRemaining = TimeSpan.Zero;
-            _timerRunning = false;
-            _timerLastTick = null;
+            var title = done.CompletedPhase == PomodoroPhase.Focus
+                ? $"Focus #{done.CompletedCycles} complete"
+                : "Break over";
+            var nextDesc = done.NextPhase switch
+            {
+                PomodoroPhase.LongBreak => $"Take a {(int)done.NextDuration.TotalMinutes}m long break",
+                PomodoroPhase.ShortBreak => $"Take a {(int)done.NextDuration.TotalMinutes}m break",
+                _ => $"Ready for Focus #{done.CompletedCycles + 1}",
+            };
+            EmitPeekAndSync(new PeekEvent(
+                $"timer.done.{now.ToUnixTimeSeconds()}",
+                "timer",
+                title,
+                nextDesc,
+                PeekPriority.Critical), now);
+        }
+        else
+        {
             EmitPeekAndSync(new PeekEvent(
                 $"timer.done.{now.ToUnixTimeSeconds()}",
                 "timer",
                 "Timer finished",
-                $"{(int)_timerDuration.TotalMinutes} min session complete",
+                $"{(int)done.CompletedDuration.TotalMinutes} min session complete",
                 PeekPriority.Critical), now);
         }
     }
@@ -1136,7 +1784,8 @@ internal sealed class IslandController : IDisposable
         if (snap is null) return;
         var rem = snap.Next.Remaining(now);
         var zone = _settings.Location.TimeZone;
-        if (rem > TimeSpan.Zero && rem <= TimeSpan.FromMinutes(10))
+        var lead = TimeSpan.FromMinutes(Math.Clamp(_settings.PrayerPreAdhanMinutes, 0, 60));
+        if (lead > TimeSpan.Zero && rem > TimeSpan.Zero && rem <= lead)
         {
             var preId = $"prayer.pre.{snap.Next.Prayer.Key()}.{snap.Date}";
             if (_firedPrayerPeeks.TryAdd(preId, now))
@@ -1199,14 +1848,16 @@ internal sealed class IslandController : IDisposable
         {
             var zone = _settings.Location.TimeZone;
             var rem = prayer.Next.Remaining(now);
-            var text = rem < TimeSpan.FromMinutes(10)
+            var leadMin = Math.Clamp(_settings.PrayerPreAdhanMinutes, 0, 60);
+            var wingLead = TimeSpan.FromMinutes(leadMin > 0 ? leadMin : 10);
+            var text = rem < wingLead
                 ? $"{prayer.Next.DisplayName} {PrayerFormat.Countdown(rem)}"
                 : $"{prayer.Next.DisplayName} {PrayerFormat.Clock(prayer.Next.Time, zone)}";
             activities.Add(new LiveActivity(
                 "prayer", "prayer", ActivitySource.Prayer, text,
                 $"{prayer.Next.DisplayName} in {PrayerFormat.Spoken(rem)}",
                 Deadline: prayer.Next.Time,
-                IsAlert: rem <= TimeSpan.FromMinutes(10)));
+                IsAlert: leadMin > 0 && rem <= wingLead));
         }
 
         var aiActivity = BuildAiActivity(_usage);
@@ -1216,12 +1867,24 @@ internal sealed class IslandController : IDisposable
         if (BuildActionsActivity(_builds, now) is { } ghAct) activities.Add(ghAct);
         if (BuildMeetingActivity(_nextMeeting, now) is { } mtAct) activities.Add(mtAct);
 
-        if (_timerRunning)
+        var timerSnap = _pomodoro.Snapshot;
+        if (timerSnap.Running)
         {
             activities.Add(new LiveActivity(
                 "timer", "timer", ActivitySource.Timer,
-                $"Timer {new TimerSnapshot(true, _timerRemaining, _timerDuration).Formatted}",
-                $"Timer {(int)_timerRemaining.TotalMinutes} minutes remaining"));
+                timerSnap.ShortWingLabel,
+                $"{timerSnap.PhaseLabel} {(int)timerSnap.Remaining.TotalMinutes} minutes remaining"));
+        }
+
+        if (_settings.DownloadsMonitorEnabled && !string.IsNullOrWhiteSpace(_activeDownloadName))
+        {
+            var shortDl = _activeDownloadName.Length > 14 ? _activeDownloadName[..13] + "…" : _activeDownloadName;
+            activities.Add(new LiveActivity("downloads", "downloads", ActivitySource.Downloads, $"↓ {shortDl}", $"Downloading {_activeDownloadName}"));
+        }
+
+        if (_settings.BluetoothMonitorEnabled && _bluetoothAudio is { } bt)
+        {
+            activities.Add(new LiveActivity("bluetooth", "audio", ActivitySource.AudioAccessory, bt.WingText, $"Connected to {bt.Name}"));
         }
 
         if (_nowPlaying is { IsPlaying: true } np)
@@ -1275,19 +1938,26 @@ internal sealed class IslandController : IDisposable
             TranscribeRecording = _speech.IsRecording,
             Transcript = _speech.Transcript,
             TranscribeStatus = _speech.StatusMessage,
-            Timer = new TimerSnapshot(_timerRunning, _timerRemaining, _timerDuration),
+            Timer = timerSnap,
             NowPlaying = _nowPlaying,
             CpuPercent = _cpu,
             RamPercent = _ram,
+            CpuHistory = _cpuHistory.ToList(),
+            NetRxBytesPerSec = _netRxPerSec,
+            NetTxBytesPerSec = _netTxPerSec,
             StayAwake = _stayAwake,
             Battery = _battery,
-            ClipboardItems = _clipboard.ToList(),
+            ActiveDownloadName = _activeDownloadName,
+            BluetoothAudio = _bluetoothAudio,
+            ClipboardItems = _clipboard.Items.ToList(),
             TrayItems = _trayDoc.Items.ToList(),
+            PinnedFolders = _trayDoc.PinnedFolders.ToList(),
             IsTrayRowShown = trayShown,
             BentoPlan = plan,
             Settings = _settings,
             IsEditMode = _editMode,
             IsPhoneSyncRunning = Sync.IsRunning,
+            IsFloatingPlayerOpen = _floatingPlayerOpen,
             LinkedPeers = Sync.Peers.Peers.Select(p => new LinkedPeerView(
                 p.Id,
                 p.DisplayName,
@@ -1367,24 +2037,67 @@ internal sealed class IslandController : IDisposable
             $"{topToken.Provider} {TokenFormat.Spoken(tok)}");
     }
 
-    private static List<AiUsageSample> LoadUsage(DesktopSettings settings, DateTimeOffset now)
+    private async Task<List<AiUsageSample>> LoadUsageAsync(DesktopSettings settings, DateTimeOffset now, CancellationToken ct)
+    {
+        IReadOnlyList<AiUsageSample>? liveClaude = null;
+        if (settings.ClaudeLiveLimitsEnabled && !_claudeAuthExpired)
+        {
+            if (_cachedClaudeLive is not null && (now - _lastClaudeLiveFetch) < TimeSpan.FromMinutes(2))
+            {
+                liveClaude = _cachedClaudeLive;
+            }
+            else
+            {
+                _lastClaudeLiveFetch = now;
+                var (fetched, expired) = await ClaudeLiveLimits.FetchLiveAsync(now, ct: ct);
+                if (expired)
+                {
+                    _claudeAuthExpired = true;
+                    _cachedClaudeLive = null;
+                    ClaudeLiveStatus = "Session expired — click Import in Settings";
+                }
+                else if (fetched is { Count: > 0 })
+                {
+                    _cachedClaudeLive = fetched;
+                    liveClaude = fetched;
+                    ClaudeLiveStatus = "Live % active";
+                }
+            }
+        }
+        else if (!settings.ClaudeLiveLimitsEnabled)
+        {
+            _cachedClaudeLive = null;
+            ClaudeLiveStatus = null;
+        }
+
+        return await Task.Run(() => LoadUsage(settings, now, liveClaude), ct);
+    }
+
+    private static List<AiUsageSample> LoadUsage(DesktopSettings settings, DateTimeOffset now, IReadOnlyList<AiUsageSample>? liveClaude = null)
     {
         var outList = new List<AiUsageSample>();
-        var dirs = settings.ClaudeDirs.Count > 0 ? settings.ClaudeDirs : [ClaudeLogParser.DefaultConfigDir()];
-        foreach (var dir in dirs)
+        if (liveClaude is { Count: > 0 })
         {
-            var report = ClaudeLogParser.Parse(dir);
-            if (report is null) continue;
-            var block = report.CurrentBlock(now);
-            var weekly = report.WeeklyTokens(now).Total;
-            outList.Add(new AiUsageSample(
-                ClaudeLogParser.AccountLabel(dir),
-                UsageProvider.Claude,
-                0.0,
-                block is not null && block.End > now ? block.End - now : null,
-                "5h",
-                block?.Tokens.Total ?? 0L,
-                weekly > 0 ? weekly : null));
+            outList.AddRange(liveClaude);
+        }
+        else
+        {
+            var dirs = settings.ClaudeDirs.Count > 0 ? settings.ClaudeDirs : [ClaudeLogParser.DefaultConfigDir()];
+            foreach (var dir in dirs)
+            {
+                var report = ClaudeLogParser.Parse(dir);
+                if (report is null) continue;
+                var block = report.CurrentBlock(now);
+                var weekly = report.WeeklyTokens(now).Total;
+                outList.Add(new AiUsageSample(
+                    ClaudeLogParser.AccountLabel(dir),
+                    UsageProvider.Claude,
+                    0.0,
+                    block is not null && block.End > now ? block.End - now : null,
+                    "5h",
+                    block?.Tokens.Total ?? 0L,
+                    weekly > 0 ? weekly : null));
+            }
         }
 
         var codex = CodexParser.Parse(now: now);
@@ -1438,10 +2151,12 @@ internal sealed class IslandController : IDisposable
         if (pending is not null) _settingsStore.Save(pending);
         Sync.Dispose();
         _hudMonitor.Dispose();
+        _downloads.Dispose();
         _dragMonitor.Dispose();
         _speech.Dispose();
         _meetings.Dispose();
         _ghPoller.Dispose();
+        if (_autoDnd.IsManagedActive) NativeWin32.SetDoNotDisturb(false);
         if (_stayAwake) NativeWin32.SetStayAwake(false);
     }
 }

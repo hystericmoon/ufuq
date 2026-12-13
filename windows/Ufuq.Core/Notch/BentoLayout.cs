@@ -47,6 +47,8 @@ public static class BentoWidgetIdExtensions
         BentoWidgetId.NowPlaying,
         BentoWidgetId.System,
         BentoWidgetId.Battery,
+        BentoWidgetId.Meetings,
+        BentoWidgetId.Transcribe,
         BentoWidgetId.Clipboard,
         BentoWidgetId.Agents,
         BentoWidgetId.Actions,
@@ -144,6 +146,12 @@ public sealed record BentoWidgetPreferences
     public HashSet<BentoWidgetId> Hidden { get; init; } = [];
     public Dictionary<BentoWidgetId, BentoWidgetSpan> Spans { get; init; } = [];
 
+    public static readonly IReadOnlyList<BentoWidgetSpan> AllSpans =
+    [
+        new(1, 1), new(2, 1), new(3, 1), new(4, 1),
+        new(1, 2), new(2, 2), new(3, 2), new(4, 2),
+    ];
+
     private static readonly BentoWidgetSpan[] CycleOrder =
     [
         new(1, 1), new(2, 1), new(2, 2), new(3, 2), new(4, 2), new(1, 2), new(3, 1), new(4, 1),
@@ -152,19 +160,45 @@ public sealed record BentoWidgetPreferences
     public BentoWidgetSpan SpanOf(BentoWidgetId id) =>
         Spans.TryGetValue(id, out var s) ? s : id.DefaultSpan();
 
-    public BentoWidgetPreferences ToggleHidden(BentoWidgetId id)
+    public bool IsVisible(BentoWidgetId id) => !Hidden.Contains(id);
+
+    public BentoWidgetPreferences Normalize()
     {
-        var next = new HashSet<BentoWidgetId>(Hidden);
-        if (!next.Add(id)) next.Remove(id);
-        return this with { Hidden = next };
+        var seen = new HashSet<BentoWidgetId>();
+        var list = new List<BentoWidgetId>(BentoWidgetIdExtensions.DefaultOrder.Count);
+        foreach (var id in Order)
+        {
+            if (Enum.IsDefined(id) && seen.Add(id)) list.Add(id);
+        }
+        foreach (var id in BentoWidgetIdExtensions.DefaultOrder)
+        {
+            if (seen.Add(id)) list.Add(id);
+        }
+
+        var hidden = Hidden.Where(Enum.IsDefined).ToHashSet();
+        var spans = new Dictionary<BentoWidgetId, BentoWidgetSpan>();
+        foreach (var (id, span) in Spans)
+        {
+            if (Enum.IsDefined(id)) spans[id] = new BentoWidgetSpan(span.Cols, span.Rows);
+        }
+        return this with { Order = list, Hidden = hidden, Spans = spans };
     }
 
-    public BentoWidgetPreferences ShowAll() => this with { Hidden = [] };
+    public BentoWidgetPreferences ToggleHidden(BentoWidgetId id)
+    {
+        var norm = Normalize();
+        var next = new HashSet<BentoWidgetId>(norm.Hidden);
+        if (!next.Add(id)) next.Remove(id);
+        return norm with { Hidden = next };
+    }
+
+    public BentoWidgetPreferences ShowAll() => Normalize() with { Hidden = [] };
 
     public BentoWidgetPreferences SetSpan(BentoWidgetId id, BentoWidgetSpan span)
     {
-        var next = new Dictionary<BentoWidgetId, BentoWidgetSpan>(Spans) { [id] = span };
-        return this with { Spans = next };
+        var norm = Normalize();
+        var next = new Dictionary<BentoWidgetId, BentoWidgetSpan>(norm.Spans) { [id] = new BentoWidgetSpan(span.Cols, span.Rows) };
+        return norm with { Spans = next };
     }
 
     public BentoWidgetPreferences CycleSpan(BentoWidgetId id)
@@ -173,6 +207,18 @@ public sealed record BentoWidgetPreferences
         var idx = Array.FindIndex(CycleOrder, s => s.Cols == cur.Cols && s.Rows == cur.Rows);
         var nextSpan = CycleOrder[(idx + 1) % CycleOrder.Length];
         return SetSpan(id, nextSpan);
+    }
+
+    public BentoWidgetPreferences MoveInOrder(BentoWidgetId id, int delta)
+    {
+        var norm = Normalize();
+        var list = new List<BentoWidgetId>(norm.Order);
+        var idx = list.IndexOf(id);
+        var target = idx + delta;
+        if (idx < 0 || target < 0 || target >= list.Count) return norm;
+        list.RemoveAt(idx);
+        list.Insert(target, id);
+        return norm with { Order = list };
     }
 
     public BentoWidgetPreferences MoveBy(BentoWidgetId id, int delta, IReadOnlyList<BentoWidgetId> visibleOrder)
@@ -190,32 +236,30 @@ public sealed record BentoWidgetPreferences
     public BentoWidgetPreferences MoveTo(BentoWidgetId source, BentoWidgetId target)
     {
         if (source == target) return this;
-        var list = new List<BentoWidgetId>(Order);
-        foreach (var id in BentoWidgetIdExtensions.DefaultOrder)
-        {
-            if (!list.Contains(id)) list.Add(id);
-        }
+        var norm = Normalize();
+        var list = new List<BentoWidgetId>(norm.Order);
         var srcIdx = list.IndexOf(source);
         var dstIdx = list.IndexOf(target);
-        if (srcIdx < 0 || dstIdx < 0) return this;
+        if (srcIdx < 0 || dstIdx < 0) return norm;
         list.RemoveAt(srcIdx);
         list.Insert(dstIdx, source);
-        return this with { Order = list };
+        return norm with { Order = list };
     }
 }
 
-/// <summary>Exact Mac Bento 5x2 dimensions and Jelly tokens.</summary>
+/// <summary>Exact Mac Bento 5x2 squircle dimensions and Jelly tokens.</summary>
 public static class BentoLayout
 {
-    public const double Padding = 12;
-    public const double Gap = 8;
-    public const double TilePadding = 12;
-    public const double RowHeight = 112;
-    public const double SmallWidth = 144;
-    public const double MinSmallWidth = 116;
-    public const double EditTrayHeight = 44;
-    public const double TrayRowHeight = 88;
-    public static double BodyHeight => (2 * RowHeight) + Gap; // 232
+    public const double Padding = 16;
+    public const double Gap = 12;
+    public const double TilePadding = 16;
+    public const double RowHeight = 132;
+    public const double MinRowHeight = 108;
+    public const double SmallWidth = 168;
+    public const double MinSmallWidth = 128;
+    public const double EditTrayHeight = 48;
+    public const double TrayRowHeight = 96;
+    public static double BodyHeight => (2 * RowHeight) + Gap; // 276
 
     public static double SpanWidth(int cols) => SpanWidth(cols, SmallWidth);
 
@@ -225,10 +269,38 @@ public static class BentoLayout
         return c == 0 ? 0 : (c * colWidth) + ((c - 1) * Gap);
     }
 
-    public static double SpanHeight(int rows)
+    public static double SpanHeight(int rows) => SpanHeight(rows, RowHeight);
+
+    public static double SpanHeight(int rows, double rowHeight)
     {
         var r = Math.Max(0, rows);
-        return r == 0 ? 0 : (r * RowHeight) + ((r - 1) * Gap);
+        return r == 0 ? 0 : (r * rowHeight) + ((r - 1) * Gap);
+    }
+
+    public static double EffectiveRowHeight(double stripHeight, double maxPanelHeight, bool customizing = false, bool trayRow = false)
+    {
+        if (PanelHeight(stripHeight, RowHeight, customizing, trayRow) <= maxPanelHeight) return RowHeight;
+        var chrome = stripHeight + (2 * Padding)
+            + (trayRow ? Gap + TrayRowHeight : 0)
+            + (customizing ? Gap + EditTrayHeight : 0);
+        var availableBody = Math.Max(0, maxPanelHeight - chrome - Gap);
+        var candidate = Math.Floor(availableBody / 2.0);
+        return Math.Clamp(candidate, MinRowHeight, RowHeight);
+    }
+
+    public static BentoWidgetSpan SpanFromCornerDrag(
+        double baseWidth,
+        double baseHeight,
+        double deltaX,
+        double deltaY,
+        double colWidth = SmallWidth,
+        double rowHeight = RowHeight)
+    {
+        var stepX = Math.Max(40.0, colWidth) + Gap;
+        var stepY = Math.Max(40.0, rowHeight) + Gap;
+        var cols = Math.Clamp((int)Math.Round((baseWidth + deltaX + Gap) / stepX, MidpointRounding.AwayFromZero), 1, 4);
+        var rows = Math.Clamp((int)Math.Round((baseHeight + deltaY + Gap) / stepY, MidpointRounding.AwayFromZero), 1, 2);
+        return new BentoWidgetSpan(cols, rows);
     }
 
     public static double EffectiveColumnWidth(int gridColumns, double maxPanelWidth, bool customizing = false)
@@ -250,7 +322,10 @@ public static class BentoLayout
     }
 
     public static double PanelHeight(double stripHeight, bool customizing = false, bool trayRow = false) =>
-        stripHeight + (2 * Padding) + BodyHeight
+        PanelHeight(stripHeight, RowHeight, customizing, trayRow);
+
+    public static double PanelHeight(double stripHeight, double rowHeight, bool customizing = false, bool trayRow = false) =>
+        stripHeight + (2 * Padding) + SpanHeight(2, rowHeight)
         + (trayRow ? Gap + TrayRowHeight : 0)
         + (customizing ? Gap + EditTrayHeight : 0);
 }

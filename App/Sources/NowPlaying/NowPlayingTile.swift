@@ -126,10 +126,10 @@ struct NowPlayingTile: View {
 
     /// 1×1 (inner 120 × 88)
     private var compactBody: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             headerRow(showAppName: false)
-            HStack(spacing: 8) {
-                artwork(size: 26, radius: 5)
+            HStack(spacing: 10) {
+                artwork(size: 32, radius: 8)
                 VStack(alignment: .leading, spacing: 0) {
                     MarqueeText(
                         text: track.title,
@@ -332,13 +332,13 @@ struct NowPlayingTile: View {
         HStack(spacing: 4) {
             Text("NOW PLAYING")
                 .font(Tokens.Typography.tileLabel)
-                .tracking(0.4)
+                .tracking(0.75)
                 .foregroundStyle(Tokens.textSecondary)
                 .lineLimit(1)
             Spacer(minLength: 4)
             if showAppName, let appName = track.appName, !appName.isEmpty {
                 Text(appName)
-                    .font(Tokens.Typography.caption)
+                    .font(Tokens.Typography.monoMeta)
                     .foregroundStyle(Tokens.textMuted)
                     .lineLimit(1)
             }
@@ -349,11 +349,13 @@ struct NowPlayingTile: View {
                 Image(systemName: "pip.enter")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Tokens.textSecondary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
+                    .frame(width: 24, height: 24)
+                    .background(Circle().fill(Tokens.Fill.pill))
+                    .overlay(Circle().stroke(Tokens.Border.hairline, lineWidth: 0.6))
+                    .contentShape(Circle())
             }
-            .buttonStyle(.plain)
-            .padding(.vertical, -6)
+            .buttonStyle(TactileButtonStyle())
+            .padding(.vertical, -4)
             .help("Float mini player")
             .accessibilityLabel("Float mini player")
         }
@@ -390,7 +392,7 @@ struct NowPlayingTile: View {
                     Spacer(minLength: 4)
                     Text(FloatingNowPlayingLayout.timeString(progress.duration))
                 }
-                .font(.system(size: 10))
+                .font(Tokens.Typography.monoMeta)
                 .monospacedDigit()
                 .foregroundStyle(Tokens.textMuted)
             }
@@ -404,12 +406,12 @@ struct NowPlayingTile: View {
         } label: {
             Image(systemName: track.isPlaying ? "pause.fill" : "play.fill")
                 .font(.system(size: iconSize, weight: .bold))
-                .foregroundStyle(Tokens.textPrimary)
+                .foregroundStyle(Tokens.notchBg)
                 .frame(width: diameter, height: diameter)
-                .background(Circle().fill(accent.opacity(0.24)))
-                .overlay(Circle().stroke(accent.opacity(0.45), lineWidth: 1))
+                .background(Circle().fill(Tokens.textPrimary))
+                .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 0.75))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileButtonStyle())
         .accessibilityLabel(NowPlayingFormat.playPauseLabel(track))
     }
 
@@ -463,7 +465,7 @@ struct NowPlayingTile: View {
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileButtonStyle(scale: 0.92))
         .accessibilityLabel(label)
     }
 }

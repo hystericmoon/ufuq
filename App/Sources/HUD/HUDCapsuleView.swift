@@ -23,6 +23,7 @@ struct HUDCapsuleView: View {
                 ZStack(alignment: .leading) {
                     Capsule()
                         .fill(Tokens.Fill.track)
+                        .overlay(Capsule().stroke(Tokens.Border.solidHairline, lineWidth: 0.6))
                     Capsule()
                         .fill(reading.isMuted ? Tokens.textMuted : Tokens.textPrimary)
                         .frame(width: max(0, geo.size.width * fillFraction))
@@ -32,10 +33,11 @@ struct HUDCapsuleView: View {
             .frame(height: 6)
 
             Text(reading.isMuted ? "Muted" : "\(reading.percent)%")
-                .font(Tokens.Typography.caption)
+                .font(Tokens.Typography.monoMeta)
                 .monospacedDigit()
+                .contentTransition(.numericText())
                 .foregroundStyle(reading.isMuted ? Tokens.textMuted : Tokens.textSecondary)
-                .frame(minWidth: 34, alignment: .trailing)
+                .frame(minWidth: 36, alignment: .trailing)
         }
         .padding(.horizontal, 18)
         .padding(.top, topInset + 2)

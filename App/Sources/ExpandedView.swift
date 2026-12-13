@@ -221,23 +221,32 @@ struct ExpandedView: View {
                     } label: {
                         ZStack(alignment: .topTrailing) {
                             Image(systemName: tray.isRowShown ? "tray.and.arrow.down.fill" : "tray.fill")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(tray.isRowShown ? resolvedAccent : Tokens.textSecondary)
-                                .frame(width: 28, height: 28)
-                                .contentShape(Rectangle())
+                                .frame(width: 24, height: 22)
+                                .background(
+                                    Capsule().fill(tray.isRowShown ? resolvedAccent.opacity(0.16) : Tokens.Fill.pill)
+                                )
+                                .overlay(
+                                    Capsule().stroke(
+                                        tray.isRowShown ? resolvedAccent.opacity(0.35) : Tokens.Border.hairline,
+                                        lineWidth: 0.65
+                                    )
+                                )
+                                .contentShape(Capsule())
                             if !tray.items.isEmpty {
                                 Text("\(min(tray.items.count, 99))")
-                                    .font(.system(size: 9, weight: .bold))
+                                    .font(.system(size: 8.5, weight: .bold))
                                     .monospacedDigit()
                                     .foregroundStyle(Tokens.notchBg)
-                                    .padding(.horizontal, 4)
-                                    .frame(minWidth: 14, minHeight: 14)
+                                    .padding(.horizontal, 3.5)
+                                    .frame(minWidth: 13, minHeight: 13)
                                     .background(Capsule().fill(resolvedAccent))
-                                    .offset(x: 2, y: 1)
+                                    .offset(x: 4, y: -3)
                             }
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(TactileButtonStyle())
                     .help(tray.isRowShown ? "Hide file shelf" : "Show file shelf")
                     .accessibilityLabel(tray.isRowShown ? "Hide file shelf" : "Show file shelf")
 
@@ -245,13 +254,22 @@ struct ExpandedView: View {
                         FeedbackEngine.shared.trigger(.widgetToggle)
                         isCustomizing.wrappedValue.toggle()
                     } label: {
-                        Image(systemName: isCustomizing.wrappedValue ? "checkmark.circle.fill" : "slider.horizontal.3")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(isCustomizing.wrappedValue ? resolvedAccent : Tokens.textSecondary)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
+                        Image(systemName: isCustomizing.wrappedValue ? "checkmark" : "slider.horizontal.3")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(isCustomizing.wrappedValue ? Tokens.notchBg : Tokens.textSecondary)
+                            .frame(width: 24, height: 22)
+                            .background(
+                                Capsule().fill(isCustomizing.wrappedValue ? Tokens.textPrimary : Tokens.Fill.pill)
+                            )
+                            .overlay(
+                                Capsule().stroke(
+                                    isCustomizing.wrappedValue ? Color.white.opacity(0.35) : Tokens.Border.hairline,
+                                    lineWidth: 0.65
+                                )
+                            )
+                            .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(TactileButtonStyle())
                     .help(isCustomizing.wrappedValue ? "Done customizing widgets" : "Customize widgets")
                     .accessibilityLabel(isCustomizing.wrappedValue ? "Done customizing widgets" : "Customize widgets")
                 }
@@ -288,7 +306,7 @@ struct ExpandedView: View {
                     let isDragged = editing && draggedWidget == placement.widget
                     let drawX = isDragged ? (dragStartFrame?.minX ?? rect.minX) + dragTranslation.width : rect.minX
                     let drawY = isDragged ? (dragStartFrame?.minY ?? rect.minY) + dragTranslation.height : rect.minY
-                    let tileRadius = max(8, CGFloat(resolvedShapeStyle.expandedRadius) - BentoLayout.padding)
+                    let tileRadius = max(12, CGFloat(resolvedShapeStyle.expandedRadius) - BentoLayout.padding)
 
                     tile(tileID, width: rect.width, height: rect.height) {
                         gridTileView(for: placement)
@@ -630,47 +648,63 @@ struct ExpandedView: View {
         }
     }
 
+    private func tileActiveHighlight(_ id: BentoTileID) -> Color? {
+        switch id {
+        case .transcribe where content.transcribeActive:
+            return Tokens.stateCritical
+        case .agents:
+            if content.agents.contains(where: { $0.state == .waiting }) {
+                return Tokens.stateWarning
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+
     private func tile<Content: View>(
         _ id: BentoTileID, width: CGFloat, height: CGFloat, @ViewBuilder content: () -> Content
     ) -> some View {
-        let tileRadius = max(8, CGFloat(resolvedShapeStyle.expandedRadius) - BentoLayout.padding)
-        let shape = RoundedRectangle(cornerRadius: tileRadius, style: .continuous)
-        let rimOpacity = resolvedSurface == .glass ? 0.08 * resolvedGlassAmount : 0
-        return content()
-            .padding(BentoLayout.tilePadding)
-            .frame(width: width, height: height, alignment: .topLeading)
-            .background(shape.fill(resolvedSurface == .solid ? Tokens.cardBg : Tokens.Fill.tile))
-            .overlay(shape.stroke(Color.white.opacity(rimOpacity), lineWidth: 0.75))
-            .overlay(shape.stroke(Tokens.textPrimary, lineWidth: 2).opacity(keyFocus == id ? 1 : 0))
-            .contentShape(shape)
-            .modifier(TileFocus(
-                enabled: focusable, id: id, keyFocus: $keyFocus, voiceOverFocus: $voiceOverFocus,
-                onSpace: {
-                    guard id == .nowPlaying, let track = self.content.nowPlaying,
-                          let command = NowPlayingFormat.command(for: .space, track: track, at: self.content.now)
-                    else { return .ignored }
+        let tileRadius = max(12, CGFloat(resolvedShapeStyle.expandedRadius) - BentoLayout.padding)
+        return OpticalTileContainer(
+            radius: tileRadius,
+            isGlass: resolvedSurface == .glass,
+            glassAmount: resolvedGlassAmount,
+            isFocused: keyFocus == id,
+            activeHighlight: tileActiveHighlight(id)
+        ) {
+            content()
+                .padding(BentoLayout.tilePadding)
+                .frame(width: width, height: height, alignment: .topLeading)
+        }
+        .modifier(TileFocus(
+            enabled: focusable, id: id, keyFocus: $keyFocus, voiceOverFocus: $voiceOverFocus,
+            onSpace: {
+                guard id == .nowPlaying, let track = self.content.nowPlaying,
+                      let command = NowPlayingFormat.command(for: .space, track: track, at: self.content.now)
+                else { return .ignored }
+                NowPlayingControl.send(command)
+                return .handled
+            },
+            onArrow: { delta in
+                if id == .nowPlaying, let track = self.content.nowPlaying,
+                   let command = NowPlayingFormat.command(
+                       for: delta < 0 ? .left : .right, track: track, at: self.content.now) {
                     NowPlayingControl.send(command)
                     return .handled
-                },
-                onArrow: { delta in
-                    if id == .nowPlaying, let track = self.content.nowPlaying,
-                       let command = NowPlayingFormat.command(
-                           for: delta < 0 ? .left : .right, track: track, at: self.content.now) {
-                        NowPlayingControl.send(command)
-                        return .handled
-                    }
-                    return move(from: id, by: delta)
-                },
-                onReturn: {
-                    if id == .meetings,
-                       let meeting = self.content.meeting,
-                       meeting.canJoin(at: self.content.now),
-                       let url = meeting.joinURL {
-                        NSWorkspace.shared.open(url)
-                        return .handled
-                    }
-                    return .ignored
-                }))
+                }
+                return move(from: id, by: delta)
+            },
+            onReturn: {
+                if id == .meetings,
+                   let meeting = self.content.meeting,
+                   meeting.canJoin(at: self.content.now),
+                   let url = meeting.joinURL {
+                    NSWorkspace.shared.open(url)
+                    return .handled
+                }
+                return .ignored
+            }))
     }
 
     private func requestFocus() {
@@ -750,10 +784,12 @@ struct PanelBody: View {
     }
 
     var body: some View {
-        let rimOpacity = surface == .glass ? 0.14 * UfuqGlassMix.clamp(glassAmount) : 0
+        let rimIntensity = surface == .glass ? max(0.35, UfuqGlassMix.clamp(glassAmount)) : 0.25
         fill
-            .overlay(shape.stroke(Color.white.opacity(rimOpacity), lineWidth: 0.75))
+            .overlay(shape.stroke(OpticalRim.shellStroke(intensity: rimIntensity), lineWidth: 0.9))
             .overlay(shape.stroke(Tokens.textMuted, lineWidth: bordered ? 1 : 0))
+            .clipShape(shape)
+            .mask(shape)
     }
 
     @ViewBuilder
@@ -767,6 +803,7 @@ struct PanelBody: View {
                 Color.clear
                     .glassEffect(.regular.tint(Tokens.Fill.glassTint), in: shape)
                     .overlay(shape.fill(blackOverlay))
+                    .clipShape(shape)
             } else {
                 material
             }
@@ -877,12 +914,13 @@ private struct DirectEditTrayBar: View {
                     next.hidden.removeAll()
                     onUpdate(next)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactileButtonStyle())
                 .font(Tokens.Typography.caption)
                 .foregroundStyle(accent)
                 .padding(.horizontal, 9)
-                .frame(height: 28)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(accent.opacity(0.14)))
+                .frame(height: 26)
+                .background(Capsule().fill(accent.opacity(0.14)))
+                .overlay(Capsule().stroke(accent.opacity(0.30), lineWidth: 0.65))
                 .accessibilityLabel("Show all hidden widgets")
             }
 
@@ -890,28 +928,33 @@ private struct DirectEditTrayBar: View {
                 FeedbackEngine.shared.trigger(.widgetToggle)
                 onUpdate(.default)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TactileButtonStyle())
             .font(Tokens.Typography.caption)
             .foregroundStyle(Tokens.textSecondary)
             .padding(.horizontal, 9)
-            .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tokens.Fill.tile))
+            .frame(height: 26)
+            .background(Capsule().fill(Tokens.Fill.pill))
+            .overlay(Capsule().stroke(Tokens.Border.hairline, lineWidth: 0.65))
             .accessibilityLabel("Reset widget layout to default")
 
             Button("Done", action: onDone)
-                .buttonStyle(.plain)
+                .buttonStyle(TactileButtonStyle())
                 .font(Tokens.Typography.value)
                 .foregroundStyle(Tokens.notchBg)
                 .padding(.horizontal, 12)
-                .frame(height: 28)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(accent))
+                .frame(height: 26)
+                .background(Capsule().fill(Tokens.textPrimary))
                 .accessibilityLabel("Done customizing widgets")
         }
         .padding(.horizontal, 10)
         .frame(height: BentoLayout.editTrayHeight)
         .background(
             RoundedRectangle(cornerRadius: max(8, CGFloat(AppSettings.shapeStyle.expandedRadius) - BentoLayout.padding), style: .continuous)
-                .fill(Tokens.Fill.tile.opacity(0.72))
+                .fill(Tokens.Fill.tile)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: max(8, CGFloat(AppSettings.shapeStyle.expandedRadius) - BentoLayout.padding), style: .continuous)
+                .stroke(Tokens.Border.hairline, lineWidth: 0.75)
         )
     }
 }
@@ -923,22 +966,23 @@ private struct TileLabel: View {
     @Environment(\.bentoEditMode) private var isBentoEditing
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(title.uppercased())
                 .font(Tokens.Typography.tileLabel)
-                .tracking(0.4)
+                .tracking(0.75)
                 .foregroundStyle(Tokens.textSecondary)
                 .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 4)
+            Spacer(minLength: 6)
             if let trailing {
                 Text(trailing)
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(Tokens.textSecondary)
+                    .font(Tokens.Typography.monoMeta)
+                    .monospacedDigit()
+                    .foregroundStyle(Tokens.textMuted)
                     .lineLimit(1)
             }
         }
         .padding(.trailing, isBentoEditing ? 56 : 0)
-        .frame(minHeight: 16)
+        .frame(minHeight: 18)
     }
 }
 
@@ -952,7 +996,7 @@ struct PrayerTile: View {
     var rows: Int = 2
 
     var body: some View {
-        VStack(alignment: .leading, spacing: rows == 1 ? 4 : 8) {
+        VStack(alignment: .leading, spacing: rows == 1 ? 6 : 10) {
             TileLabel(title: "Prayer", trailing: cols >= 2 ? snapshot?.locationName : nil)
             if let snapshot {
                 if rows == 1 && cols == 1 {
@@ -965,7 +1009,7 @@ struct PrayerTile: View {
                     largeSplitBody(snapshot)
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
-                        countdown(snapshot, size: 42)
+                        countdown(snapshot, size: 46)
                         if let nextSlot = snapshot.today.first(where: { $0.prayer == snapshot.nextSlot }) {
                             Text("Next at \(PrayerFormat.clock(nextSlot.time, in: snapshot.timeZone))")
                                 .font(Tokens.Typography.caption)
@@ -974,7 +1018,7 @@ struct PrayerTile: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    timesGrid(snapshot, columns: 2, rowHeight: 23)
+                    timesGrid(snapshot, columns: 2, rowHeight: 27)
                 }
             } else {
                 Spacer(minLength: 0)
@@ -993,8 +1037,10 @@ struct PrayerTile: View {
                 .font(Tokens.Typography.caption)
                 .foregroundStyle(accent)
             Text(Self.countdownText(snapshot.next.remaining(from: now)))
-                .font(.system(size: 22, weight: .bold))
+                .font(.system(size: 26, weight: .bold, design: .rounded))
+                .tracking(-0.6)
                 .monospacedDigit()
+                .contentTransition(.numericText())
                 .foregroundStyle(Tokens.textPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
@@ -1091,8 +1137,10 @@ struct PrayerTile: View {
                 .font(size >= 36 ? Tokens.Typography.collapsed : Tokens.Typography.caption)
                 .foregroundStyle(accent)
             Text(Self.countdownText(remaining))
-                .font(.system(size: size, weight: .semibold))
+                .font(.system(size: size, weight: .semibold, design: .rounded))
+                .tracking(size >= 36 ? -1.2 : -0.6)
                 .monospacedDigit()
+                .contentTransition(.numericText())
                 .foregroundStyle(Tokens.textPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -1136,11 +1184,14 @@ struct PrayerTile: View {
                 .lineLimit(1)
                 .fixedSize() // a time must never truncate ("17:…")
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 7)
         .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
         .background(
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(isNext ? accent.opacity(0.18) : Color.clear))
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isNext ? accent.opacity(0.16) : Color.clear))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(isNext ? accent.opacity(0.32) : Color.clear, lineWidth: 0.7))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(name) \(time)")
         .accessibilityValue(isNext ? "next" : "")
@@ -1352,29 +1403,29 @@ private struct AIMiniCardView: View {
                             .rotationEffect(.degrees(-90))
                     }
                     Text(ringText)
-                        .font(.system(size: 8.5, weight: .bold))
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .minimumScaleFactor(0.6)
                         .lineLimit(1)
                         .foregroundStyle(row.isUnavailable ? Tokens.textMuted : Tokens.textPrimary)
                         .padding(.horizontal, 2)
                 }
-                .frame(width: 26, height: 26)
+                .frame(width: 32, height: 32)
 
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(row.name)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(Tokens.textPrimary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                     if row.isBetaSource {
                         Text("Beta source")
-                            .font(.system(size: 9))
+                            .font(.system(size: 10))
                             .foregroundStyle(Tokens.textMuted)
                             .lineLimit(1)
                     } else if level >= .warning {
                         Text(level == .critical ? "Near limit" : "High usage")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(ringColor)
                             .lineLimit(1)
                     }
@@ -1383,16 +1434,16 @@ private struct AIMiniCardView: View {
             }
             Spacer(minLength: 0)
             Text(summaryLine)
-                .font(.system(size: 10.5))
+                .font(.system(size: 11.5))
                 .monospacedDigit()
                 .foregroundStyle(level >= .warning ? ringColor : (row.isUnavailable ? Tokens.textMuted : Tokens.textSecondary))
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.045)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.045)))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.name + (row.isBetaSource ? ", beta source" : ""))
         .accessibilityValue(row.accessibilityValue.isEmpty ? "\(percent) percent. \(row.detail)" : row.accessibilityValue)
@@ -1489,16 +1540,16 @@ private struct AIRowView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(cardSurface ? 8 : 0)
+        .padding(cardSurface ? 10 : 0)
         .frame(
-            minHeight: compact ? 28 : (cardSurface ? 56 : 36),
+            minHeight: compact ? 32 : (cardSurface ? 64 : 40),
             maxHeight: fillHeight ? .infinity : nil,
             alignment: .center
         )
         .background(
             Group {
                 if cardSurface {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.04))
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.045))
                 }
             }
         )
@@ -1727,7 +1778,7 @@ struct ClipboardTile: View {
                         .lineLimit(1)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1890,15 +1941,19 @@ private struct PeerEnvironmentSwitcher: View {
             Text(title)
                 .font(.system(size: 9.5, weight: selected ? .semibold : .medium))
                 .lineLimit(1)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
                 .background(
                     Capsule()
-                        .fill(selected ? Color.accentColor.opacity(0.24) : Color.primary.opacity(0.08))
+                        .fill(selected ? Color.white.opacity(0.16) : Tokens.Fill.pill)
+                )
+                .overlay(
+                    Capsule()
+                        .stroke(selected ? Color.white.opacity(0.28) : Tokens.Border.hairline, lineWidth: 0.6)
                 )
                 .foregroundStyle(selected ? Tokens.textPrimary : Tokens.textSecondary)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileButtonStyle())
     }
 }
 
@@ -1919,33 +1974,38 @@ private struct AgentRow: View {
         Button {
             AgentTileFormat.open(session.appBundleID)
         } label: {
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(session.state == .waiting ? Tokens.stateWarning : (session.state == .running ? Tokens.accent : Tokens.textMuted))
-                    .frame(width: 5, height: 5)
-                    .accessibilityHidden(true)
+            HStack(spacing: 6) {
+                if session.state == .running {
+                    MatrixWorkingGlyph(color: Tokens.providerAntigravity, dotSize: 2.5, spacing: 1.5, active: true)
+                } else {
+                    Circle()
+                        .fill(session.state == .waiting ? Tokens.stateWarning : Tokens.textMuted)
+                        .frame(width: 5, height: 5)
+                        .accessibilityHidden(true)
+                }
                 Text(session.title)
                     .font(Tokens.Typography.value)
                     .foregroundStyle(Tokens.textPrimary)
                     .lineLimit(1)
                 if showAppName, let app = AgentTileFormat.appName(session.appBundleID) {
                     Text(app)
-                        .font(.system(size: 10))
+                        .font(Tokens.Typography.monoMeta)
                         .foregroundStyle(Tokens.textMuted)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 Text(word)
-                    .font(Tokens.Typography.caption)
+                    .font(Tokens.Typography.monoMeta)
                     .monospacedDigit()
+                    .contentTransition(.numericText())
                     .foregroundStyle(session.state == .waiting ? Tokens.stateWarning : Tokens.textSecondary)
                     .lineLimit(1)
                     .fixedSize()
             }
-            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileButtonStyle())
         .disabled(session.appBundleID == nil)
         .accessibilityLabel(label)
     }
@@ -2087,7 +2147,7 @@ private struct ActionsRow: View {
                         .truncationMode(.middle)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -322,10 +322,10 @@ final class DroppyUpgradeMacTests: XCTestCase {
     }
 
     func testBentoLayoutShelfHeightMatchesConstant() {
-        XCTAssertEqual(BentoLayout.trayRowHeight, 88)
+        XCTAssertEqual(BentoLayout.trayRowHeight, 96)
         let plain = BentoLayout.height(stripHeight: 32, trayRow: false)
         let withShelf = BentoLayout.height(stripHeight: 32, trayRow: true)
-        XCTAssertEqual(withShelf - plain, BentoLayout.gap + 88)
+        XCTAssertEqual(withShelf - plain, BentoLayout.gap + 96)
     }
 
     func testFloatingNowPlayingClampsOriginWithinVisibleFrame() {

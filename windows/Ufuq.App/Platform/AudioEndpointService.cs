@@ -13,12 +13,12 @@ internal static class AudioEndpointService
     private static IAudioEndpointVolume? _speakerEp;
     private static IMMDevice? _micDevice;
     private static IAudioEndpointVolume? _micEp;
-    private static bool _speakerDirty = true;
-    private static bool _micDirty = true;
+    private static volatile bool _speakerDirty = true;
+    private static volatile bool _micDirty = true;
     private static NotificationClient? _notifyClient;
     private static VolumeCallback? _volumeCallback;
-    private static Action<double, bool>? _volumeHandler;
-    private static bool _volumeCallbackRegistered;
+    private static volatile Action<double, bool>? _volumeHandler;
+    private static volatile bool _volumeCallbackRegistered;
 
     [ComImport]
     [Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
@@ -29,11 +29,11 @@ internal static class AudioEndpointService
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMNotificationClient
     {
-        [PreserveSig] int OnDeviceStateChanged([MarshalAs(UnmanagedType.LPWStr)] string pwstrDeviceId, uint dwNewState);
-        [PreserveSig] int OnDeviceAdded([MarshalAs(UnmanagedType.LPWStr)] string pwstrDeviceId);
-        [PreserveSig] int OnDeviceRemoved([MarshalAs(UnmanagedType.LPWStr)] string pwstrDeviceId);
+        [PreserveSig] int OnDeviceStateChanged([MarshalAs(UnmanagedType.LPWStr)] string? pwstrDeviceId, uint dwNewState);
+        [PreserveSig] int OnDeviceAdded([MarshalAs(UnmanagedType.LPWStr)] string? pwstrDeviceId);
+        [PreserveSig] int OnDeviceRemoved([MarshalAs(UnmanagedType.LPWStr)] string? pwstrDeviceId);
         [PreserveSig] int OnDefaultDeviceChanged(int flow, int role, [MarshalAs(UnmanagedType.LPWStr)] string? pwstrDefaultDeviceId);
-        [PreserveSig] int OnPropertyValueChanged([MarshalAs(UnmanagedType.LPWStr)] string pwstrDeviceId, IntPtr key);
+        [PreserveSig] int OnPropertyValueChanged([MarshalAs(UnmanagedType.LPWStr)] string? pwstrDeviceId, IntPtr key);
     }
 
     [ComImport]
@@ -49,11 +49,11 @@ internal static class AudioEndpointService
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDeviceEnumerator
     {
-        int EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr ppDevices);
-        int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppEndpoint);
-        int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string pwstrId, out IMMDevice ppDevice);
-        int RegisterEndpointNotificationCallback(IMMNotificationClient pClient);
-        int UnregisterEndpointNotificationCallback(IMMNotificationClient pClient);
+        [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr ppDevices);
+        [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppEndpoint);
+        [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string pwstrId, out IMMDevice ppDevice);
+        [PreserveSig] int RegisterEndpointNotificationCallback(IMMNotificationClient pClient);
+        [PreserveSig] int UnregisterEndpointNotificationCallback(IMMNotificationClient pClient);
     }
 
     [ComImport]
@@ -61,7 +61,7 @@ internal static class AudioEndpointService
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDevice
     {
-        int Activate(ref Guid id, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+        [PreserveSig] int Activate(ref Guid id, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
     }
 
     [ComImport]
@@ -69,29 +69,39 @@ internal static class AudioEndpointService
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IAudioEndpointVolume
     {
-        int RegisterControlChangeNotify(IAudioEndpointVolumeCallback pNotify);
-        int UnregisterControlChangeNotify(IAudioEndpointVolumeCallback pNotify);
-        int GetChannelCount(out uint pnChannelCount);
-        int SetMasterVolumeLevel(float fLevelDB, ref Guid pguidEventContext);
-        int SetMasterVolumeLevelScalar(float fLevel, ref Guid pguidEventContext);
-        int GetMasterVolumeLevel(out float pfLevelDB);
-        int GetMasterVolumeLevelScalar(out float pfLevel);
-        int SetChannelVolumeLevel(uint nChannel, float fLevelDB, ref Guid pguidEventContext);
-        int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
-        int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, ref Guid pguidEventContext);
-        int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
-        int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid pguidEventContext);
-        int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
+        [PreserveSig] int RegisterControlChangeNotify(IAudioEndpointVolumeCallback pNotify);
+        [PreserveSig] int UnregisterControlChangeNotify(IAudioEndpointVolumeCallback pNotify);
+        [PreserveSig] int GetChannelCount(out uint pnChannelCount);
+        [PreserveSig] int SetMasterVolumeLevel(float fLevelDB, ref Guid pguidEventContext);
+        [PreserveSig] int SetMasterVolumeLevelScalar(float fLevel, ref Guid pguidEventContext);
+        [PreserveSig] int GetMasterVolumeLevel(out float pfLevelDB);
+        [PreserveSig] int GetMasterVolumeLevelScalar(out float pfLevel);
+        [PreserveSig] int SetChannelVolumeLevel(uint nChannel, float fLevelDB, ref Guid pguidEventContext);
+        [PreserveSig] int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, ref Guid pguidEventContext);
+        [PreserveSig] int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
+        [PreserveSig] int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
+        [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid pguidEventContext);
+        [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
     }
 
     [ComVisible(true)]
     [ClassInterface(ClassInterfaceType.None)]
     private sealed class NotificationClient : IMMNotificationClient
     {
-        public int OnDeviceStateChanged(string pwstrDeviceId, uint dwNewState) => 0;
-        public int OnDeviceAdded(string pwstrDeviceId) => 0;
-        public int OnDeviceRemoved(string pwstrDeviceId) => 0;
-        public int OnPropertyValueChanged(string pwstrDeviceId, IntPtr key) => 0;
+        public int OnDeviceStateChanged(string? pwstrDeviceId, uint dwNewState)
+        {
+            _speakerDirty = true;
+            _micDirty = true;
+            return 0;
+        }
+        public int OnDeviceAdded(string? pwstrDeviceId) => 0;
+        public int OnDeviceRemoved(string? pwstrDeviceId)
+        {
+            _speakerDirty = true;
+            _micDirty = true;
+            return 0;
+        }
+        public int OnPropertyValueChanged(string? pwstrDeviceId, IntPtr key) => 0;
 
         public int OnDefaultDeviceChanged(int flow, int role, string? pwstrDefaultDeviceId)
         {
@@ -115,46 +125,85 @@ internal static class AudioEndpointService
             {
                 var muted = Marshal.ReadInt32(pNotify, 16) != 0;
                 var volume = BitConverter.Int32BitsToSingle(Marshal.ReadInt32(pNotify, 20));
-                _volumeHandler?.Invoke(Math.Clamp(volume, 0f, 1f), muted);
+                if (!float.IsFinite(volume)) return 0;
+                var handler = _volumeHandler;
+                handler?.Invoke(Math.Clamp(volume, 0f, 1f), muted);
             }
             catch { }
             return 0;
         }
     }
 
+    /// <summary>
+    /// CoreAudio COM objects and callbacks run exclusively on MTA threads so UI STA apartment
+    /// messages and cross-apartment RCW teardown never race or throw RPC_E_WRONG_THREAD.
+    /// </summary>
+    private static T RunOnMta<T>(Func<T> action, T fallback)
+    {
+        if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
+        {
+            try { return action(); }
+            catch { return fallback; }
+        }
+        try
+        {
+            var task = Task.Run(action);
+            return task.Wait(1000) ? task.Result : fallback;
+        }
+        catch
+        {
+            return fallback;
+        }
+    }
+
     public static bool SetSpeakerVolumeCallback(Action<double, bool>? handler)
     {
-        lock (LockObj)
+        return RunOnMta(() =>
         {
-            _volumeHandler = handler;
-            if (handler is null)
+            lock (LockObj)
             {
-                UnregisterVolumeCallbackLocked();
-                return false;
+                _volumeHandler = handler;
+                if (handler is null)
+                {
+                    UnregisterVolumeCallbackLocked();
+                    return false;
+                }
+                return EnsureSpeakerCallbackLocked();
             }
-            return EnsureSpeakerCallbackLocked();
-        }
+        }, false);
     }
 
     public static bool EnsureSpeakerBound()
     {
-        lock (LockObj)
+        return RunOnMta(() =>
         {
-            if (_speakerDirty || _speakerEp is null)
+            lock (LockObj)
             {
-                GetOrCreateEndpointLocked(capture: false);
+                try
+                {
+                    if (_speakerDirty || _speakerEp is null)
+                    {
+                        GetOrCreateEndpointLocked(capture: false);
+                    }
+                    return _volumeCallbackRegistered;
+                }
+                catch
+                {
+                    ReleaseEndpointLocked(capture: false);
+                    return false;
+                }
             }
-            return _volumeCallbackRegistered;
-        }
+        }, false);
     }
 
     public static (double? Volume, bool? Muted) ReadSpeaker()
     {
         return WithEndpoint(capture: false, ep =>
         {
-            ep.GetMasterVolumeLevelScalar(out var vol);
-            ep.GetMute(out var muted);
-            return ((double?)Math.Clamp(vol, 0f, 1f), (bool?)muted);
+            if (ep.GetMasterVolumeLevelScalar(out var vol) != 0) throw new COMException("GetMasterVolumeLevelScalar failed");
+            if (ep.GetMute(out var muted) != 0) throw new COMException("GetMute failed");
+            var safeVol = float.IsFinite(vol) ? (double?)Math.Clamp(vol, 0f, 1f) : null;
+            return (safeVol, (bool?)muted);
         }, (null, null));
     }
 
@@ -163,7 +212,8 @@ internal static class AudioEndpointService
         return WithEndpoint(capture: false, ep =>
         {
             var ctx = Guid.Empty;
-            ep.SetMasterVolumeLevelScalar((float)Math.Clamp(level, 0.0, 1.0), ref ctx);
+            var hr = ep.SetMasterVolumeLevelScalar((float)Math.Clamp(level, 0.0, 1.0), ref ctx);
+            if (hr != 0) throw new COMException("SetMasterVolumeLevelScalar failed", hr);
             return true;
         }, false);
     }
@@ -172,9 +222,9 @@ internal static class AudioEndpointService
     {
         return WithEndpoint(capture: false, ep =>
         {
-            ep.GetMute(out var muted);
+            if (ep.GetMute(out var muted) != 0) throw new COMException("GetMute failed");
             var ctx = Guid.Empty;
-            ep.SetMute(!muted, ref ctx);
+            if (ep.SetMute(!muted, ref ctx) != 0) throw new COMException("SetMute failed");
             return true;
         }, false);
     }
@@ -183,7 +233,7 @@ internal static class AudioEndpointService
     {
         return WithEndpoint(capture: true, ep =>
         {
-            ep.GetMute(out var muted);
+            if (ep.GetMute(out var muted) != 0) throw new COMException("GetMute failed");
             return (true, muted);
         }, (false, false));
     }
@@ -192,56 +242,54 @@ internal static class AudioEndpointService
     {
         return WithEndpoint(capture: true, ep =>
         {
-            ep.GetMute(out var muted);
+            if (ep.GetMute(out var muted) != 0) throw new COMException("GetMute failed");
             var ctx = Guid.Empty;
-            ep.SetMute(!muted, ref ctx);
+            if (ep.SetMute(!muted, ref ctx) != 0) throw new COMException("SetMute failed");
             return true;
         }, false);
     }
 
     public static void ReleaseAll()
     {
-        lock (LockObj)
+        _volumeHandler = null;
+        _ = RunOnMta(() =>
         {
-            _volumeHandler = null;
-            ReleaseEndpointLocked(capture: false);
-            ReleaseEndpointLocked(capture: true);
-            if (_enumerator is not null)
+            lock (LockObj)
             {
-                if (_notifyClient is not null)
-                {
-                    try { _enumerator.UnregisterEndpointNotificationCallback(_notifyClient); } catch { }
-                    _notifyClient = null;
-                }
-                ReleaseCom(ref _enumerator);
+                ReleaseEndpointLocked(capture: false);
+                ReleaseEndpointLocked(capture: true);
+                ReleaseEnumeratorLocked();
             }
-        }
+            return true;
+        }, false);
     }
 
     private static T WithEndpoint<T>(bool capture, Func<IAudioEndpointVolume, T> action, T fallback)
     {
-        lock (LockObj)
+        return RunOnMta(() =>
         {
-            for (var attempt = 0; attempt < 2; attempt++)
+            lock (LockObj)
             {
-                try
+                for (var attempt = 0; attempt < 2; attempt++)
                 {
-                    var ep = GetOrCreateEndpointLocked(capture);
-                    if (ep is null) return fallback;
-                    return action(ep);
-                }
-                catch
-                {
-                    ReleaseEndpointLocked(capture);
-                    if (attempt == 1)
+                    try
                     {
-                        ReleaseCom(ref _enumerator);
-                        _notifyClient = null;
+                        var ep = GetOrCreateEndpointLocked(capture);
+                        if (ep is null) return fallback;
+                        return action(ep);
+                    }
+                    catch
+                    {
+                        ReleaseEndpointLocked(capture);
+                        if (attempt == 1)
+                        {
+                            ReleaseEnumeratorLocked();
+                        }
                     }
                 }
+                return fallback;
             }
-            return fallback;
-        }
+        }, fallback);
     }
 
     private static IAudioEndpointVolume? GetOrCreateEndpointLocked(bool capture)
@@ -249,7 +297,7 @@ internal static class AudioEndpointService
         if (_enumerator is null)
         {
             _enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
-            _notifyClient = new NotificationClient();
+            _notifyClient ??= new NotificationClient();
             try { _enumerator.RegisterEndpointNotificationCallback(_notifyClient); } catch { }
         }
 
@@ -290,7 +338,7 @@ internal static class AudioEndpointService
 
     private static bool EnsureSpeakerCallbackLocked()
     {
-        if (_volumeCallbackRegistered) return true;
+        if (_volumeCallbackRegistered && !_speakerDirty && _speakerEp is not null) return true;
         var ep = _speakerEp ?? GetOrCreateEndpointLocked(capture: false);
         if (ep is null) return false;
         try
@@ -329,6 +377,18 @@ internal static class AudioEndpointService
             UnregisterVolumeCallbackLocked();
             ReleaseCom(ref _speakerEp);
             ReleaseCom(ref _speakerDevice);
+        }
+    }
+
+    private static void ReleaseEnumeratorLocked()
+    {
+        if (_enumerator is not null)
+        {
+            if (_notifyClient is not null)
+            {
+                try { _enumerator.UnregisterEndpointNotificationCallback(_notifyClient); } catch { }
+            }
+            ReleaseCom(ref _enumerator);
         }
     }
 

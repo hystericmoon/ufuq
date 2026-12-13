@@ -1,3 +1,4 @@
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Ufuq.App.Platform;
@@ -10,24 +11,34 @@ internal sealed partial class UpdateWindow : Window
     private readonly UpdateService _updater;
     private readonly Func<bool> _includeBeta;
     private readonly Action _exitApp;
+    private readonly DispatcherQueue _dispatcher;
+    private bool _closed;
 
     public UpdateWindow(UpdateService updater, Func<bool> includeBeta, Action exitApp)
     {
         _updater = updater;
         _includeBeta = includeBeta;
         _exitApp = exitApp;
+        _dispatcher = DispatcherQueue.GetForCurrentThread();
 
         InitializeComponent();
-        SystemBackdrop = new MicaBackdrop();
+        try { SystemBackdrop = new MicaBackdrop(); } catch { }
         WindowHelpers.SizeAndClampToWorkArea(this, 440, 260);
         VersionText.Text = $"Current version: {BuildInfo.Version}";
 
         _updater.StateChanged += OnStateChanged;
-        Closed += (_, _) => _updater.StateChanged -= OnStateChanged;
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            _updater.StateChanged -= OnStateChanged;
+        };
         Render(_updater.State);
     }
 
-    private void OnStateChanged() => DispatcherQueue.TryEnqueue(() => Render(_updater.State));
+    private void OnStateChanged() => _dispatcher.TryEnqueue(() =>
+    {
+        if (!_closed) Render(_updater.State);
+    });
 
     private void Render(UpdateUiState state)
     {

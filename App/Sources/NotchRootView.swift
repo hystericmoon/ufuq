@@ -224,6 +224,7 @@ struct NotchRootView: View {
         }
         .overlay(
             shape.stroke(Tokens.textMuted, lineWidth: contrast == .increased ? 1 : 0))
+        .mask(shape)
         .animation(reduceMotion ? nil : Jelly.touch, value: model.swipeSkew)
         .allowsHitTesting(false)
         .accessibilityHidden(true)

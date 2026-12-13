@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -19,6 +20,7 @@ internal sealed partial class PairingWindow : Window
 {
     private readonly IslandController _controller;
     private readonly SyncService _sync;
+    private readonly DispatcherQueue _dispatcher;
     private string? _latestLink;
     private string? _renderedQrText;
     private bool _loading;
@@ -28,9 +30,10 @@ internal sealed partial class PairingWindow : Window
     {
         _controller = controller;
         _sync = sync;
+        _dispatcher = DispatcherQueue.GetForCurrentThread();
 
         InitializeComponent();
-        SystemBackdrop = new MicaBackdrop();
+        try { SystemBackdrop = new MicaBackdrop(); } catch { }
         WindowHelpers.SizeAndClampToWorkArea(this, 480, 620);
 
         _sync.StateChanged += OnSyncStateChanged;
@@ -54,51 +57,63 @@ internal sealed partial class PairingWindow : Window
         RefreshUi();
     }
 
-    private void OnSyncStateChanged() => DispatcherQueue.TryEnqueue(RefreshUi);
+    private void OnSyncStateChanged() => _dispatcher.TryEnqueue(() =>
+    {
+        if (!_closed) RefreshUi();
+    });
 
     private async void RefreshUi()
     {
-        _loading = true;
-        var s = _controller.Settings;
-        ShareToggle.IsOn = s.SyncEnabled;
-        _loading = false;
-
-        if (!s.SyncEnabled)
+        if (_closed) return;
+        try
         {
-            QrCard.Visibility = Visibility.Collapsed;
-            StatusText.Text = "LAN sharing is turned off.";
-            EndpointText.Text = string.Empty;
-            CopyLinkButton.IsEnabled = false;
-            ForgetButton.IsEnabled = false;
-            return;
+            _loading = true;
+            var s = _controller.Settings;
+            ShareToggle.IsOn = s.SyncEnabled;
+            _loading = false;
+
+            if (!s.SyncEnabled)
+            {
+                QrCard.Visibility = Visibility.Collapsed;
+                StatusText.Text = "LAN sharing is turned off.";
+                EndpointText.Text = string.Empty;
+                CopyLinkButton.IsEnabled = false;
+                ForgetButton.IsEnabled = false;
+                return;
+            }
+
+            QrCard.Visibility = Visibility.Visible;
+            CopyLinkButton.IsEnabled = true;
+            ForgetButton.IsEnabled = true;
+
+            var payload = _sync.BuildPairingPayload();
+            if (payload is not null)
+            {
+                _latestLink = payload.ToLink();
+                EndpointText.Text = $"{payload.Host}:{payload.Port} · mDNS _ufuq._tcp";
+                await RenderQrAsync(_latestLink);
+                if (_closed) return;
+            }
+
+            if (s.SyncLastSeenUnixSec > 0)
+            {
+                var ago = DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeSeconds(s.SyncLastSeenUnixSec);
+                var agoStr = ago.TotalMinutes < 1 ? "just now" :
+                    ago.TotalHours < 1 ? $"{(int)ago.TotalMinutes}m ago" :
+                    $"{(int)ago.TotalHours}h ago";
+                StatusText.Text = $"Paired with {s.SyncConnectedPhone ?? "phone"} · seen {agoStr}";
+            }
+            else
+            {
+                StatusText.Text = "Waiting for phone to scan QR code";
+            }
+
+            RenderPeers();
         }
-
-        QrCard.Visibility = Visibility.Visible;
-        CopyLinkButton.IsEnabled = true;
-        ForgetButton.IsEnabled = true;
-
-        var payload = _sync.BuildPairingPayload();
-        if (payload is not null)
+        catch (Exception ex)
         {
-            _latestLink = payload.ToLink();
-            EndpointText.Text = $"{payload.Host}:{payload.Port} · mDNS _ufuq._tcp";
-            await RenderQrAsync(_latestLink);
+            App.LogCrash("PairingWindow.RefreshUi", ex);
         }
-
-        if (s.SyncLastSeenUnixSec > 0)
-        {
-            var ago = DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeSeconds(s.SyncLastSeenUnixSec);
-            var agoStr = ago.TotalMinutes < 1 ? "just now" :
-                ago.TotalHours < 1 ? $"{(int)ago.TotalMinutes}m ago" :
-                $"{(int)ago.TotalHours}h ago";
-            StatusText.Text = $"Paired with {s.SyncConnectedPhone ?? "phone"} · seen {agoStr}";
-        }
-        else
-        {
-            StatusText.Text = "Waiting for phone to scan QR code";
-        }
-
-        RenderPeers();
     }
 
     private void RenderPeers()
@@ -178,35 +193,49 @@ internal sealed partial class PairingWindow : Window
 
     private async void OnLinkPeerClicked(object sender, RoutedEventArgs e)
     {
-        var raw = PeerLinkBox.Text?.Trim();
-        if (string.IsNullOrWhiteSpace(raw)) return;
-
-        LinkPeerButton.IsEnabled = false;
-        LinkPeerButton.Content = "Linking…";
-        PeerFeedbackText.Visibility = Visibility.Collapsed;
-
-        if (!_controller.Settings.SyncEnabled)
+        if (_closed) return;
+        try
         {
-            _controller.UpdateSettings(_controller.Settings with { SyncEnabled = true });
+            var raw = PeerLinkBox.Text?.Trim();
+            if (string.IsNullOrWhiteSpace(raw)) return;
+
+            LinkPeerButton.IsEnabled = false;
+            LinkPeerButton.Content = "Linking…";
+            PeerFeedbackText.Visibility = Visibility.Collapsed;
+
+            if (!_controller.Settings.SyncEnabled)
+            {
+                _controller.UpdateSettings(_controller.Settings with { SyncEnabled = true });
+            }
+
+            var (ok, message, _) = await _sync.Peers.LinkComputerAsync(
+                raw,
+                _sync.EnsureDeviceId(),
+                () => _sync.BuildPairingPayload());
+
+            if (_closed) return;
+            LinkPeerButton.IsEnabled = true;
+            LinkPeerButton.Content = "Link";
+            PeerFeedbackText.Text = message;
+            PeerFeedbackText.Foreground = new SolidColorBrush(ok
+                ? Color.FromArgb(255, 79, 209, 165)
+                : Color.FromArgb(255, 255, 107, 94));
+            PeerFeedbackText.Visibility = Visibility.Visible;
+
+            if (ok)
+            {
+                PeerLinkBox.Text = string.Empty;
+                RenderPeers();
+            }
         }
-
-        var (ok, message, _) = await _sync.Peers.LinkComputerAsync(
-            raw,
-            _sync.EnsureDeviceId(),
-            () => _sync.BuildPairingPayload());
-
-        LinkPeerButton.IsEnabled = true;
-        LinkPeerButton.Content = "Link";
-        PeerFeedbackText.Text = message;
-        PeerFeedbackText.Foreground = new SolidColorBrush(ok
-            ? Color.FromArgb(255, 79, 209, 165)
-            : Color.FromArgb(255, 255, 107, 94));
-        PeerFeedbackText.Visibility = Visibility.Visible;
-
-        if (ok)
+        catch (Exception ex)
         {
-            PeerLinkBox.Text = string.Empty;
-            RenderPeers();
+            App.LogCrash("PairingWindow.OnLinkPeerClicked", ex);
+            if (!_closed)
+            {
+                LinkPeerButton.IsEnabled = true;
+                LinkPeerButton.Content = "Link";
+            }
         }
     }
 

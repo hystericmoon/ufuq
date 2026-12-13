@@ -5,59 +5,93 @@
     Title="Welcome to Ufuq">
 
     <ScrollViewer Padding="26,22">
-        <StackPanel Spacing="14" MaxWidth="440">
-            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                <Image x:Name="AppLogo" Width="44" Height="44" />
-                <StackPanel VerticalAlignment="Center">
+        <StackPanel Spacing="14" MaxWidth="448">
+            <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+                <Border CornerRadius="12"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1">
+                    <Image x:Name="AppLogo" Width="46" Height="46" />
+                </Border>
+                <StackPanel VerticalAlignment="Center" Spacing="2">
                     <TextBlock Text="Welcome to Ufuq" Style="{ThemeResource TitleTextBlockStyle}" />
-                    <TextBlock Text="Prayer times, AI usage, and Mac-style Bento notch for Windows"
-                               Style="{ThemeResource CaptionTextBlockStyle}" />
+                    <TextBlock Text="Prayer times, AI usage, agents, and utilities at the top of your screen."
+                               Style="{ThemeResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap" />
                 </StackPanel>
             </StackPanel>
 
-            <MenuFlyoutSeparator />
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="14">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="QUICK SETUP"
+                               FontSize="10.5"
+                               FontWeight="SemiBold"
+                               CharacterSpacing="55"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
 
-            <TextBlock Text="Quick Setup" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Claude Code Live Agents" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                            <TextBlock Text="Shows running/waiting Claude sessions directly on the notch"
+                                       Style="{ThemeResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button x:Name="HookButton" Grid.Column="1" Content="Enable Hook" Click="OnInstallHookClicked" VerticalAlignment="Center" />
+                    </Grid>
 
-            <Grid ColumnSpacing="10">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel>
-                    <TextBlock Text="Claude Code Live Agents" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                    <TextBlock Text="Shows running/waiting Claude sessions directly on the notch"
-                               Style="{ThemeResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
+                    <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Pair Phone on LAN" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                            <TextBlock Text="Sync AI usage, prayer times, media controls, and beam files with Android"
+                                       Style="{ThemeResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="Pair Phone…" Click="OnPairClicked" VerticalAlignment="Center" />
+                    </Grid>
                 </StackPanel>
-                <Button x:Name="HookButton" Grid.Column="1" Content="Enable Hook" Click="OnInstallHookClicked" VerticalAlignment="Center" />
-            </Grid>
+            </Border>
 
-            <Grid ColumnSpacing="10">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel>
-                    <TextBlock Text="Pair Phone on LAN" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                    <TextBlock Text="Sync AI usage, prayer times, media controls, and beam files with Android"
-                               Style="{ThemeResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="14">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="MAKE IT YOURS"
+                               FontSize="10.5"
+                               FontWeight="SemiBold"
+                               CharacterSpacing="55"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <ComboBox x:Name="AccentBox" Header="Accent color" HorizontalAlignment="Stretch" SelectionChanged="OnAccentChanged" />
+                    <Slider x:Name="GlassSlider" Header="Surface depth (Solid ↔ Glass)" Minimum="0" Maximum="100" ValueChanged="OnGlassChanged" />
+                    <TextBlock Text="Shortcuts: Win+Alt+Space to toggle · Esc to close · Drag files onto the notch for File Tray."
+                               Style="{ThemeResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap" />
                 </StackPanel>
-                <Button Grid.Column="1" Content="Pair Phone..." Click="OnPairClicked" VerticalAlignment="Center" />
-            </Grid>
-
-            <MenuFlyoutSeparator />
-
-            <TextBlock Text="Make It Yours" Style="{ThemeResource SubtitleTextBlockStyle}" />
-            <ComboBox x:Name="AccentBox" Header="Accent color" HorizontalAlignment="Stretch" SelectionChanged="OnAccentChanged" />
-            <Slider x:Name="GlassSlider" Header="Glass opacity" Minimum="0" Maximum="100" ValueChanged="OnGlassChanged" />
-
-            <TextBlock Text="Shortcuts: Win+Alt+Space to toggle · Esc to close · Drag files onto the notch for the File Tray."
-                       Style="{ThemeResource CaptionTextBlockStyle}"
-                       TextWrapping="Wrap" />
+            </Border>
 
             <Button Content="Start Using Ufuq"
                     Style="{ThemeResource AccentButtonStyle}"
                     HorizontalAlignment="Stretch"
+                    CornerRadius="10"
+                    Padding="12,8"
                     Click="OnStartClicked" />
         </StackPanel>
     </ScrollViewer>

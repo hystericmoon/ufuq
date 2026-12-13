@@ -29,6 +29,7 @@ struct CollapsedView: View {
             Text(left.text)
                 .font(Tokens.Typography.collapsed)
                 .monospacedDigit()
+                .contentTransition(.numericText())
                 .foregroundStyle(Tokens.textPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -42,8 +43,17 @@ struct CollapsedView: View {
     @ViewBuilder
     private var rightWing: some View {
         if let shown = layout.rotating ?? layout.right {
+            let swapTransition: AnyTransition = reduceMotion
+                ? .opacity
+                : .opacity.combined(with: .scale(scale: 0.96))
             HStack(spacing: 6) {
-                if shown.source == .agent, shown.isAlert { WaitingDot() }
+                if shown.source == .agent {
+                    if shown.isAlert {
+                        WaitingDot()
+                    } else {
+                        MatrixWorkingGlyph(color: Tokens.providerAntigravity, dotSize: 2.5, spacing: 1.5, active: true)
+                    }
+                }
                 if shown.source == .nowPlaying {
                     MarqueeText(
                         text: shown.text,
@@ -53,17 +63,18 @@ struct CollapsedView: View {
                         monospacedDigits: true
                     )
                     .id(shown.id)
-                    .transition(.opacity)
+                    .transition(swapTransition)
                 } else {
                     Text(shown.text)
                         .font(Tokens.Typography.collapsed)
                         .monospacedDigit()
+                        .contentTransition(.numericText())
                         .foregroundStyle(Tokens.textPrimary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .truncationMode(.middle)
                         .id(shown.id)
-                        .transition(.opacity)
+                        .transition(swapTransition)
                 }
             }
             .accessibilityElement(children: .ignore)

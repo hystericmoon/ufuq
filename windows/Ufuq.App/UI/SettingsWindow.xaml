@@ -4,87 +4,585 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Ufuq Settings">
 
-    <ScrollViewer Padding="24,18">
-        <StackPanel Spacing="14" MaxWidth="460">
-            <TextBlock Text="Ufuq Settings" Style="{ThemeResource TitleTextBlockStyle}" />
+    <Grid RequestedTheme="Dark" Background="#EB0B0B0E">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="SidebarColumn" Width="212" />
+            <ColumnDefinition Width="1" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
 
-            <TextBlock Text="Prayer times" Style="{ThemeResource SubtitleTextBlockStyle}" />
-            <ComboBox x:Name="CityBox" Header="City" HorizontalAlignment="Stretch" SelectionChanged="OnCityChanged" />
-            <ComboBox x:Name="MethodBox" Header="Calculation method" HorizontalAlignment="Stretch" SelectionChanged="OnMethodChanged" />
+        <!-- Dark Obsidian Split Sidebar matching macOS Optical Glass SettingsView -->
+        <Grid Grid.Column="0"
+              Padding="12,16,12,12"
+              Background="#CC101014">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
 
-            <MenuFlyoutSeparator />
-            <TextBlock Text="Phone &amp; Device Sync" Style="{ThemeResource SubtitleTextBlockStyle}" />
-            <ToggleSwitch x:Name="SyncSwitch" Header="Share on local network" Toggled="OnSyncToggled" />
-            <ToggleSwitch x:Name="AutoClipSwitch" Header="Auto-sync clipboard with linked devices" Toggled="OnAutoClipToggled" />
-            <TextBlock x:Name="LinkedPeersSummaryText" Style="{ThemeResource CaptionTextBlockStyle}" TextTrimming="CharacterEllipsis" />
-            <Button Content="Pair phone &amp; link computers..." Click="OnPairPhoneClicked" />
+            <StackPanel Grid.Row="0" Spacing="2" Margin="6,0,6,14">
+                <TextBlock Text="Ufuq" FontSize="18" FontWeight="Bold" Foreground="#FFFFFFFF" />
+                <TextBlock Text="SETTINGS"
+                           FontFamily="Cascadia Mono, Consolas"
+                           FontSize="10"
+                           FontWeight="SemiBold"
+                           CharacterSpacing="75"
+                           Foreground="#FF8E8E93" />
+            </StackPanel>
 
-            <MenuFlyoutSeparator />
-            <TextBlock Text="AI usage &amp; agents" Style="{ThemeResource SubtitleTextBlockStyle}" />
-            <TextBlock Text="Codex (.codex) and Antigravity (.gemini\antigravity) are read automatically. Add custom Claude Code folders below if needed:"
-                       Style="{ThemeResource CaptionTextBlockStyle}"
-                       TextWrapping="Wrap" />
-            <StackPanel x:Name="ClaudeListPanel" Spacing="6" />
-            <Grid ColumnSpacing="8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBox x:Name="NewClaudeDirBox" Grid.Column="0" PlaceholderText="C:\Users\you\.claude" />
-                <Button Grid.Column="1" Content="Add" Click="OnAddClaudeDirClicked" />
-            </Grid>
-            <Button x:Name="HookButton" Content="Enable Claude Code live agent hook" Click="OnInstallHookClicked" />
-
-            <MenuFlyoutSeparator />
-            <TextBlock Text="GitHub Actions" Style="{ThemeResource SubtitleTextBlockStyle}" />
-            <Grid ColumnSpacing="8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <PasswordBox x:Name="GithubTokenBox" Grid.Column="0" PlaceholderText="GitHub personal access token (optional if gh logged in)" />
-                <Button Grid.Column="1" Content="Save" Click="OnSaveGithubTokenClicked" />
-            </Grid>
-            <StackPanel x:Name="RepoListPanel" Spacing="6" />
-            <Grid ColumnSpacing="8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBox x:Name="NewRepoBox" Grid.Column="0" PlaceholderText="owner/repo" />
-                <Button Grid.Column="1" Content="Watch" Click="OnAddRepoClicked" />
-            </Grid>
-
-            <MenuFlyoutSeparator />
-            <TextBlock Text="Meetings &amp; HUD" Style="{ThemeResource SubtitleTextBlockStyle}" />
-            <ToggleSwitch x:Name="MeetingsSwitch" Header="Show meetings &amp; mic/camera status" Toggled="OnMeetingsToggled" />
-            <TextBox x:Name="IcsUrlBox" Header="Calendar ICS URL or local .ics file" PlaceholderText="https://calendar.google.com/calendar/ical/.../basic.ics" LostFocus="OnIcsUrlLostFocus" />
-            <ToggleSwitch x:Name="HudSwitch" Header="Show volume HUD capsule" Toggled="OnHudToggled" />
-
-            <MenuFlyoutSeparator />
-            <TextBlock Text="Make It Yours" Style="{ThemeResource SubtitleTextBlockStyle}" />
-            <ComboBox x:Name="AccentBox" Header="Accent color" HorizontalAlignment="Stretch" SelectionChanged="OnAccentChanged" />
-            <ComboBox x:Name="ShapeBox" Header="Notch corners" HorizontalAlignment="Stretch" SelectionChanged="OnShapeChanged" />
-            <Slider x:Name="GlassSlider" Header="Glass opacity" Minimum="0" Maximum="100" ValueChanged="OnGlassChanged" />
-
-            <MenuFlyoutSeparator />
-            <TextBlock Text="Behavior" Style="{ThemeResource SubtitleTextBlockStyle}" />
-            <ToggleSwitch x:Name="HoverSwitch" Header="Open on hover" Toggled="OnHoverToggled" />
-            <ToggleSwitch x:Name="LoginSwitch" Header="Launch at login" Toggled="OnLoginToggled" />
-            <ToggleSwitch x:Name="ReduceMotionSwitch" Header="Reduce motion" Toggled="OnReduceMotionToggled" />
-
-            <MenuFlyoutSeparator />
-            <TextBlock Text="Updates" Style="{ThemeResource SubtitleTextBlockStyle}" />
-            <ToggleSwitch x:Name="AutoUpdateSwitch" Header="Check for updates automatically" Toggled="OnAutoUpdateToggled" />
-            <ToggleSwitch x:Name="BetaSwitch" Header="Include beta versions" Toggled="OnBetaToggled" />
-            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Content="Check for updates now" Click="OnCheckUpdatesClicked" />
-                    <Button Content="Open Setup Guide" Click="OnOpenOnboardingClicked" />
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="4">
+                    <Button x:Name="NavGeneral"
+                            Tag="general"
+                            Click="OnNavClicked"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            CornerRadius="10"
+                            Padding="10,8"
+                            BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE713;" FontSize="13" />
+                            <TextBlock Text="General" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="NavAppearance"
+                            Tag="appearance"
+                            Click="OnNavClicked"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            CornerRadius="10"
+                            Padding="10,8"
+                            BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE790;" FontSize="13" />
+                            <TextBlock Text="Appearance" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="NavWidgets"
+                            Tag="widgets"
+                            Click="OnNavClicked"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            CornerRadius="10"
+                            Padding="10,8"
+                            BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xF0E2;" FontSize="13" />
+                            <TextBlock Text="Notch &amp; Widgets" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="NavPrayer"
+                            Tag="prayer"
+                            Click="OnNavClicked"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            CornerRadius="10"
+                            Padding="10,8"
+                            BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE708;" FontSize="13" />
+                            <TextBlock Text="Prayer Times" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="NavAi"
+                            Tag="ai"
+                            Click="OnNavClicked"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            CornerRadius="10"
+                            Padding="10,8"
+                            BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE99A;" FontSize="13" />
+                            <TextBlock Text="AI &amp; Agents" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="NavUtilities"
+                            Tag="utilities"
+                            Click="OnNavClicked"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            CornerRadius="10"
+                            Padding="10,8"
+                            BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE916;" FontSize="13" />
+                            <TextBlock Text="Utilities &amp; HUD" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="NavMedia"
+                            Tag="media"
+                            Click="OnNavClicked"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            CornerRadius="10"
+                            Padding="10,8"
+                            BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE787;" FontSize="13" />
+                            <TextBlock Text="Meetings" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="NavUpdates"
+                            Tag="updates"
+                            Click="OnNavClicked"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            CornerRadius="10"
+                            Padding="10,8"
+                            BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE895;" FontSize="13" />
+                            <TextBlock Text="Updates" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
             </ScrollViewer>
-            <TextBlock Text="Toggle the island anytime with Win+Alt+Space. Press Esc to close."
-                       Style="{ThemeResource CaptionTextBlockStyle}" />
-        </StackPanel>
-    </ScrollViewer>
+
+            <Button Grid.Row="2"
+                    Click="OnOpenOnboardingClicked"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Left"
+                    Background="#10FFFFFF"
+                    BorderBrush="#18FFFFFF"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="10,8"
+                    Margin="0,8,0,0">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon Glyph="&#xE897;" FontSize="12" Foreground="#FFA1A1A6" />
+                    <TextBlock Text="Setup Guide…" FontSize="12" Foreground="#FFA1A1A6" />
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <!-- Hairline Divider -->
+        <Border Grid.Column="1" Background="#1AFFFFFF" />
+
+        <!-- Detail Area -->
+        <Grid Grid.Column="2">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="1" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <StackPanel Grid.Row="0" Padding="24,18,24,14" Spacing="2">
+                <TextBlock x:Name="PaneHeaderTitle" Text="General" FontSize="20" FontWeight="SemiBold" Foreground="#FFFFFFFF" />
+                <TextBlock x:Name="PaneHeaderSubtitle"
+                           Text="Notch behavior, shortcuts, and local device sync"
+                           FontSize="12"
+                           Foreground="#FFA1A1A6" />
+            </StackPanel>
+
+            <Border Grid.Row="1" Background="#16FFFFFF" />
+
+            <ScrollViewer x:Name="DetailScroll" Grid.Row="2" Padding="26,20">
+                <Grid x:Name="DetailContentGrid" MaxWidth="580" HorizontalAlignment="Stretch">
+
+                    <!-- GENERAL -->
+                    <StackPanel x:Name="PaneGeneral" Spacing="16" Visibility="Visible">
+                        <Border Background="#FF141418"
+                                BorderBrush="#1CFFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="20"
+                                Padding="20">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="BEHAVIOR" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" FontWeight="SemiBold" CharacterSpacing="75" Foreground="#FF8E8E93" />
+                                <ToggleSwitch x:Name="HoverSwitch" Header="Open on hover" Toggled="OnHoverToggled" />
+                                <ToggleSwitch x:Name="LoginSwitch" Header="Launch at login" Toggled="OnLoginToggled" />
+                                <ToggleSwitch x:Name="AllDisplaysSwitch" Header="Show notch on all monitors" Toggled="OnAllDisplaysToggled" />
+                                <ToggleSwitch x:Name="ReduceMotionSwitch" Header="Reduce motion" Toggled="OnReduceMotionToggled" />
+                                <TextBlock Text="Toggle the island anytime with Win+Alt+Space. Use Arrow keys + Enter to navigate tiles, or Esc to close."
+                                           FontSize="11.5"
+                                           Foreground="#FF8E8E93"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#FF141418"
+                                BorderBrush="#1CFFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="20"
+                                Padding="20">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="PHONE &amp; DEVICE SYNC" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" FontWeight="SemiBold" CharacterSpacing="75" Foreground="#FF8E8E93" />
+                                <ToggleSwitch x:Name="SyncSwitch" Header="Share on local network" Toggled="OnSyncToggled" />
+                                <ToggleSwitch x:Name="AutoClipSwitch" Header="Auto-sync clipboard with linked devices" Toggled="OnAutoClipToggled" />
+                                <TextBlock x:Name="LinkedPeersSummaryText" FontSize="11.5" Foreground="#FFA1A1A6" TextTrimming="CharacterEllipsis" />
+                                <Button Content="Pair phone &amp; link computers…" CornerRadius="14" Padding="14,7" Click="OnPairPhoneClicked" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- APPEARANCE -->
+                    <StackPanel x:Name="PaneAppearance" Spacing="16" Visibility="Collapsed">
+                        <!-- Live Notch Preview Card matching macOS SettingsView -->
+                        <Border Background="#FF141418"
+                                BorderBrush="#1CFFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="20"
+                                Padding="20">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <TextBlock Text="LIVE PREVIEW" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" FontWeight="SemiBold" CharacterSpacing="75" Foreground="#FF8E8E93" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="PreviewMetaText" FontFamily="Cascadia Mono, Consolas" FontSize="10" Foreground="#FFA1A1A6" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                </Grid>
+                                <Border CornerRadius="16"
+                                        Height="116"
+                                        BorderBrush="#1AFFFFFF"
+                                        BorderThickness="1">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                            <GradientStop Color="#FF13222B" Offset="0.0" />
+                                            <GradientStop Color="#FF191529" Offset="0.52" />
+                                            <GradientStop Color="#FF0E141B" Offset="1.0" />
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                    <Grid HorizontalAlignment="Center" VerticalAlignment="Top">
+                                        <Path x:Name="PreviewJellyPath"
+                                              Width="340"
+                                              Height="92"
+                                              Fill="#FF000000"
+                                              StrokeThickness="1" />
+                                        <Grid Width="244" Height="74" HorizontalAlignment="Center" VerticalAlignment="Top" Padding="14,8">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="*" />
+                                            </Grid.RowDefinitions>
+                                            <Grid>
+                                                <TextBlock Text="Dzuhur 11:58" FontSize="11" FontWeight="SemiBold" Foreground="#FFFFFFFF" />
+                                                <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                    <Ellipse x:Name="PreviewAccentDot" Width="6" Height="6" Fill="#FF4FD1A5" />
+                                                    <TextBlock Text="Focus 24:12" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" Foreground="#FFFFFFFF" />
+                                                </StackPanel>
+                                            </Grid>
+                                            <Border Grid.Row="1"
+                                                    Margin="0,8,0,0"
+                                                    CornerRadius="10"
+                                                    Background="#12FFFFFF"
+                                                    BorderBrush="#1AFFFFFF"
+                                                    BorderThickness="1"
+                                                    Padding="10,4">
+                                                <Grid>
+                                                    <TextBlock Text="Optical Glass" FontSize="11" FontWeight="SemiBold" Foreground="#FFFFFFFF" VerticalAlignment="Center" />
+                                                    <Border x:Name="PreviewAccentPill"
+                                                            CornerRadius="7"
+                                                            Padding="7,2"
+                                                            Background="#FF4FD1A5"
+                                                            HorizontalAlignment="Right"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock x:Name="PreviewAccentLabel" Text="Emerald" FontSize="9.5" FontWeight="Bold" Foreground="#FF000000" />
+                                                    </Border>
+                                                </Grid>
+                                            </Border>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#FF141418"
+                                BorderBrush="#1CFFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="20"
+                                Padding="20">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="MAKE IT YOURS" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" FontWeight="SemiBold" CharacterSpacing="75" Foreground="#FF8E8E93" />
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Accent color" FontSize="13" Foreground="#FFFFFFFF" />
+                                    <StackPanel x:Name="AccentSwatchesPanel" Orientation="Horizontal" Spacing="8" />
+                                </StackPanel>
+                                <ComboBox x:Name="ShapeBox" Header="Notch corners" HorizontalAlignment="Stretch" SelectionChanged="OnShapeChanged" />
+                                <Slider x:Name="GlassSlider" Header="Surface depth (Solid ↔ Glass)" Minimum="0" Maximum="100" ValueChanged="OnGlassChanged" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- NOTCH & WIDGETS -->
+                    <StackPanel x:Name="PaneWidgets" Spacing="16" Visibility="Collapsed">
+                        <Border Background="#FF141418"
+                                BorderBrush="#1CFFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="20"
+                                Padding="20">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="3">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <TextBlock Text="BENTO WIDGETS" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" FontWeight="SemiBold" CharacterSpacing="75" Foreground="#FF8E8E93" VerticalAlignment="Center" />
+                                            <TextBlock x:Name="WidgetsCountText" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock Text="Choose which widgets appear, resize spans from 1×1 to 4×2, or reorder them. You can also drag tile corners directly inside the HUD."
+                                                   FontSize="11.5"
+                                                   Foreground="#FF8E8E93"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Top">
+                                        <Button Content="Show All" CornerRadius="10" Padding="10,4" FontSize="11.5" Click="OnShowAllWidgetsClicked" />
+                                        <Button Content="Reset" CornerRadius="10" Padding="10,4" FontSize="11.5" Click="OnResetWidgetsClicked" />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                        <Grid x:Name="WidgetsCardsGrid" ColumnSpacing="10" RowSpacing="10" />
+                    </StackPanel>
+
+                    <!-- PRAYER -->
+                    <StackPanel x:Name="PanePrayer" Spacing="16" Visibility="Collapsed">
+                        <Border Background="#FF141418"
+                                BorderBrush="#1CFFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="20"
+                                Padding="20">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="LOCATION &amp; METHOD" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" FontWeight="SemiBold" CharacterSpacing="75" Foreground="#FF8E8E93" />
+                                <ComboBox x:Name="CityBox" Header="City preset" HorizontalAlignment="Stretch" SelectionChanged="OnCityChanged" />
+                                <ToggleSwitch x:Name="CustomLocationSwitch" Header="Use custom coordinates / Windows GPS" Toggled="OnCustomLocationToggled" />
+                                <StackPanel x:Name="CustomLocationPanel" Spacing="10" Visibility="Collapsed">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="CustomLocNameBox" Header="Location label" PlaceholderText="My City" LostFocus="OnCustomLocationEdited" />
+                                        <Button x:Name="DetectLocationButton"
+                                                Grid.Column="1"
+                                                Content="Detect GPS"
+                                                CornerRadius="10"
+                                                Padding="12,6"
+                                                VerticalAlignment="Bottom"
+                                                Click="OnDetectLocationClicked" />
+                                    </Grid>
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <NumberBox x:Name="CustomLatBox" Grid.Column="0" Header="Latitude" Minimum="-85" Maximum="85" SmallChange="0.01" SpinButtonPlacementMode="Compact" ValueChanged="OnCustomLocationNumChanged" />
+                                        <NumberBox x:Name="CustomLonBox" Grid.Column="1" Header="Longitude" Minimum="-180" Maximum="180" SmallChange="0.01" SpinButtonPlacementMode="Compact" ValueChanged="OnCustomLocationNumChanged" />
+                                    </Grid>
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <NumberBox x:Name="CustomElevBox" Grid.Column="0" Header="Elevation (m)" Minimum="0" Maximum="9000" SmallChange="10" SpinButtonPlacementMode="Compact" ValueChanged="OnCustomLocationNumChanged" />
+                                        <TextBox x:Name="CustomTzBox" Grid.Column="1" Header="Timezone ID" PlaceholderText="Asia/Jakarta" LostFocus="OnCustomLocationEdited" />
+                                    </Grid>
+                                    <TextBlock x:Name="LocationStatusText" FontSize="11" Foreground="#FFA1A1A6" Visibility="Collapsed" />
+                                </StackPanel>
+
+                                <ComboBox x:Name="MethodBox" Header="Calculation method" HorizontalAlignment="Stretch" SelectionChanged="OnMethodChanged" />
+                                <Grid x:Name="CustomAnglesPanel" ColumnSpacing="10" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <NumberBox x:Name="CustomFajrBox" Grid.Column="0" Header="Fajr angle (°)" Minimum="10" Maximum="25" SmallChange="0.5" SpinButtonPlacementMode="Compact" ValueChanged="OnCustomAnglesChanged" />
+                                    <NumberBox x:Name="CustomIshaBox" Grid.Column="1" Header="Isha angle (°)" Minimum="10" Maximum="25" SmallChange="0.5" SpinButtonPlacementMode="Compact" ValueChanged="OnCustomAnglesChanged" />
+                                </Grid>
+                                <ComboBox x:Name="AsrBox" Header="Asr juristic method" HorizontalAlignment="Stretch" SelectionChanged="OnAsrChanged" />
+                                <ComboBox x:Name="PreAdhanBox" Header="Pre-adhan peek alert" HorizontalAlignment="Stretch" SelectionChanged="OnPreAdhanChanged" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#FF141418"
+                                BorderBrush="#1CFFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="20"
+                                Padding="20">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="FINE-TUNE OFFSETS (MINUTES)" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" FontWeight="SemiBold" CharacterSpacing="75" Foreground="#FF8E8E93" />
+                                        <TextBlock Text="Adjust any prayer by -30 to +30 minutes." FontSize="11.5" Foreground="#FF8E8E93" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="Reset offsets" CornerRadius="10" Padding="10,4" FontSize="11.5" Click="OnResetOffsetsClicked" />
+                                </Grid>
+                                <Grid ColumnSpacing="10" RowSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <NumberBox x:Name="OffsetFajrBox" Grid.Row="0" Grid.Column="0" Header="Subuh" Minimum="-30" Maximum="30" SmallChange="1" SpinButtonPlacementMode="Compact" ValueChanged="OnPrayerOffsetChanged" />
+                                    <NumberBox x:Name="OffsetSunriseBox" Grid.Row="0" Grid.Column="1" Header="Terbit" Minimum="-30" Maximum="30" SmallChange="1" SpinButtonPlacementMode="Compact" ValueChanged="OnPrayerOffsetChanged" />
+                                    <NumberBox x:Name="OffsetDhuhrBox" Grid.Row="1" Grid.Column="0" Header="Dzuhur" Minimum="-30" Maximum="30" SmallChange="1" SpinButtonPlacementMode="Compact" ValueChanged="OnPrayerOffsetChanged" />
+                                    <NumberBox x:Name="OffsetAsrBox" Grid.Row="1" Grid.Column="1" Header="Ashar" Minimum="-30" Maximum="30" SmallChange="1" SpinButtonPlacementMode="Compact" ValueChanged="OnPrayerOffsetChanged" />
+                                    <NumberBox x:Name="OffsetMaghribBox" Grid.Row="2" Grid.Column="0" Header="Maghrib" Minimum="-30" Maximum="30" SmallChange="1" SpinButtonPlacementMode="Compact" ValueChanged="OnPrayerOffsetChanged" />
+                                    <NumberBox x:Name="OffsetIshaBox" Grid.Row="2" Grid.Column="1" Header="Isya" Minimum="-30" Maximum="30" SmallChange="1" SpinButtonPlacementMode="Compact" ValueChanged="OnPrayerOffsetChanged" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- AI & AGENTS -->
+                    <StackPanel x:Name="PaneAi" Spacing="16" Visibility="Collapsed">
+                        <Border Background="#FF141418"
+                                BorderBrush="#1CFFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="20"
+                                Padding="20">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="AI USAGE &amp; AGENTS" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" FontWeight="SemiBold" CharacterSpacing="75" Foreground="#FF8E8E93" />
+                                <TextBlock Text="Codex (.codex) and Antigravity (.gemini\antigravity) are read automatically. Add custom Claude Code folders below if needed:"
+                                           FontSize="11.5"
+                                           Foreground="#FF8E8E93"
+                                           TextWrapping="Wrap" />
+                                <StackPanel x:Name="ClaudeListPanel" Spacing="6" />
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="NewClaudeDirBox" Grid.Column="0" PlaceholderText="C:\Users\you\.claude" />
+                                    <Button Grid.Column="1" Content="Add" CornerRadius="10" Click="OnAddClaudeDirClicked" />
+                                </Grid>
+                                <Button x:Name="HookButton" Content="Enable Claude Code live agent hook" CornerRadius="14" Padding="14,6" Click="OnInstallHookClicked" />
+                                <Border Height="1" Background="#16FFFFFF" Margin="0,4" />
+                                <ToggleSwitch x:Name="ClaudeLiveSwitch" Header="Live Claude % usage limits (opt-in)" Toggled="OnClaudeLiveToggled" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Content="Import from Claude Code" CornerRadius="12" Padding="12,5" Click="OnImportClaudeTokenClicked" />
+                                    <Button Content="Clear token" CornerRadius="12" Padding="12,5" Click="OnClearClaudeTokenClicked" />
+                                </StackPanel>
+                                <TextBlock x:Name="ClaudeLiveStatusText" FontSize="11.5" Foreground="#FFA1A1A6" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#FF141418"
+                                BorderBrush="#1CFFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="20"
+                                Padding="20">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="GITHUB ACTIONS" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" FontWeight="SemiBold" CharacterSpacing="75" Foreground="#FF8E8E93" />
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <PasswordBox x:Name="GithubTokenBox" Grid.Column="0" PlaceholderText="GitHub personal access token (optional if gh logged in)" />
+                                    <Button Grid.Column="1" Content="Save" CornerRadius="10" Click="OnSaveGithubTokenClicked" />
+                                </Grid>
+                                <StackPanel x:Name="RepoListPanel" Spacing="6" />
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="NewRepoBox" Grid.Column="0" PlaceholderText="owner/repo" />
+                                    <Button Grid.Column="1" Content="Watch" CornerRadius="10" Click="OnAddRepoClicked" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- UTILITIES & HUD -->
+                    <StackPanel x:Name="PaneUtilities" Spacing="16" Visibility="Collapsed">
+                        <Border Background="#FF141418"
+                                BorderBrush="#1CFFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="20"
+                                Padding="20">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="POMODORO CYCLES" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" FontWeight="SemiBold" CharacterSpacing="75" Foreground="#FF8E8E93" />
+                                <Grid ColumnSpacing="10" RowSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <NumberBox x:Name="PomoFocusBox" Grid.Row="0" Grid.Column="0" Header="Focus (min)" Minimum="5" Maximum="90" SmallChange="5" SpinButtonPlacementMode="Compact" ValueChanged="OnPomodoroConfigChanged" />
+                                    <NumberBox x:Name="PomoShortBox" Grid.Row="0" Grid.Column="1" Header="Short break (min)" Minimum="1" Maximum="30" SmallChange="1" SpinButtonPlacementMode="Compact" ValueChanged="OnPomodoroConfigChanged" />
+                                    <NumberBox x:Name="PomoLongBox" Grid.Row="1" Grid.Column="0" Header="Long break (min)" Minimum="5" Maximum="60" SmallChange="5" SpinButtonPlacementMode="Compact" ValueChanged="OnPomodoroConfigChanged" />
+                                    <NumberBox x:Name="PomoCyclesBox" Grid.Row="1" Grid.Column="1" Header="Cycles before long" Minimum="2" Maximum="8" SmallChange="1" SpinButtonPlacementMode="Compact" ValueChanged="OnPomodoroConfigChanged" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#FF141418"
+                                BorderBrush="#1CFFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="20"
+                                Padding="20">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="SYSTEM HUDS &amp; LIVE SIGNALS" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" FontWeight="SemiBold" CharacterSpacing="75" Foreground="#FF8E8E93" />
+                                <ToggleSwitch x:Name="HudSwitch" Header="Show Volume HUD capsule" Toggled="OnHudToggled" />
+                                <ToggleSwitch x:Name="BrightnessHudSwitch" Header="Show Display Brightness HUD capsule" Toggled="OnBrightnessHudToggled" />
+                                <ToggleSwitch x:Name="DownloadsSwitch" Header="Downloads live wing &amp; ready peeks" Toggled="OnDownloadsToggled" />
+                                <ToggleSwitch x:Name="BluetoothSwitch" Header="Bluetooth headphones wing &amp; connect peeks" Toggled="OnBluetoothToggled" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#FF141418"
+                                BorderBrush="#1CFFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="20"
+                                Padding="20">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="FEEDBACK" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" FontWeight="SemiBold" CharacterSpacing="75" Foreground="#FF8E8E93" />
+                                <ToggleSwitch x:Name="FeedbackSoundsSwitch" Header="Subtle tactile UI micro-sounds" Toggled="OnFeedbackSoundsToggled" />
+                                <Button Content="Test sound" CornerRadius="12" Padding="12,5" Click="OnTestSoundClicked" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- MEETINGS -->
+                    <StackPanel x:Name="PaneMedia" Spacing="16" Visibility="Collapsed">
+                        <Border Background="#FF141418"
+                                BorderBrush="#1CFFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="20"
+                                Padding="20">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="MEETINGS" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" FontWeight="SemiBold" CharacterSpacing="75" Foreground="#FF8E8E93" />
+                                <ToggleSwitch x:Name="MeetingsSwitch" Header="Show meetings &amp; mic/camera status" Toggled="OnMeetingsToggled" />
+                                <TextBox x:Name="IcsUrlBox" Header="Calendar ICS URL or local .ics file" PlaceholderText="https://calendar.google.com/calendar/ical/.../basic.ics" LostFocus="OnIcsUrlLostFocus" />
+                                <Border Height="1" Background="#16FFFFFF" Margin="0,4" />
+                                <ToggleSwitch x:Name="AutoDndSwitch" Header="Auto Do Not Disturb during video meetings" Toggled="OnAutoDndToggled" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Content="Toggle Windows DND" CornerRadius="12" Padding="12,5" Click="OnTestDndClicked" />
+                                    <TextBlock x:Name="DndStatusText" FontSize="11.5" Foreground="#FFA1A1A6" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- UPDATES -->
+                    <StackPanel x:Name="PaneUpdates" Spacing="16" Visibility="Collapsed">
+                        <Border Background="#FF141418"
+                                BorderBrush="#1CFFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="20"
+                                Padding="20">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="UPDATES" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" FontWeight="SemiBold" CharacterSpacing="75" Foreground="#FF8E8E93" />
+                                <ToggleSwitch x:Name="AutoUpdateSwitch" Header="Check for updates automatically" Toggled="OnAutoUpdateToggled" />
+                                <ToggleSwitch x:Name="BetaSwitch" Header="Include beta versions" Toggled="OnBetaToggled" />
+                                <Button Content="Check for updates now" CornerRadius="14" Padding="14,6" Click="OnCheckUpdatesClicked" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                </Grid>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
 </Window>

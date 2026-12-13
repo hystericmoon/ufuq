@@ -402,26 +402,34 @@ internal sealed class SyncPeerManager : IDisposable
 
     private async Task RunPeerLoopAsync(PairingPayload payload, CancellationToken ct)
     {
-        var peerName = !string.IsNullOrWhiteSpace(payload.Name) ? payload.Name! : payload.Host;
-        var client = await GetOrResolveClientAsync(payload, forceRelocate: false, ct);
-
-        var initialBeams = await client.GetBeamItemsAsync(ct);
-        if (initialBeams.IsAvailable && initialBeams.Value is not null)
+        try
         {
-            lock (_lock)
-            {
-                if (!_seenBeamIdsByPeer.TryGetValue(payload.DeviceId, out var set))
-                {
-                    set = new HashSet<string>(StringComparer.Ordinal);
-                    _seenBeamIdsByPeer[payload.DeviceId] = set;
-                }
-                foreach (var item in initialBeams.Value.Items) set.Add(item.Id);
-            }
-        }
+            var peerName = !string.IsNullOrWhiteSpace(payload.Name) ? payload.Name! : payload.Host;
+            var client = await GetOrResolveClientAsync(payload, forceRelocate: false, ct);
 
-        await Task.WhenAll(
-            SnapshotLoopAsync(payload, peerName, ct),
-            EventsLoopAsync(payload, peerName, ct));
+            var initialBeams = await client.GetBeamItemsAsync(ct);
+            if (initialBeams.IsAvailable && initialBeams.Value is not null)
+            {
+                lock (_lock)
+                {
+                    if (!_seenBeamIdsByPeer.TryGetValue(payload.DeviceId, out var set))
+                    {
+                        set = new HashSet<string>(StringComparer.Ordinal);
+                        _seenBeamIdsByPeer[payload.DeviceId] = set;
+                    }
+                    foreach (var item in initialBeams.Value.Items) set.Add(item.Id);
+                }
+            }
+
+            await Task.WhenAll(
+                SnapshotLoopAsync(payload, peerName, ct),
+                EventsLoopAsync(payload, peerName, ct));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            App.LogCrash("SyncPeerManager.RunPeerLoopAsync", ex);
+        }
     }
 
     private async Task SnapshotLoopAsync(PairingPayload payload, string peerName, CancellationToken ct)
