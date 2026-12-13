@@ -26,10 +26,16 @@ internal sealed class UpdateService
         Timeout = TimeSpan.FromSeconds(20),
     };
 
+    private static readonly HttpClient DownloadHttp = new()
+    {
+        Timeout = TimeSpan.FromMinutes(10),
+    };
+
     static UpdateService()
     {
         Http.DefaultRequestHeaders.UserAgent.ParseAdd($"Ufuq/{BuildInfo.Version}");
         Http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+        DownloadHttp.DefaultRequestHeaders.UserAgent.ParseAdd($"Ufuq/{BuildInfo.Version}");
     }
 
     public bool Enabled => !string.IsNullOrWhiteSpace(BuildInfo.UpdatePublicKey);
@@ -78,8 +84,8 @@ internal sealed class UpdateService
         try
         {
             Set(new UpdateUiState.Downloading(update, 0));
-            var sigBytes = await Http.GetByteArrayAsync(update.Signature.Url);
-            using (var resp = await Http.GetAsync(update.Installer.Url, HttpCompletionOption.ResponseHeadersRead))
+            var sigBytes = await DownloadHttp.GetByteArrayAsync(update.Signature.Url);
+            using (var resp = await DownloadHttp.GetAsync(update.Installer.Url, HttpCompletionOption.ResponseHeadersRead))
             {
                 resp.EnsureSuccessStatusCode();
                 var total = resp.Content.Headers.ContentLength ?? update.Installer.Size;

@@ -150,16 +150,27 @@ public static class Ed25519Verifier
         try
         {
             var rawKey = Convert.FromBase64String(base64PublicKey.Trim());
-            if (rawKey.Length != 32 || signature.Length != 64) return false;
+            if (rawKey.Length != 32) return false;
+            var rawSig = DecodeSignatureBytes(signature);
+            if (rawSig is null || rawSig.Length != 64) return false;
             var pub = new Ed25519PublicKeyParameters(rawKey, 0);
             var verifier = new Ed25519Signer();
             verifier.Init(false, pub);
             verifier.BlockUpdate(data, 0, data.Length);
-            return verifier.VerifySignature(signature);
+            return verifier.VerifySignature(rawSig);
         }
         catch
         {
             return false;
         }
+    }
+
+    private static byte[]? DecodeSignatureBytes(byte[] signature)
+    {
+        if (signature.Length == 64) return signature;
+        if (signature.Length is < 80 or > 128) return null;
+        var text = System.Text.Encoding.UTF8.GetString(signature).Trim('\uFEFF', ' ', '\t', '\r', '\n');
+        var decoded = Convert.FromBase64String(text);
+        return decoded.Length == 64 ? decoded : null;
     }
 }

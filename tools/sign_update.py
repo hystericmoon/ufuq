@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sign an installer with Ed25519: writes <file>.sig (base64 of the raw 64-byte signature).
+"""Sign an installer with Ed25519: writes <file>.sig (raw 64-byte signature).
 
 Usage: sign_update.py <installer> ; the base64 raw 32-byte private key comes from the
 UFUQ_UPDATE_PRIVATE_KEY environment variable. The app verifies the signature over the installer bytes.
@@ -18,6 +18,6 @@ if not secret:
 key = Ed25519PrivateKey.from_private_bytes(base64.b64decode(secret))
 with open(sys.argv[1], "rb") as f:
     signature = key.sign(f.read())
-with open(sys.argv[1] + ".sig", "w") as f:
-    f.write(base64.b64encode(signature).decode() + "\n")
-print(f"wrote {sys.argv[1]}.sig")
+with open(sys.argv[1] + ".sig", "wb") as f:
+    f.write(signature)
+print(f"wrote {sys.argv[1]}.sig ({len(signature)} bytes)")

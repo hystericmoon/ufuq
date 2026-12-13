@@ -263,6 +263,10 @@ public sealed class NotchAndBentoTests
         var pubB64 = Convert.ToBase64String(pub.GetEncoded());
         Assert.True(Ed25519Verifier.VerifyRawPublicKey(pubB64, payload, sig));
         Assert.False(Ed25519Verifier.VerifyRawPublicKey(pubB64, "tampered"u8.ToArray(), sig));
+        var sigB64Bytes = System.Text.Encoding.UTF8.GetBytes(Convert.ToBase64String(sig) + "\r\n");
+        Assert.True(Ed25519Verifier.VerifyRawPublicKey(pubB64, payload, sigB64Bytes));
+        Assert.False(Ed25519Verifier.VerifyRawPublicKey(pubB64, "tampered"u8.ToArray(), sigB64Bytes));
+        Assert.False(Ed25519Verifier.VerifyRawPublicKey(pubB64, payload, "not-a-valid-sig"u8.ToArray()));
     }
 }
 
