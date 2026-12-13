@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Shapes;
 using Ufuq.App.Platform;
+using Ufuq.App.Services;
 using Ufuq.Core.Agents;
 using Ufuq.Core.Clipboard;
 using Ufuq.Core.GitHub;
