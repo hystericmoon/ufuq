@@ -5,8 +5,9 @@
     Title="File Tray — Ufuq">
 
     <Border x:Name="RootCard"
+            RequestedTheme="Dark"
             CornerRadius="22"
-            Background="#EE0B0B0E"
+            Background="#DC0B0B0E"
             BorderBrush="#26FFFFFF"
             BorderThickness="1"
             Padding="12"
@@ -17,15 +18,31 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <Grid>
-                <TextBlock Text="FILE TRAY"
-                           Foreground="#FFA1A1A6"
-                           FontSize="10.5"
-                           FontWeight="SemiBold"
-                           CharacterSpacing="55"
-                           VerticalAlignment="Center" />
+            <!-- Draggable Header -->
+            <Grid x:Name="HeaderBar"
+                  Background="Transparent"
+                  PointerPressed="OnHeaderPointerPressed"
+                  PointerMoved="OnHeaderPointerMoved"
+                  PointerReleased="OnHeaderPointerReleased">
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <TextBlock Text="FILE TRAY"
+                               Foreground="#FFA1A1A6"
+                               FontFamily="Cascadia Mono, Consolas"
+                               FontSize="10.5"
+                               FontWeight="SemiBold"
+                               CharacterSpacing="55"
+                               VerticalAlignment="Center" />
+                    <TextBlock x:Name="ItemCountBadge"
+                               FontFamily="Cascadia Mono, Consolas"
+                               FontSize="10"
+                               FontWeight="SemiBold"
+                               Foreground="#FF4FD1A5"
+                               VerticalAlignment="Center"
+                               Visibility="Collapsed" />
+                </StackPanel>
                 <Button Click="OnCloseClicked"
                         Background="#18FFFFFF"
                         BorderBrush="#1AFFFFFF"
@@ -37,18 +54,60 @@
                 </Button>
             </Grid>
 
+            <!-- 2-Column Visual Thumbnail Grid -->
             <ScrollViewer Grid.Row="1"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="ItemsHost"
-                            Spacing="6"
-                            VerticalAlignment="Top">
-                    <TextBlock Text="Drop files here to hold them"
-                               Foreground="#FF8E8E93"
-                               FontSize="11"
-                               HorizontalAlignment="Center" />
-                </StackPanel>
+                <Grid x:Name="ItemsGrid"
+                      ColumnSpacing="6"
+                      RowSpacing="6"
+                      VerticalAlignment="Top" />
             </ScrollViewer>
+
+            <!-- Quick Actions Footer -->
+            <Grid Grid.Row="2" ColumnSpacing="5">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="PdfButton"
+                        Grid.Column="0"
+                        Content="PDF"
+                        Click="OnPdfClicked"
+                        HorizontalAlignment="Stretch"
+                        Padding="6,4"
+                        FontSize="10.5"
+                        CornerRadius="10"
+                        Background="#1AFFFFFF"
+                        BorderBrush="#1EFFFFFF"
+                        BorderThickness="1"
+                        Foreground="#FFFFFFFF" />
+                <Button x:Name="ZipButton"
+                        Grid.Column="1"
+                        Content="Zip"
+                        Click="OnZipClicked"
+                        HorizontalAlignment="Stretch"
+                        Padding="6,4"
+                        FontSize="10.5"
+                        CornerRadius="10"
+                        Background="#1AFFFFFF"
+                        BorderBrush="#1EFFFFFF"
+                        BorderThickness="1"
+                        Foreground="#FFFFFFFF" />
+                <Button x:Name="ClearButton"
+                        Grid.Column="2"
+                        Content="Clear"
+                        Click="OnClearClicked"
+                        HorizontalAlignment="Stretch"
+                        Padding="6,4"
+                        FontSize="10.5"
+                        CornerRadius="10"
+                        Background="#12FFFFFF"
+                        BorderBrush="#18FFFFFF"
+                        BorderThickness="1"
+                        Foreground="#FFA1A1A6" />
+            </Grid>
         </Grid>
     </Border>
 </Window>

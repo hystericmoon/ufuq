@@ -11,6 +11,7 @@ using Ufuq.Core.Settings;
 using Ufuq.Core.Sync;
 using Ufuq.Core.Tray;
 using Ufuq.Core.Update;
+using Ufuq.Core.Usage;
 using Xunit;
 
 namespace Ufuq.Tests;
@@ -437,5 +438,229 @@ public sealed class MeetingsTrayHudBentoTests
         Assert.Equal("v0.9.0-beta.1", beta!.Release.TagName);
 
         Assert.Null(GitHubReleases.Pick(releases, "0.9.0", includePreReleases: true));
+    }
+
+    [Fact]
+    public void PomodoroEngineCyclesThroughFocusShortAndLongBreaks()
+    {
+        var cfg = new PomodoroConfig(FocusMinutes: 25, ShortBreakMinutes: 5, LongBreakMinutes: 15, CyclesBeforeLong: 2);
+        var engine = new PomodoroEngine();
+        var t0 = new DateTimeOffset(2026, 12, 13, 10, 0, 0, TimeSpan.Zero);
+
+        engine.StartFocus(cfg, t0);
+        Assert.True(engine.Snapshot.Running);
+        Assert.Equal(PomodoroMode.Pomodoro, engine.Snapshot.Mode);
+        Assert.Equal(PomodoroPhase.Focus, engine.Snapshot.Phase);
+        Assert.Equal("Focus #1", engine.Snapshot.PhaseLabel);
+
+        // Mid-session tick does not complete
+        Assert.Null(engine.Tick(cfg, t0.AddMinutes(10)));
+        Assert.Equal("15:00", engine.Snapshot.Formatted);
+
+        // Finish Focus #1 -> advances to ShortBreak
+        var c1 = engine.Tick(cfg, t0.AddMinutes(25));
+        Assert.NotNull(c1);
+        Assert.Equal(PomodoroPhase.Focus, c1!.CompletedPhase);
+        Assert.Equal(1, c1.CompletedCycles);
+        Assert.Equal(PomodoroPhase.ShortBreak, c1.NextPhase);
+        Assert.Equal(TimeSpan.FromMinutes(5), c1.NextDuration);
+        Assert.False(engine.Snapshot.Running);
+
+        // Skip ShortBreak -> Focus #2
+        var s1 = engine.SkipPhase(cfg, t0.AddMinutes(26));
+        Assert.Equal(PomodoroPhase.Focus, s1.NextPhase);
+        Assert.Equal("Focus #2", engine.Snapshot.PhaseLabel);
+
+        // Finish Focus #2 (2nd cycle == CyclesBeforeLong) -> LongBreak
+        engine.Toggle(t0.AddMinutes(26));
+        var c2 = engine.Tick(cfg, t0.AddMinutes(51));
+        Assert.NotNull(c2);
+        Assert.Equal(2, c2!.CompletedCycles);
+        Assert.Equal(PomodoroPhase.LongBreak, c2.NextPhase);
+        Assert.Equal(TimeSpan.FromMinutes(15), c2.NextDuration);
+
+        // Countdown preset switches mode cleanly
+        engine.SetCountdown(TimeSpan.FromMinutes(15));
+        Assert.Equal(PomodoroMode.Countdown, engine.Snapshot.Mode);
+        Assert.Equal("15:00", engine.Snapshot.Formatted);
+
+        // Stop returns to idle Focus #1
+        engine.Stop(cfg);
+        Assert.Equal(PomodoroMode.Pomodoro, engine.Snapshot.Mode);
+        Assert.Equal(0, engine.Snapshot.CompletedCycles);
+        Assert.False(engine.Snapshot.Running);
+    }
+
+    [Fact]
+    public void BrightnessHudCustomLocationAndActivitySourcesWork()
+    {
+        // Brightness HUD baseline + delta
+        var tracker = new HudStateTracker();
+        var t = DateTimeOffset.UtcNow;
+        Assert.Null(tracker.Process(new HudSample(HudKind.Brightness, 0.40, false, t)));
+        var bright = tracker.Process(new HudSample(HudKind.Brightness, 0.75, false, t.AddMilliseconds(200)));
+        Assert.NotNull(bright);
+        Assert.Equal("75%", bright!.Label);
+        Assert.Equal("\uE706", bright.Symbol);
+
+        // Custom prayer location + Pomodoro settings persistence & clamping
+        var tmp = Path.Combine(Path.GetTempPath(), $"ufuq-custom-{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new SettingsStore(tmp);
+            store.Save(new DesktopSettings
+            {
+                UseCustomLocation = true,
+                CustomLocationName = "Bandung Lab",
+                CustomLatitude = -6.91,
+                CustomLongitude = 107.61,
+                CustomElevation = 760,
+                CustomTimeZoneId = "Asia/Jakarta",
+                PomodoroFocusMinutes = 120,
+                PomodoroShortBreakMinutes = 0,
+                BrightnessHudEnabled = true,
+                DownloadsMonitorEnabled = false,
+                BluetoothMonitorEnabled = true,
+                FeedbackSoundsEnabled = true,
+            });
+            var loaded = store.Load();
+            Assert.True(loaded.UseCustomLocation);
+            Assert.Equal("Bandung Lab", loaded.Location.Name);
+            Assert.Equal(-6.91, loaded.Location.Latitude, 2);
+            Assert.Equal(90, loaded.PomodoroFocusMinutes);
+            Assert.Equal(1, loaded.PomodoroShortBreakMinutes);
+            Assert.False(loaded.DownloadsMonitorEnabled);
+            Assert.True(loaded.FeedbackSoundsEnabled);
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+
+        // Downloads & AudioAccessory activities rotate cleanly in right wing
+        var arbiter = new ActivityArbiter();
+        var wings = arbiter.Layout(
+        [
+            new LiveActivity("p", "prayer", ActivitySource.Prayer, "Subuh 04:35", "Subuh"),
+            new LiveActivity("dl", "downloads", ActivitySource.Downloads, "↓ setup.msi", "Downloading"),
+            new LiveActivity("bt", "audio", ActivitySource.AudioAccessory, "AirPods 88%", "AirPods"),
+        ], t);
+        Assert.Equal("Subuh 04:35", wings.Left?.Text);
+        Assert.NotNull(wings.RightWingShown);
+    }
+
+    [Fact]
+    public void TrayFileFormatSimplePdfBuilderAndPinnedFoldersWork()
+    {
+        Assert.Equal("512 B", TrayFileFormat.FormatSize(512));
+        Assert.Equal("2.0 KB", TrayFileFormat.FormatSize(2048));
+        Assert.Equal("1.5 MB", TrayFileFormat.FormatSize((long)(1.5 * 1024 * 1024)));
+        Assert.True(TrayFileFormat.IsImage("photo.HEIC"));
+        Assert.True(TrayFileFormat.IsImage("shot.png"));
+        Assert.True(TrayFileFormat.IsVideo("clip.mp4"));
+        Assert.True(TrayFileFormat.IsAudio("memo.m4a"));
+        Assert.True(TrayFileFormat.IsPdf("doc.PDF"));
+        Assert.Equal("report-v2.pdf", TrayFileFormat.SanitizeFileName("  report-v2.pdf  "));
+        Assert.Null(TrayFileFormat.SanitizeFileName("../evil.txt"));
+        Assert.Null(TrayFileFormat.SanitizeFileName("bad/name.txt"));
+        Assert.Null(TrayFileFormat.SanitizeFileName("   "));
+
+        // Multi-page PDF 1.4 generation
+        using var ms = new MemoryStream();
+        var dummyJpeg = new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 };
+        SimplePdfBuilder.CombineJpegsToPdf(
+        [
+            new PdfImagePage(dummyJpeg, 800, 600),
+            new PdfImagePage(dummyJpeg, 1200, 1600),
+        ], ms);
+        var pdfText = Encoding.ASCII.GetString(ms.ToArray());
+        Assert.StartsWith("%PDF-1.4\n", pdfText);
+        Assert.Contains("/Count 2", pdfText);
+        Assert.Contains("/Filter /DCTDecode", pdfText);
+        Assert.Contains("xref\n", pdfText);
+        Assert.EndsWith("%%EOF\n", pdfText);
+
+        // Pinned folders round-trip in TrayStore
+        var tmp = Path.Combine(Path.GetTempPath(), $"ufuq-tray-{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new TrayStore(tmp);
+            store.Save(new TrayDocument { PinnedFolders = [@"C:\Users\hosni\Downloads", @"C:\Projects"] });
+            var loaded = store.Load();
+            Assert.Equal(2, loaded.PinnedFolders.Count);
+            Assert.Contains(@"C:\Projects", loaded.PinnedFolders);
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+    }
+
+    [Fact]
+    public void AutoDndTrackerAndClaudeLiveLimitsWork()
+    {
+        var now = new DateTimeOffset(2026, 12, 13, 14, 0, 0, TimeSpan.Zero);
+        var videoMeeting = new MeetingEvent("m1", "Standup", now.AddMinutes(-2), now.AddMinutes(28), "https://meet.google.com/abc-defg-hij", MeetingProvider.GoogleMeet);
+        var plainMeeting = new MeetingEvent("m2", "Lunch", now.AddMinutes(-2), now.AddMinutes(28), null, null);
+
+        var tracker = new AutoDndTracker();
+        // Disabled -> no transition
+        Assert.Equal(AutoDndTransitionKind.None, tracker.Update(enabled: false, videoMeeting).Kind);
+        // Plain meeting with requireVideoLink -> ignored
+        Assert.Equal(AutoDndTransitionKind.None, tracker.Update(enabled: true, plainMeeting, requireVideoLink: true).Kind);
+        // Video meeting starts -> Enable
+        var en = tracker.Update(enabled: true, videoMeeting);
+        Assert.Equal(AutoDndTransitionKind.Enable, en.Kind);
+        Assert.True(tracker.IsManagedActive);
+        // Continuing same meeting -> None
+        Assert.Equal(AutoDndTransitionKind.None, tracker.Update(enabled: true, videoMeeting).Kind);
+        // Meeting ends -> Disable
+        Assert.Equal(AutoDndTransitionKind.Disable, tracker.Update(enabled: true, null).Kind);
+        Assert.False(tracker.IsManagedActive);
+        // Still no meeting -> None
+        Assert.Equal(AutoDndTransitionKind.None, tracker.Update(enabled: true, null).Kind);
+
+        // Claude OAuth credentials extraction
+        Assert.Equal("tok-abc", ClaudeLiveLimits.ExtractTokenFromCredentialsJson("""{"claudeAiOauth":{"accessToken":"tok-abc"}}"""));
+        Assert.Equal("tok-2", ClaudeLiveLimits.ExtractTokenFromCredentialsJson("""{"accessToken":"tok-2"}"""));
+        Assert.Equal("tok-3", ClaudeLiveLimits.ExtractTokenFromCredentialsJson("""{"oauth_token":"tok-3"}"""));
+        Assert.Null(ClaudeLiveLimits.ExtractTokenFromCredentialsJson("{}"));
+
+        // Claude OAuth usage JSON parsing
+        var usageJson = """
+            {
+              "five_hour": { "utilization": 42.5, "resets_at": "2026-12-13T17:00:00Z" },
+              "seven_day": { "utilization": 18.0, "resets_at": "2026-12-18T00:00:00Z" }
+            }
+            """;
+        var samples = ClaudeLiveLimits.ParseUsageResponseJson(usageJson, now);
+        Assert.Equal(2, samples.Count);
+        Assert.Equal(0.425, samples[0].Fraction, 3);
+        Assert.Equal("5-hour", samples[0].Window);
+        Assert.False(samples[0].IsTokenCount);
+        Assert.Equal(TimeSpan.FromHours(3), samples[0].ResetsIn);
+        Assert.Equal(0.18, samples[1].Fraction, 3);
+        Assert.Equal("Week", samples[1].Window);
+
+        // Settings persistence for Phase 4 flags
+        var tmp = Path.Combine(Path.GetTempPath(), $"ufuq-p4-{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new SettingsStore(tmp);
+            store.Save(new DesktopSettings
+            {
+                ShowOnAllDisplays = true,
+                AutoDndEnabled = true,
+                ClaudeLiveLimitsEnabled = true,
+            });
+            var loaded = store.Load();
+            Assert.True(loaded.ShowOnAllDisplays);
+            Assert.True(loaded.AutoDndEnabled);
+            Assert.True(loaded.ClaudeLiveLimitsEnabled);
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
     }
 }

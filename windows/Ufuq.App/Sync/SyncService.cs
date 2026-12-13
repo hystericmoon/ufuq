@@ -181,6 +181,72 @@ internal sealed class SyncService : IDisposable
         _ = Peers.SendBeamToAllAsync(payload);
     }
 
+    public void AddOutgoingLink(string url, string? title = null)
+    {
+        var trimmed = url.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return;
+        var guid = Guid.NewGuid().ToString("N");
+        var id = $"win-link-{guid}";
+        var label = !string.IsNullOrWhiteSpace(title) ? title.Trim() : (trimmed.Length > 80 ? trimmed[..80] : trimmed);
+        var now = DateTimeOffset.UtcNow;
+        var item = new SyncBeamItem
+        {
+            Id = id,
+            Kind = "link",
+            Title = label,
+            MimeType = "text/uri-list",
+            Text = trimmed,
+            ByteSize = System.Text.Encoding.UTF8.GetByteCount(trimmed),
+            Source = "windows",
+            CreatedAt = now,
+        };
+        BeamStore.AddItem(item);
+        EventLog.Append($"beam-{id}", "beam", "Link beamed from PC", label, "normal", now);
+        var payload = new SyncBeamPayload
+        {
+            Id = id,
+            Kind = "link",
+            Title = label,
+            MimeType = "text/uri-list",
+            Text = trimmed,
+            CreatedAt = now,
+        };
+        _ = Peers.SendBeamToAllAsync(payload);
+    }
+
+    public void AddOutgoingNote(string text, string? title = null)
+    {
+        var trimmed = text.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return;
+        var guid = Guid.NewGuid().ToString("N");
+        var id = $"win-note-{guid}";
+        var label = !string.IsNullOrWhiteSpace(title) ? title.Trim() : (trimmed.Length > 80 ? trimmed[..80] : trimmed);
+        var now = DateTimeOffset.UtcNow;
+        var item = new SyncBeamItem
+        {
+            Id = id,
+            Kind = "note",
+            Title = label,
+            MimeType = "text/plain",
+            Text = text,
+            ByteSize = System.Text.Encoding.UTF8.GetByteCount(text),
+            Source = "windows",
+            CreatedAt = now,
+        };
+        BeamStore.AddItem(item);
+        EventLog.Append($"beam-{id}", "beam", "Note beamed from PC", label, "normal", now);
+        var payload = new SyncBeamPayload
+        {
+            Id = id,
+            Kind = "note",
+            Title = label,
+            MimeType = "text/plain",
+            Text = text,
+            CreatedAt = now,
+        };
+        _ = Peers.SendBeamToAllAsync(payload);
+    }
+
     public void Dispose()
     {
         Stop();

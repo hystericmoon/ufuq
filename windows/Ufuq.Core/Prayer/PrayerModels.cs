@@ -81,7 +81,20 @@ public sealed record PrayerLocation(
     int Elevation = 0
 )
 {
-    public TimeZoneInfo TimeZone => TimeZoneInfo.FindSystemTimeZoneById(TimeZoneId);
+    public TimeZoneInfo TimeZone
+    {
+        get
+        {
+            try
+            {
+                return TimeZoneInfo.FindSystemTimeZoneById(TimeZoneId);
+            }
+            catch
+            {
+                return TimeZoneInfo.Local;
+            }
+        }
+    }
 
     public static readonly PrayerLocation Jakarta =
         new("Jakarta", -6.2088, 106.8456, "Asia/Jakarta", Elevation: 8);

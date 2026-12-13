@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.IO.Compression;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -163,5 +165,148 @@ public static class TrayArchiveHelper
             }
         }
         return zipPath;
+    }
+}
+
+public static class TrayFileFormat
+{
+    private static readonly HashSet<string> ImageExts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif", ".tif", ".tiff", ".heic", ".heif",
+    };
+
+    private static readonly HashSet<string> VideoExts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".wmv",
+    };
+
+    private static readonly HashSet<string> AudioExts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp3", ".wav", ".m4a", ".flac", ".ogg", ".aac", ".wma",
+    };
+
+    public static bool IsImage(string? path) =>
+        !string.IsNullOrWhiteSpace(path) && ImageExts.Contains(Path.GetExtension(path));
+
+    public static bool IsVideo(string? path) =>
+        !string.IsNullOrWhiteSpace(path) && VideoExts.Contains(Path.GetExtension(path));
+
+    public static bool IsAudio(string? path) =>
+        !string.IsNullOrWhiteSpace(path) && AudioExts.Contains(Path.GetExtension(path));
+
+    public static bool IsPdf(string? path) =>
+        !string.IsNullOrWhiteSpace(path) && Path.GetExtension(path).Equals(".pdf", StringComparison.OrdinalIgnoreCase);
+
+    public static string FormatSize(long? bytes)
+    {
+        if (bytes is not long b || b < 0) return string.Empty;
+        if (b < 1024) return $"{b} B";
+        if (b < 1024 * 1024) return $"{(b / 1024.0):F1} KB";
+        if (b < 1024L * 1024L * 1024L) return $"{(b / (1024.0 * 1024.0)):F1} MB";
+        return $"{(b / (1024.0 * 1024.0 * 1024.0)):F2} GB";
+    }
+
+    public static string? SanitizeFileName(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var trimmed = raw.Trim();
+        if (trimmed is "." or "..") return null;
+        var invalid = Path.GetInvalidFileNameChars();
+        if (trimmed.IndexOfAny(invalid) >= 0) return null;
+        if (trimmed.Contains('/') || trimmed.Contains('\\')) return null;
+        return trimmed;
+    }
+}
+
+public sealed record PdfImagePage(byte[] JpegBytes, int WidthPx, int HeightPx);
+
+/// <summary>
+/// Zero-dependency PDF 1.4 builder that embeds JPEG image streams (/DCTDecode) into a clean
+/// multi-page PDF document (one image per page, scaled to fit US Letter / A4 aspect cleanly).
+/// </summary>
+public static class SimplePdfBuilder
+{
+    public static void CombineJpegsToPdf(IReadOnlyList<PdfImagePage> pages, Stream output)
+    {
+        if (pages.Count == 0) throw new ArgumentException("At least one page is required.", nameof(pages));
+
+        // Object layout:
+        // 1: Catalog
+        // 2: Pages
+        // For each page i (0..N-1):
+        //   pageObj = 3 + i*3
+        //   imgObj  = 4 + i*3
+        //   cntObj  = 5 + i*3
+        var totalObjects = 2 + (pages.Count * 3);
+        var offsets = new long[totalObjects + 1];
+
+        void WriteAscii(string s)
+        {
+            var bytes = Encoding.ASCII.GetBytes(s);
+            output.Write(bytes, 0, bytes.Length);
+        }
+
+        WriteAscii("%PDF-1.4\n");
+        output.Write([0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]);
+
+        // 1: Catalog
+        offsets[1] = output.Position;
+        WriteAscii("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+        // 2: Pages
+        var kids = new StringBuilder();
+        for (var i = 0; i < pages.Count; i++)
+        {
+            if (i > 0) kids.Append(' ');
+            kids.Append(3 + (i * 3)).Append(" 0 R");
+        }
+        offsets[2] = output.Position;
+        WriteAscii($"2 0 obj\n<< /Type /Pages /Kids [{kids}] /Count {pages.Count} >>\nendobj\n");
+
+        for (var i = 0; i < pages.Count; i++)
+        {
+            var page = pages[i];
+            var w = Math.Max(1, page.WidthPx);
+            var h = Math.Max(1, page.HeightPx);
+            // Fit within 612x792 pt bounding box preserving exact aspect ratio
+            var scale = Math.Min(612.0 / w, 792.0 / h);
+            if (scale > 1.0) scale = 1.0;
+            var ptW = Math.Max(1.0, w * scale);
+            var ptH = Math.Max(1.0, h * scale);
+            var ptWStr = ptW.ToString("0.##", CultureInfo.InvariantCulture);
+            var ptHStr = ptH.ToString("0.##", CultureInfo.InvariantCulture);
+
+            var pageObj = 3 + (i * 3);
+            var imgObj = 4 + (i * 3);
+            var cntObj = 5 + (i * 3);
+
+            offsets[pageObj] = output.Position;
+            WriteAscii(
+                $"{pageObj} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {ptWStr} {ptHStr}] " +
+                $"/Resources << /XObject << /Im0 {imgObj} 0 R >> >> /Contents {cntObj} 0 R >>\nendobj\n");
+
+            offsets[imgObj] = output.Position;
+            WriteAscii(
+                $"{imgObj} 0 obj\n<< /Type /XObject /Subtype /Image /Width {w} /Height {h} " +
+                $"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {page.JpegBytes.Length} >>\nstream\n");
+            output.Write(page.JpegBytes, 0, page.JpegBytes.Length);
+            WriteAscii("\nendstream\nendobj\n");
+
+            var content = $"q\n{ptWStr} 0 0 {ptHStr} 0 0 cm\n/Im0 Do\nQ\n";
+            var contentBytes = Encoding.ASCII.GetBytes(content);
+            offsets[cntObj] = output.Position;
+            WriteAscii($"{cntObj} 0 obj\n<< /Length {contentBytes.Length} >>\nstream\n");
+            output.Write(contentBytes, 0, contentBytes.Length);
+            WriteAscii("endstream\nendobj\n");
+        }
+
+        var xrefPos = output.Position;
+        WriteAscii($"xref\n0 {totalObjects + 1}\n");
+        WriteAscii("0000000000 65535 f \n");
+        for (var obj = 1; obj <= totalObjects; obj++)
+        {
+            WriteAscii($"{offsets[obj]:D10} 00000 n \n");
+        }
+        WriteAscii($"trailer\n<< /Size {totalObjects + 1} /Root 1 0 R >>\nstartxref\n{xrefPos}\n%%EOF\n");
     }
 }
