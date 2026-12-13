@@ -825,13 +825,13 @@ internal sealed partial class NotchWindow : Window
 
         var body = id switch
         {
-            BentoWidgetId.Prayer => BuildPrayerTile(snap, placement, colWidth, accentHex, refs),
+            BentoWidgetId.Prayer => BuildPrayerTile(snap, placement, colWidth, rowHeight, accentHex, refs),
             BentoWidgetId.Ai => BuildAiTile(snap, placement, colWidth, accentHex),
             BentoWidgetId.Agents => BuildAgentsTile(snap, placement, accentHex, refs),
             BentoWidgetId.Actions => BuildActionsTile(snap, placement, accentHex),
             BentoWidgetId.Meetings => BuildMeetingsTile(snap, placement, colWidth, accentHex),
-            BentoWidgetId.Transcribe => BuildTranscribeTile(snap, placement, accentHex, refs),
-            BentoWidgetId.Timer => BuildTimerTile(snap, placement, accentHex, refs),
+            BentoWidgetId.Transcribe => BuildTranscribeTile(snap, placement, colWidth, accentHex, refs),
+            BentoWidgetId.Timer => BuildTimerTile(snap, placement, colWidth, accentHex, refs),
             BentoWidgetId.NowPlaying => BuildNowPlayingTile(snap, placement, colWidth, rowHeight, accentHex, refs),
             BentoWidgetId.System => BuildSystemTile(snap, placement, colWidth, accentHex, refs),
             BentoWidgetId.Battery => BuildBatteryTile(snap, placement, colWidth, accentHex, refs),
@@ -1605,7 +1605,7 @@ internal sealed partial class NotchWindow : Window
                             TryOnUi(() =>
                             {
                                 if (_latest.IsEditMode || _pickerOpen) return;
-                                if (VisualTreeHelper.GetOpenPopupsForWindow(this).Count > 0) return;
+                                if (Content?.XamlRoot is { } xr && VisualTreeHelper.GetOpenPopupsForXamlRoot(xr).Count > 0) return;
                                 _controller.ClickedOutside();
                             });
                         }

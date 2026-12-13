@@ -80,7 +80,6 @@ internal sealed partial class NotchWindow
         public TextBlock? TimerToggleLabel;
         public TextBlock? SystemCpuValue;
         public TextBlock? SystemRamValue;
-        public TextBlock? SystemStatsInline;
         public ProgressBarRefs? SystemCpuBar;
         public ProgressBarRefs? SystemRamBar;
         public RingGaugeRefs? SystemCpuRing;
@@ -152,10 +151,6 @@ internal sealed partial class NotchWindow
         var cpuHex = cpuPct >= 90 ? DesignTokens.StateCritical : cpuPct >= 75 ? DesignTokens.StateWarning : accentHex;
         var ramHex = ramPct >= 90 ? DesignTokens.StateCritical : ramPct >= 80 ? DesignTokens.StateWarning : DesignTokens.ProviderAntigravity;
 
-        if (refs.SystemStatsInline is not null)
-        {
-            refs.SystemStatsInline.Text = $"CPU {cpuPct}% · RAM {ramPct}%";
-        }
         if (refs.SystemCpuValue is not null) refs.SystemCpuValue.Text = $"{cpuPct}%";
         if (refs.SystemRamValue is not null) refs.SystemRamValue.Text = $"{ramPct}%";
         refs.SystemCpuBar?.Update((float)(snap.CpuPercent / 100.0), cpuHex);
@@ -360,10 +355,10 @@ internal sealed partial class NotchWindow
 
             if (p is not null)
             {
-                UIElement rightEl = cols >= 3
+                FrameworkElement rightEl = cols >= 3
                     ? BuildPrayerTimesGrid(p, zone, columns: 3, accentHex: accentHex, compact: true)
                     : BuildUpcomingPrayerStack(p, zone, accentHex);
-                if (rightEl is FrameworkElement fe) fe.VerticalAlignment = VerticalAlignment.Center;
+                rightEl.VerticalAlignment = VerticalAlignment.Center;
                 Grid.SetColumn(rightEl, 1);
                 split.Children.Add(rightEl);
             }
@@ -473,7 +468,7 @@ internal sealed partial class NotchWindow
         return root;
     }
 
-    private static UIElement BuildUpcomingPrayerStack(PrayerSnapshot p, TimeZoneInfo zone, uint accentHex)
+    private static FrameworkElement BuildUpcomingPrayerStack(PrayerSnapshot p, TimeZoneInfo zone, uint accentHex)
     {
         var stack = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         var idx = p.Today.ToList().FindIndex(s => s.Slot == p.NextSlot);
@@ -744,7 +739,7 @@ internal sealed partial class NotchWindow
         return (barColor, barFrac, rightText, detail);
     }
 
-    private static UIElement BuildAiMiniCard(AiUsageSample sample, uint accentHex)
+    private static FrameworkElement BuildAiMiniCard(AiUsageSample sample, uint accentHex)
     {
         var (color, frac, ringText, detail) = DescribeAiSample(sample, accentHex);
 
@@ -804,7 +799,7 @@ internal sealed partial class NotchWindow
         return card;
     }
 
-    private static UIElement BuildAiRow(AiUsageSample sample, uint accentHex, bool narrow, bool cardSurface, bool compactCol)
+    private static FrameworkElement BuildAiRow(AiUsageSample sample, uint accentHex, bool narrow, bool cardSurface, bool compactCol)
     {
         var (barColor, barFrac, rightText, detail) = DescribeAiSample(sample, accentHex);
 
@@ -939,7 +934,7 @@ internal sealed partial class NotchWindow
         var maxCount = compactRow ? (cols >= 3 ? 4 : 2) : (cols >= 3 ? 8 : 6);
         var shown = agents.Take(maxCount).ToList();
 
-        UIElement MakeAgentRow(AgentSession a)
+        FrameworkElement MakeAgentRow(AgentSession a)
         {
             var row = new Grid { ColumnSpacing = 6 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -2213,7 +2208,7 @@ internal sealed partial class NotchWindow
         }
         root.Children.Add(header);
 
-        UIElement MakeActionCluster(bool labeled, bool verticalStack, bool expandedLabels)
+        FrameworkElement MakeActionCluster(bool labeled, bool verticalStack, bool expandedLabels)
         {
             var awakeLabel = expandedLabels ? "Stay Awake" : "Awake";
             refs.SystemAwakeOffLabel = awakeLabel;
@@ -2349,7 +2344,7 @@ internal sealed partial class NotchWindow
         wideBody.Children.Add(metrics);
 
         var wideActions = MakeActionCluster(labeled: true, verticalStack: false, expandedLabels: cols >= 3);
-        if (wideActions is FrameworkElement wfe) wfe.Margin = new Thickness(0, compactRow ? 6 : 10, 0, 0);
+        wideActions.Margin = new Thickness(0, compactRow ? 6 : 10, 0, 0);
         Grid.SetRow(wideActions, 1);
         wideBody.Children.Add(wideActions);
 
